@@ -201,7 +201,7 @@ struct ContentView: View {
                 .tag(Tab.tools)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
+            WindowNotices {
                 #if DEBUG
                 BuildStampStrip()
                 TestProfileStrip()
@@ -713,6 +713,9 @@ struct ContentView: View {
             albums[key] = (current.artist, current.album, current.track, current.count + 1)
         }
         guard let top = albums.values.max(by: { $0.count < $1.count }) else { Tour.log("TOUR no albums in the copy"); exit(3) }
+        if ProcessInfo.processInfo.environment["SCROBLYTICS_TEST_TOUR_ONLY"] == "windowSize" {
+            await runWindowSizeTour(artist: top.artist, album: top.album, track: top.track)
+        }
         // SCROBLYTICS_TEST_TOUR_ONLY=artistMap: only the Artist Map, for the length of the tour (it drives itself).
         if ProcessInfo.processInfo.environment["SCROBLYTICS_TEST_TOUR_ONLY"] == "artistMap" {
             Tour.log("TOUR plays \(history.count), Artist Map only")
@@ -788,6 +791,49 @@ struct ContentView: View {
         }
         Tour.log("TOUR stalls of 500 ms or more: \(result.stalls.count)" + (result.stalls.isEmpty ? "" : "; longest \(String(format: "%.0f", result.stalls.map(\.ms).max() ?? 0)) ms"))
         Tour.log("TOUR done after \(round) round(s)")
+        exit(0)
+    }
+
+    /// Visits each screen once, without and then with notices under the toolbar, logging the smallest size the window allows.
+    private func runWindowSizeTour(artist: String, album: String, track: String) async -> Never {
+        func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+        var tallest: [String: CGFloat] = [:]
+        func measure(_ pass: String, _ screen: String) {
+            let height = Tour.logWindowMinimum("\(screen), \(pass)").height
+            tallest[pass] = max(tallest[pass] ?? 0, height)
+        }
+        let tabs: [(String, Tab)] = [("overview", .overview), ("library", .library), ("topCharts", .topCharts), ("trends", .trends), ("milestones", .milestones), ("timeline", .timeline), ("tools", .tools)]
+        let tools: [ToolDescriptor.Kind] = [.rabbitHole, .missingData, .albumTurnovers, .multiAlbumTracks, .similarSounds, .artistMap, .tagManagement, .duplicateScrobbles, .nameCorrections, .goals, .collageGenerator, .chartToppers, .timeMachine, .trips, .query]
+        for pass in ["no notices", "with notices"] {
+            if pass == "with notices" {
+                ScrobblerWatchStore.shared.showForTesting()
+                CrashNoticeStore.shared.showForTesting()
+            }
+            for (name, tab) in tabs {
+                selectedTab = tab
+                await pause(4)
+                measure(pass, "\(name) tab")
+            }
+            selectedTab = .library
+            await pause(1)
+            libraryNavigation.goToArtist(ArtistIdentity(name: artist)); await pause(4); measure(pass, "artist page")
+            libraryNavigation.goToAlbum(AlbumIdentity(artist: artist, name: album)); await pause(4); measure(pass, "album page")
+            libraryNavigation.goToTrack(TrackIdentity(artist: artist, name: track, album: album)); await pause(4); measure(pass, "track page")
+            libraryNavigation.path = NavigationPath()
+            for kind in tools {
+                overviewToolRequest = nil
+                await pause(0.5)
+                overviewToolRequest = kind
+                selectedTab = .tools
+                await pause(4)
+                measure(pass, "tool \(kind)")
+            }
+            overviewToolRequest = nil
+        }
+        for (pass, height) in tallest.sorted(by: { $0.key < $1.key }) {
+            Tour.log("TOUR tallest window minimum, \(pass): \(Int(height))")
+        }
+        Tour.log("TOUR done")
         exit(0)
     }
     #endif

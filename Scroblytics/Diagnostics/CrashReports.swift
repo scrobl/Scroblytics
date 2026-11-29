@@ -72,6 +72,11 @@ final class CrashNoticeStore {
         #endif
     }
 
+    #if DEBUG
+    /// Puts the notice on screen for a made-up report (the window-size tour).
+    func showForTesting() { pending = CrashReportFile(url: URL(fileURLWithPath: "/dev/null"), date: Date()) }
+    #endif
+
     /// Hides the notice for good (this report). A newer crash would show it again.
     func dismiss() {
         if let report = pending { defaults.set(report.date, forKey: Key.dismissed) }

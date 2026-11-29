@@ -238,6 +238,7 @@ struct ScroblyticsApp: App {
         DuplicateScrobblesChecks.runHeadlessIfRequested(container: modelContainer)
         UnscrobbledPlaysChecks.runHeadlessIfRequested(container: modelContainer)
         ScrobblerWatchChecks.runHeadlessIfRequested(container: modelContainer)
+        WindowNoticeChecks.runHeadlessIfRequested(container: modelContainer)
         AppleMusicDetailsChecks.runHeadlessIfRequested(container: modelContainer)
         Task { @MainActor in ProgressSimulator.startIfRequested() }
         TestProfile.seedAccountIfRequested()

@@ -154,6 +154,23 @@ final class ScrobblerWatchStore {
         }
     }
 
+    #if DEBUG
+    /// Puts the warning on screen with made-up songs, without asking Music or saving anything (the window-size tour).
+    func showForTesting(now: Date = Date()) {
+        let day: TimeInterval = 86_400
+        let songs = ["One", "Two", "Three"].enumerated().map { index, name in
+            AppleMusicSnapshot.Track(name: name, artist: "Artist A", album: "Album", lastPlayedAt: now.addingTimeInterval(-Double(index + 1) * day), playCount: 1)
+        }
+        let old = ScrobbleSnapshot(artistName: "Artist Z", albumName: "Album", trackName: "Old Song", imageURL: nil, playedAt: now.addingTimeInterval(-400 * day))
+        settings.enabled = true
+        verdict = ScrobblerWatch.evaluate(
+            recent: AppleMusicSnapshot(favorites: [], library: songs, source: .favoritedFlag, readSeconds: 0),
+            scrobbles: [old], syncedThrough: now, submitted: [], settings: settings, now: now
+        )
+        state = ScrobblerWatch.State(firing: true, dismissed: false)
+    }
+    #endif
+
     private func fail(_ error: Error) {
         isChecking = false
         problem = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription

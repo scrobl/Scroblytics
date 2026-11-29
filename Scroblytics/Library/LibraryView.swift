@@ -384,13 +384,24 @@ private struct LibraryPreparedContent: Sendable {
 /// view, and an unrelated Timeline feature each roll their own version of
 /// this idea independently. A-Z only (no "#" bucket letters beyond that
 /// single catch-all), disabled/dimmed for any letter with nothing in it.
-private struct AZJumpStrip: View {
+///
+/// When the window is too short for every letter, the column scrolls. It must not insist on its full height: that would become part
+/// of the window's minimum height.
+struct AZJumpStrip: View {
     let availableLetters: Set<String>
     let onSelect: (String) -> Void
 
     private static let letters: [String] = (0..<26).map { String(UnicodeScalar(65 + $0)!) } + ["#"]
 
     var body: some View {
+        ViewThatFits(in: .vertical) {
+            column
+            ScrollView(.vertical) { column }
+                .scrollIndicators(.never)
+        }
+    }
+
+    private var column: some View {
         VStack(spacing: 1) {
             ForEach(Self.letters, id: \.self) { letter in
                 let isAvailable = availableLetters.contains(letter)

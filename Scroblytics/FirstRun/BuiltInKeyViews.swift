@@ -22,23 +22,36 @@ struct BuiltInKeyOfferStrip: View {
 
     var body: some View {
         if let history, history.hasAccount, history.usesOwnKey, LastfmBuiltInKey.isAvailable, !dismissed {
-            HStack(spacing: 10) {
-                Image(systemName: "key.fill").foregroundStyle(.tint)
-                Text(failed
-                     ? "Couldn’t switch the key. You can try again in Settings › Sync."
-                     : "Scroblytics now has its own Last.fm key, so yours (and the Last.fm Pro it needs) isn’t required any more. Switching keeps all your data.")
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help("If you use Track Actions (loving tracks, editing tags, scrobbling), Last.fm asks you to approve them once more after the switch.")
-                Spacer(minLength: 12)
-                Button("Switch") {
-                    do { try LastfmKeyMode.switchToBuiltIn() } catch { failed = true }
-                }
-                Button("Not now") { dismissed = true }
-            }
-            .font(.callout)
-            .padding(.horizontal, 16).padding(.vertical, 6)
-            .background(.regularMaterial)
-            .overlay(alignment: .bottom) { Divider() }
+            BuiltInKeyOfferLine(
+                failed: failed,
+                onSwitch: { do { try LastfmKeyMode.switchToBuiltIn() } catch { failed = true } },
+                onNotNow: { dismissed = true }
+            )
         }
+    }
+}
+
+/// The strip's content, separate so it can be shown without an account (layout checks).
+struct BuiltInKeyOfferLine: View {
+    let failed: Bool
+    let onSwitch: () -> Void
+    let onNotNow: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "key.fill").foregroundStyle(.tint)
+            Text(failed
+                 ? "Couldn’t switch the key. You can try again in Settings › Sync."
+                 : "Scroblytics now has its own Last.fm key, so yours (and the Last.fm Pro it needs) isn’t required any more. Switching keeps all your data.")
+                .fixedSize(horizontal: false, vertical: true)
+                .help("If you use Track Actions (loving tracks, editing tags, scrobbling), Last.fm asks you to approve them once more after the switch.")
+            Spacer(minLength: 12)
+            Button("Switch", action: onSwitch)
+            Button("Not now", action: onNotNow)
+        }
+        .font(.callout)
+        .padding(.horizontal, 16).padding(.vertical, 6)
+        .background(.regularMaterial)
+        .overlay(alignment: .bottom) { Divider() }
     }
 }

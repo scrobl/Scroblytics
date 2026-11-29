@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 #if DEBUG
 /// `SCROBLYTICS_TEST_TOUR=<minutes>` (with `SCROBLYTICS_STORE_PATH` on a COPY of a library and `SCROBLYTICS_OFFLINE=1`, optionally
@@ -6,6 +6,8 @@ import Foundation
 /// how long the main thread was ever unresponsive during each step. Meant for the macOS 15 test, where nobody can click: it goes through
 /// every tab, opens an artist, album and track in the Library stack and leaves and returns to it, and opens several tools and leaves and
 /// returns to those. Then it logs a summary and quits. A crash shows as a log that never says "TOUR done".
+/// With `SCROBLYTICS_TEST_TOUR_ONLY=windowSize` it instead visits each screen once, without and then with the notices under the toolbar,
+/// and logs the smallest size the window allows on each.
 enum Tour {
     static var minutes: Double? {
         ProcessInfo.processInfo.environment["SCROBLYTICS_TEST_TOUR"].flatMap(Double.init)
@@ -22,6 +24,20 @@ enum Tour {
         } else {
             try? (stamped + "\n").write(toFile: path, atomically: true, encoding: .utf8)
         }
+    }
+
+    /// Logs the smallest size the main window currently allows and returns it. A minimum taller than the screen means something in
+    /// the window asks for more height than it should, and macOS can then force the window off the bottom of the screen.
+    @MainActor
+    @discardableResult
+    static func logWindowMinimum(_ screen: String) -> CGSize {
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) else {
+            log("TOUR window minimum: no window on \(screen)")
+            return .zero
+        }
+        let minimum = window.contentMinSize
+        log("TOUR window minimum \(Int(minimum.width)) x \(Int(minimum.height)) on \(screen)")
+        return minimum
     }
 
     /// Pings the main thread every 100 ms from another thread and records how late each answer comes back.

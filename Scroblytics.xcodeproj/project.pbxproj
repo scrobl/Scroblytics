@@ -296,6 +296,7 @@
 		B698A8F5DC5BEE97624E57B7 /* DuplicateScrobblesChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3897BFA4AE6C08501964BC2 /* DuplicateScrobblesChecks.swift */; };
 		B77B33FEC02259179B2BBBA1 /* UpdateViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A2DE804C2BD59559CC51D84 /* UpdateViews.swift */; };
 		B843671AE8FD249626553938 /* TrendsWeather.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEFD57BB342C08437D127780 /* TrendsWeather.swift */; };
+		B866A8179B2BF86FA55D5ED2 /* WindowNoticeChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3610C54E83EEF9BBBA1507BF /* WindowNoticeChecks.swift */; };
 		B88F132779EE2FC13D85F04B /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8C0452819E756AD5CD62B93 /* Models.swift */; };
 		B89AF110AB16584E31A1D8B7 /* AlbumTurnoverEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2466FB9E7295529F2E9E52CE /* AlbumTurnoverEngine.swift */; };
 		B97678192926F5FF11CB1BD8 /* SongsWithoutAlbumsChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FDE93FD47661E6952983232 /* SongsWithoutAlbumsChecks.swift */; };
@@ -408,6 +409,7 @@
 		F024EFC2C8B3E76A13805A38 /* TimelineEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A3EDD611FDB68A153D9CF24 /* TimelineEngine.swift */; };
 		F0292B23DD11F67B6F877E98 /* ReleaseDateEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 418E0D280B99E73693F0E80D /* ReleaseDateEngine.swift */; };
 		F05A64A86432CED3EA987932 /* RateLimitChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = D771ACB943472A639CFBD0C2 /* RateLimitChecks.swift */; };
+		F05D994C1627C2BC39021147 /* WindowNotices.swift in Sources */ = {isa = PBXBuildFile; fileRef = B79AC579830B63F4262CF953 /* WindowNotices.swift */; };
 		F07F38DDF09302893FE615EF /* FadingFavorites.swift in Sources */ = {isa = PBXBuildFile; fileRef = 788F09D46F3720E307F5CB42 /* FadingFavorites.swift */; };
 		F0ED967473DAC1F79E875AE7 /* ArtistMapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACD7957B87460E4E0FE92A8C /* ArtistMapView.swift */; };
 		F134F7E16B677C26E93A59AD /* TrackBPMEditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8145C38DD7DA0D2AD747D5F1 /* TrackBPMEditView.swift */; };
@@ -520,6 +522,7 @@
 		359493DEB5B6A59B08F4E422 /* MusicBrainzOrigin.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MusicBrainzOrigin.swift; sourceTree = "<group>"; };
 		359D06A2DE4BF1E1E56DD86D /* QuerySessionFields.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuerySessionFields.swift; sourceTree = "<group>"; };
 		35FCF314E5FE620DB3A16CEC /* AlbumTurnoverDebugDump.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumTurnoverDebugDump.swift; sourceTree = "<group>"; };
+		3610C54E83EEF9BBBA1507BF /* WindowNoticeChecks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WindowNoticeChecks.swift; sourceTree = "<group>"; };
 		36C48D8E27218DF0FD40D708 /* QueryScopeEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueryScopeEditor.swift; sourceTree = "<group>"; };
 		374B5554658A3F972AB971D1 /* QueryRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueryRun.swift; sourceTree = "<group>"; };
 		3793741CC9B90A6AB66B085F /* AlbumTrackTable.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AlbumTrackTable.swift; sourceTree = "<group>"; };
@@ -736,6 +739,7 @@
 		B660323F181943A0585DFA1A /* FadingFavoritesView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FadingFavoritesView.swift; sourceTree = "<group>"; };
 		B6DFB139ADF6102C35F148E2 /* EditionChecks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EditionChecks.swift; sourceTree = "<group>"; };
 		B6FC2918D272CDA0BC32E9DB /* WeatherTripsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WeatherTripsView.swift; sourceTree = "<group>"; };
+		B79AC579830B63F4262CF953 /* WindowNotices.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WindowNotices.swift; sourceTree = "<group>"; };
 		B7D73DAFEDC85F823B117E72 /* Scroblytics.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; name = Scroblytics.entitlements; path = Config/Scroblytics.entitlements; sourceTree = SOURCE_ROOT; };
 		B801F401C530C49ED84EB1C3 /* DiagnosticsChecks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiagnosticsChecks.swift; sourceTree = "<group>"; };
 		B8869751982F117FBE0474E3 /* TrendsComputeGate.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TrendsComputeGate.swift; sourceTree = "<group>"; };
@@ -942,6 +946,7 @@
 				2410BEA610A2B380C5CC7F1C /* StoreIntegrityChecks.swift */,
 				3D744605EDA27B96137807DD /* BackupScheduleChecks.swift */,
 				474A1D8F44E57598BEB0A315 /* BuildStamp.swift */,
+				3610C54E83EEF9BBBA1507BF /* WindowNoticeChecks.swift */,
 			);
 			path = Verification;
 			sourceTree = "<group>";
@@ -1614,6 +1619,7 @@
 				1F9DA0F06E524356D4C80414 /* StoreLocation.swift */,
 				F0604B2BB04A7FD04DAE7C4F /* StoreIntegrity.swift */,
 				9E9F308A5124384238F8E58C /* StoreSafetyCopy.swift */,
+				B79AC579830B63F4262CF953 /* WindowNotices.swift */,
 			);
 			path = Scroblytics;
 			sourceTree = "<group>";
@@ -2137,6 +2143,8 @@
 				B28115E4FBEB9ED67881C923 /* StoreSafetyCopy.swift in Sources */,
 				A5F2E567B13210A57D8BA155 /* BackupScheduleChecks.swift in Sources */,
 				CCCE8AA75ABE320D323F2D2C /* BuildStamp.swift in Sources */,
+				F05D994C1627C2BC39021147 /* WindowNotices.swift in Sources */,
+				B866A8179B2BF86FA55D5ED2 /* WindowNoticeChecks.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

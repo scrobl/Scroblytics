@@ -208,7 +208,7 @@ struct LibraryView: View {
                                     ForEach(sections) { section in
                                         Section {
                                             ForEach(section.entries) { entry in
-                                                drillLink(for: entry, affordance: .corner()) {
+                                                drillLink(for: entry, affordance: .gridTile()) {
                                                     LibraryGridCell(entity: tab.chartsEntity, entry: entry)
                                                 }
                                                 .drillDownHighlight()
@@ -386,23 +386,29 @@ private struct LibraryPreparedContent: Sendable {
 /// single catch-all), disabled/dimmed for any letter with nothing in it.
 ///
 /// When the window is too short for every letter, the column scrolls. It must not insist on its full height: that would become part
-/// of the window's minimum height.
+/// of the window's minimum height. It is one scrolling column, capped at the height of its letters, and not a choice between a plain
+/// and a scrolling one: such a choice was measured again as the list beside it scrolled, which made the scrolling choppy.
 struct AZJumpStrip: View {
     let availableLetters: Set<String>
     let onSelect: (String) -> Void
 
     private static let letters: [String] = (0..<26).map { String(UnicodeScalar(65 + $0)!) } + ["#"]
+    private static let letterSize = CGSize(width: 18, height: 15)
+    private static let spacing: CGFloat = 1
+    private static let padding = CGSize(width: 6, height: 8)
+    private static let width = letterSize.width + 2 * padding.width
+    private static let fullHeight = CGFloat(letters.count) * (letterSize.height + spacing) - spacing + 2 * padding.height
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            column
-            ScrollView(.vertical) { column }
-                .scrollIndicators(.never)
-        }
+        ScrollView(.vertical) { column }
+            .scrollIndicators(.never)
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(width: Self.width)
+            .frame(maxHeight: Self.fullHeight)
     }
 
     private var column: some View {
-        VStack(spacing: 1) {
+        VStack(spacing: Self.spacing) {
             ForEach(Self.letters, id: \.self) { letter in
                 let isAvailable = availableLetters.contains(letter)
                 Button {
@@ -411,14 +417,14 @@ struct AZJumpStrip: View {
                     Text(letter)
                         .font(AppTypography.indexStrip)
                         .foregroundStyle(isAvailable ? Color.accentColor : Color.secondary.opacity(0.3))
-                        .frame(width: 18, height: 15)
+                        .frame(width: Self.letterSize.width, height: Self.letterSize.height)
                 }
                 .buttonStyle(.plain)
                 .disabled(!isAvailable)
             }
         }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 6)
+        .padding(.vertical, Self.padding.height)
+        .padding(.horizontal, Self.padding.width)
     }
 }
 

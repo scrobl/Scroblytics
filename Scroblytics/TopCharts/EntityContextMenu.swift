@@ -23,9 +23,16 @@ enum EntityMenuAffordance {
     /// A small "…" badge in the top-right corner of what the menu belongs to: the same corner on every screen, so it is always
     /// where a person looks for it. Shown only while the pointer is over it (or it has keyboard focus), or always; VoiceOver can always
     /// reach it. `inset` is how far it sits in from the corner (more where the artwork is itself inset in a padded card).
-    case corner(alwaysVisible: Bool = false, inset: CGFloat = 6)
+    /// `takesDroppedPictures` says whether a picture dragged onto it becomes its custom image (as right-click only does).
+    case corner(alwaysVisible: Bool = false, inset: CGFloat = 6, takesDroppedPictures: Bool = true)
     /// The view itself becomes a button that opens the menu (for a toolbar-style "…" beside other buttons).
     case menuButton
+
+    /// The corner badge on a tile of a long scrolling grid. Such a tile takes no dragged picture (every place that accepts a drop
+    /// costs enough to make the grid scroll badly); Paste Image and Set Custom Image… in its menu do the same job.
+    static func gridTile(inset: CGFloat = 6) -> EntityMenuAffordance {
+        .corner(inset: inset, takesDroppedPictures: false)
+    }
 
     /// Whether a corner badge should be showing: the pointer is over what it belongs to, or over the badge itself (which, once it is
     /// there, takes the pointer's tracking away from what is under it, so the two must count as one), or it has keyboard focus.
@@ -36,6 +43,13 @@ enum EntityMenuAffordance {
     /// Whether the badge is drawn right now: always, or while revealed.
     static func badgeIsVisible(alwaysVisible: Bool, revealed: Bool) -> Bool {
         alwaysVisible || revealed
+    }
+
+    /// Whether the badge exists at all. Its menu is a costly control and a grid makes tiles all the time while it scrolls, so a tile
+    /// gets one only when it is first wanted, and then keeps it (taking it away could close its open menu), shown or hidden as above.
+    /// It is there from the start where it is always shown, and for a person who reaches it without a pointer.
+    static func badgeIsBuilt(alwaysVisible: Bool, wasRevealed: Bool, reachedWithoutPointer: Bool) -> Bool {
+        alwaysVisible || wasRevealed || reachedWithoutPointer
     }
 
     /// How long after the pointer leaves both the tile and the badge it stays, so the hand-over between the two (during which neither
@@ -59,12 +73,20 @@ extension View {
 
 enum EntityMenuBadgeGeometry {
     static let size: CGFloat = 22
+}
 
-    /// How far the badge sits in from the left edge of the tile: against the tile's right edge, or (for a tile whose artwork is
-    /// `artworkWidth` wide at its left) against the artwork's right edge. Always `inset` from the top and from the edge.
-    static func leadingOffset(tileWidth: CGFloat, artworkWidth: CGFloat?, inset: CGFloat) -> CGFloat {
-        let edge = min(artworkWidth ?? tileWidth, tileWidth)
-        return max(0, edge - size - inset)
+/// Puts the "…" badge, laid over a whole tile, against the tile's right edge, or (for a tile whose artwork is `artworkWidth` wide at its
+/// left) against the artwork's right edge, always `inset` from the top and from that edge. It is placed by layout alone: measuring each
+/// tile and keeping its width as state drew every new tile twice, which made the grids scroll badly.
+struct EntityMenuBadgePlacement: ViewModifier {
+    let artworkWidth: CGFloat?
+    let inset: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .padding([.top, .trailing], inset)
+            .frame(maxWidth: artworkWidth ?? .infinity, alignment: .topTrailing)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -78,6 +100,8 @@ struct EntityContextMenuModifier: ViewModifier {
     var affordance: EntityMenuAffordance = .none
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverIsOn
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControlIsOn
     @State private var hasCustomImage = false
     @State private var errorMessage: String?
     @State private var resyncMessage: String?
@@ -85,10 +109,9 @@ struct EntityContextMenuModifier: ViewModifier {
     @State private var isRefreshingImage = false
     @State private var imageRefreshMessage: String?
     @State private var isPointerOver = false
-    @State private var artworkWidth: CGFloat?
-    @State private var tileWidth: CGFloat = 0
     @State private var isPointerOverBadge = false
     @State private var isRevealed = false
+    @State private var wasRevealed = false
     @State private var hideTask: Task<Void, Never>?
     @State private var correctingSubject: NameCorrectionSubject?
     @FocusState private var badgeHasFocus: Bool
@@ -140,7 +163,11 @@ struct EntityContextMenuModifier: ViewModifier {
         if EntityMenuAffordance.isRevealed(pointerOverContent: isPointerOver, pointerOverBadge: isPointerOverBadge, hasFocus: badgeHasFocus) {
             hideTask?.cancel()
             hideTask = nil
-            isRevealed = true
+            // Animated here too, so a badge made just now fades in like one that was already there.
+            withAnimation(.easeOut(duration: 0.12)) {
+                isRevealed = true
+                wasRevealed = true
+            }
         } else if isRevealed, hideTask == nil {
             hideTask = Task { @MainActor in
                 try? await Task.sleep(for: EntityMenuAffordance.hideDelay)
@@ -151,6 +178,20 @@ struct EntityContextMenuModifier: ViewModifier {
         }
     }
 
+    /// VoiceOver, Switch Control, or macOS's keyboard navigation (Tab reaches every control).
+    private var reachedWithoutPointer: Bool {
+        voiceOverIsOn || switchControlIsOn || NSApplication.shared.isFullKeyboardAccessEnabled
+    }
+
+    @ViewBuilder
+    private func acceptingDroppedPictures(_ content: some View, _ accepts: Bool) -> some View {
+        if accepts {
+            content.onDrop(of: [.image], isTargeted: nil, perform: receiveDrop)
+        } else {
+            content
+        }
+    }
+
     /// What the menu belongs to, for VoiceOver: "Actions for <track, album or artist>".
     private var subject: String { target.track ?? target.album ?? target.artist }
 
@@ -158,24 +199,21 @@ struct EntityContextMenuModifier: ViewModifier {
     private func presented(_ content: Content) -> some View {
         switch affordance {
         case .none:
-            content
-                .contextMenu { menuItems }
-                .onDrop(of: [.image], isTargeted: nil, perform: receiveDrop)
-        case .corner(let alwaysVisible, let inset):
+            acceptingDroppedPictures(content.contextMenu { menuItems }, true)
+        case .corner(let alwaysVisible, let inset, let takesDroppedPictures):
             let visible = EntityMenuAffordance.badgeIsVisible(alwaysVisible: alwaysVisible, revealed: isRevealed)
-            content
-                .contextMenu { menuItems }
-                .onDrop(of: [.image], isTargeted: nil, perform: receiveDrop)
+            let built = EntityMenuAffordance.badgeIsBuilt(alwaysVisible: alwaysVisible, wasRevealed: wasRevealed, reachedWithoutPointer: reachedWithoutPointer)
+            acceptingDroppedPictures(content.contextMenu { menuItems }, takesDroppedPictures)
                 .onHover { isPointerOver = $0 }
                 .onChange(of: isPointerOver) { updateReveal() }
                 .onChange(of: isPointerOverBadge) { updateReveal() }
                 .onChange(of: badgeHasFocus) { updateReveal() }
-                .onPreferenceChange(EntityMenuArtworkWidthKey.self) { artworkWidth = $0 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tileWidth = $0 }
-                .overlay(alignment: .topLeading) {
-                    badge(visible: visible)
-                        .padding(.top, inset)
-                        .padding(.leading, EntityMenuBadgeGeometry.leadingOffset(tileWidth: tileWidth, artworkWidth: artworkWidth, inset: inset))
+                .overlayPreferenceValue(EntityMenuArtworkWidthKey.self, alignment: .topLeading) { artworkWidth in
+                    if built {
+                        badge(visible: visible)
+                            .modifier(EntityMenuBadgePlacement(artworkWidth: artworkWidth, inset: inset))
+                            .transition(.opacity)
+                    }
                 }
         case .menuButton:
             Menu { menuItems } label: { content }

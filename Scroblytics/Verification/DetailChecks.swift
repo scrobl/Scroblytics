@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftData
 import SwiftUI
@@ -7,6 +8,32 @@ import SwiftUI
 /// fact tiles and headline numbers, the album's turnover tiles, and the track table's join, filters, sorts, directions and length
 /// keys, on made-up data with no network. Exits 0 on success.
 enum DetailChecks {
+    /// Where the "…" badge lands on a tile: a red square is laid over a black tile the way the menu lays the badge over one, the
+    /// result is drawn, and the square's top-left corner is read back.
+    @MainActor
+    private static func badgeOrigin(tileWidth: CGFloat, artworkWidth: CGFloat?) -> CGPoint? {
+        let size = EntityMenuBadgeGeometry.size
+        let tile = Color(.sRGB, red: 0, green: 0, blue: 0)
+            .frame(width: tileWidth, height: 60)
+            .overlay(alignment: .topLeading) {
+                Color(.sRGB, red: 1, green: 0, blue: 0)
+                    .frame(width: size, height: size)
+                    .modifier(EntityMenuBadgePlacement(artworkWidth: artworkWidth, inset: 6))
+            }
+        let renderer = ImageRenderer(content: tile)
+        renderer.scale = 1
+        guard let image = renderer.cgImage else { return nil }
+        let pixels = NSBitmapImageRep(cgImage: image)
+        for y in 0..<pixels.pixelsHigh {
+            for x in 0..<pixels.pixelsWide {
+                if let color = pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), color.redComponent > 0.6, color.greenComponent < 0.3 {
+                    return CGPoint(x: x, y: y)
+                }
+            }
+        }
+        return nil
+    }
+
     @MainActor
     static func runHeadlessIfRequested() {
         guard ProcessInfo.processInfo.environment["SCROBLYTICS_DETAIL_CHECK"] != nil else { return }
@@ -61,12 +88,26 @@ enum DetailChecks {
             check("a badge is drawn when it is always shown or revealed, and hidden otherwise",
                   EntityMenuAffordance.badgeIsVisible(alwaysVisible: true, revealed: false) && EntityMenuAffordance.badgeIsVisible(alwaysVisible: false, revealed: true)
                   && !EntityMenuAffordance.badgeIsVisible(alwaysVisible: false, revealed: false))
+            check("a tile makes its badge only when it is first wanted, and keeps it afterwards",
+                  !EntityMenuAffordance.badgeIsBuilt(alwaysVisible: false, wasRevealed: false, reachedWithoutPointer: false)
+                  && EntityMenuAffordance.badgeIsBuilt(alwaysVisible: false, wasRevealed: true, reachedWithoutPointer: false))
+            check("…but has it from the start where it is always shown, and for VoiceOver, Switch Control or keyboard navigation",
+                  EntityMenuAffordance.badgeIsBuilt(alwaysVisible: true, wasRevealed: false, reachedWithoutPointer: false)
+                  && EntityMenuAffordance.badgeIsBuilt(alwaysVisible: false, wasRevealed: false, reachedWithoutPointer: true))
+            if case .corner(let always, let inset, let drops) = EntityMenuAffordance.gridTile(inset: 16),
+               case .corner(_, _, let ordinaryDrops) = EntityMenuAffordance.corner() {
+                check("a grid tile's badge is revealed like any other but the tile takes no dragged picture; other corner badges do",
+                      !always && inset == 16 && !drops && ordinaryDrops)
+            } else {
+                check("a grid tile uses the corner badge", false)
+            }
             check("the badge sits against the right edge of an all-artwork tile, inset from the top and the edge (tile 150 wide, inset 6: 122 from the left)",
-                  EntityMenuBadgeGeometry.leadingOffset(tileWidth: 150, artworkWidth: nil, inset: 6) == 122)
+                  badgeOrigin(tileWidth: 150, artworkWidth: nil) == CGPoint(x: 122, y: 6), "\(String(describing: badgeOrigin(tileWidth: 150, artworkWidth: nil)))")
             check("…and against the right edge of the artwork on a tile where the artwork is only its left part (artwork 100 wide in a 400 wide tile: 72 from the left)",
-                  EntityMenuBadgeGeometry.leadingOffset(tileWidth: 400, artworkWidth: 100, inset: 6) == 72)
+                  badgeOrigin(tileWidth: 400, artworkWidth: 100) == CGPoint(x: 72, y: 6), "\(String(describing: badgeOrigin(tileWidth: 400, artworkWidth: 100)))")
             check("…never past the tile, and never before its left edge, whatever width is reported",
-                  EntityMenuBadgeGeometry.leadingOffset(tileWidth: 80, artworkWidth: 300, inset: 6) == 52 && EntityMenuBadgeGeometry.leadingOffset(tileWidth: 20, artworkWidth: nil, inset: 6) == 0)
+                  badgeOrigin(tileWidth: 80, artworkWidth: 300) == CGPoint(x: 52, y: 6) && badgeOrigin(tileWidth: 20, artworkWidth: nil) == CGPoint(x: 0, y: 6),
+                  "\(String(describing: badgeOrigin(tileWidth: 80, artworkWidth: 300))) \(String(describing: badgeOrigin(tileWidth: 20, artworkWidth: nil)))")
             check("the hide delay is short but longer than one frame", EntityMenuAffordance.hideDelay > .milliseconds(50) && EntityMenuAffordance.hideDelay < .milliseconds(500))
             check("the header leaves room under the title for the Actions button alone, or for it and Share, so a long title never runs under them",
                   DetailHeaderCard<EmptyView>.cornerButtonsReserve(sharing: false) == 40 && DetailHeaderCard<EmptyView>.cornerButtonsReserve(sharing: true) == 144

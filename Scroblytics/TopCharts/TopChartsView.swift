@@ -275,7 +275,7 @@ struct TopChartsView: View {
                     spacing: AppArtworkSizing.tileSpacing
                 ) {
                     ForEach(entries) { entry in
-                        drillLink(for: entry, affordance: .corner()) {
+                        drillLink(for: entry, affordance: .gridTile()) {
                             TopChartGridCell(entity: entity, entry: entry, metric: displayedMetric)
                         }
                         .drillDownHighlight()

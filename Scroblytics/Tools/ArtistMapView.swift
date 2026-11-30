@@ -283,6 +283,24 @@ final class ArtistMapModel {
         if options == before { Task { await rescope() } }
     }
 
+    /// Draws the map from an artist asked for elsewhere in the app. A period in which they weren't played would leave them alone in
+    /// the middle, so it widens to All time then.
+    func showFromElsewhere(_ name: String) {
+        if !wasPlayedInPeriod(name) { options.periodId = "alltime" }
+        chooseSeed(name)
+    }
+
+    private func wasPlayedInPeriod(_ name: String) -> Bool {
+        let key = ArtistMapNames.key(name)
+        let range = selectedRange()
+        var seen = Set<String>()
+        return snapshots.contains { play in
+            if let from = range.from, play.playedAt < from { return false }
+            if let to = range.to, play.playedAt > to { return false }
+            return seen.insert(play.artistName).inserted && ArtistMapNames.key(play.artistName) == key
+        }
+    }
+
     func optionsChanged(from old: Options) {
         if old.count != options.count || old.periodId != options.periodId || old.mode != options.mode
             || old.seedArtist != options.seedArtist || old.reach != options.reach {
@@ -605,8 +623,11 @@ struct ArtistMapView: View {
     private static let toolId = "artistMap"
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(ArtistMapRouter.self) private var router: ArtistMapRouter?
     @State private var model: ArtistMapModel
     @State private var showingSeedSearch = false
+    /// True once the saved choices and the history are in, so an artist asked for elsewhere can be drawn over them.
+    @State private var isReady = false
     /// The heights of what sits above and below the map, measured, so the map can take all the rest of the window.
     @State private var headerHeight: CGFloat = 120
     @State private var stripHeight: CGFloat = 30
@@ -629,8 +650,15 @@ struct ArtistMapView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Self.pageSpacing) {
-                PageSettingsHeader("Artist Map") { controls }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+                VStack(alignment: .leading, spacing: Self.pageSpacing) {
+                    if navigation.originWasOpenedOverAnotherPage {
+                        returnBreadcrumb("Back", help: "Back to the page you came from") { navigation.closePageOver() }
+                    } else if let predecessor = navigation.predecessor, !navigation.isOverAnotherPage {
+                        returnBreadcrumb(predecessor.source, help: "Back to \(predecessor.detail)") { navigation.returnToPredecessor() }
+                    }
+                    PageSettingsHeader("Artist Map") { controls }
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
                 if model.isLoadingHistory {
                     ProgressView("Reading your history…").frame(maxWidth: .infinity, minHeight: 240)
                 } else if !model.hasHistory {
@@ -679,12 +707,18 @@ struct ArtistMapView: View {
         }
         .task {
             guard !model.isSnapshotSample else { return }
+            isReady = false
             model.options = ToolFilterSettingsStore.load(ArtistMapModel.Options.self, toolId: Self.toolId, context: modelContext, default: ArtistMapModel.Options())
             await model.start()
+            guard !Task.isCancelled else { return }
+            isReady = true
+            showRequestedArtist()
             #if DEBUG
             if Tour.minutes != nil { await model.runTourScript() }
             #endif
         }
+        .onChange(of: router?.request?.id) { if isReady { showRequestedArtist() } }
+        .onDisappear { isReady = false }
         .onReceive(NotificationCenter.default.publisher(for: .artistOriginDidUpdate)) { _ in
             guard !model.isSnapshotSample else { return }
             model.reloadOrigins()
@@ -693,6 +727,37 @@ struct ArtistMapView: View {
             guard !model.isSnapshotSample else { return }
             ToolFilterSettingsStore.save(new, toolId: Self.toolId, context: modelContext)
             model.optionsChanged(from: old)
+        }
+    }
+
+    private func showRequestedArtist() {
+        guard let artist = router?.take() else { return }
+        showingSeedSearch = false
+        model.showFromElsewhere(artist)
+    }
+
+    /// "‹ Library › Artist Map": the way back to the tab or page the map was asked for from, as the Query page shows its way back.
+    private func returnBreadcrumb(_ title: String, help: String, action: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Button(action: action) {
+                Image(systemName: "chevron.left")
+                    .font(AppTypography.navigationIcon)
+                    .frame(width: 34, height: 34)
+                    .background(.regularMaterial, in: Circle())
+                    .overlay(Circle().stroke(.separator.opacity(0.5), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .help(help)
+            Button(title, action: action)
+                .buttonStyle(.plain)
+                .font(AppTypography.metadata)
+                .foregroundStyle(.secondary)
+            Image(systemName: "chevron.right")
+                .font(AppTypography.denseBadge)
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+            Text("Artist Map").font(AppTypography.compactTitle)
+            Spacer()
         }
     }
 
@@ -858,6 +923,8 @@ private struct ArtistMapCanvas: View {
             }
             .contentShape(Rectangle())
             .onGeometryChange(for: CGSize.self) { $0.size } action: { model.canvasChanged($0) }
+            // A new seed is shown whole and in the middle, however the last map had been moved or zoomed.
+            .onChange(of: model.seedKey) { scale = 1; pinchBase = 1; offset = .zero }
             .gesture(
                 DragGesture(minimumDistance: 4)
                     .updating($drag) { value, state, _ in state = value.translation }

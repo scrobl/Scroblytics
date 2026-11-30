@@ -39,6 +39,8 @@ struct ToolsView: View {
                         // prevents a Trends handoff from accidentally returning to the Tools landing page.
                         .navigationBarBackButtonHidden(
                             descriptor.id == .query || overviewToolRequest == descriptor.id || (descriptor.id == .collageGenerator && navigation.isOverQuery)
+                                // Asked for from another page or tab, the map shows its own way back.
+                                || (descriptor.id == .artistMap && (navigation.predecessor != nil || navigation.isOverAnotherPage))
                         )
                 }
                 .navigationDestination(for: ArtistIdentity.self) { ArtistDetailView(identity: $0, settings: settings, navigation: navigation) }
@@ -55,7 +57,7 @@ struct ToolsView: View {
             guard CollageHandoff.shared.pending != nil, let collage = ToolDescriptor.all.first(where: { $0.id == .collageGenerator }) else { return }
             navigation.pushOverQuery(collage)
         }
-        .onChange(of: navigation.path.count) { navigation.restoreQueryOriginIfPopped() }
+        .onChange(of: navigation.path.count) { navigation.restoreOriginIfPopped() }
         .onChange(of: overviewToolRequest) { routeOverviewTool() }
         .onChange(of: openToolRequest) { routeOpenTool() }
         .onChange(of: similarRouter.pending?.id) { routeSimilarRequest() }

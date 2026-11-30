@@ -472,12 +472,12 @@ enum DetailChecks {
             overQuery.pushOverQuery(collage)
             overQuery.setOrigin(.tools, label: "Collage Generator")
             overQuery.path.removeLast()
-            overQuery.restoreQueryOriginIfPopped()
+            overQuery.restoreOriginIfPopped()
             check("closing the page by the system Back puts the query's origin back too", !overQuery.isOverQuery && overQuery.origin == .query && overQuery.originLabel == nil)
             overQuery.pushOverQuery(collage)
             overQuery.setOrigin(.tools, label: "Collage Generator")
             overQuery.path.append(ArtistIdentity(name: "Artist A"))
-            overQuery.restoreQueryOriginIfPopped()
+            overQuery.restoreOriginIfPopped()
             check("opening an artist from the collage keeps the collage as the origin until it is closed", overQuery.isOverQuery && overQuery.originLabel == "Collage Generator" && overQuery.path.count == 3)
 
             // The Query page announcing itself again with an artist open on top of it must not strand Back and the first crumb.

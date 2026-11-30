@@ -62,6 +62,18 @@ private final class SyncProgressState {
 struct ContentView: View {
     private enum Tab: Hashable {
         case overview, library, topCharts, trends, tools, milestones, timeline
+
+        var title: String {
+            switch self {
+            case .overview: "Overview"
+            case .library: "Library"
+            case .topCharts: "Top Charts"
+            case .trends: "Trends"
+            case .tools: "Tools"
+            case .milestones: "Milestones"
+            case .timeline: "Timeline"
+            }
+        }
     }
 
     let modelContainer: ModelContainer
@@ -85,6 +97,7 @@ struct ContentView: View {
     @State private var selectedTopChartsEntity: TopChartsEntity = .artist
     @State private var overviewToolRequest: ToolDescriptor.Kind?
     @State private var openToolRequest: ToolDescriptor.Kind?
+    @State private var artistMapRouter = ArtistMapRouter()
     @State private var overviewSimilarSeeds: [SimilarSeed] = []
     @State private var overviewTrendsFocus: TrendsFocus?
     @State private var hasOverviewReturn = false
@@ -304,7 +317,8 @@ struct ContentView: View {
             askRouter: askSimilarRouter, askSuggestions: askSuggestions, nowPlaying: nowPlayingStore, popularity: popularityStore, onAskSimilar: { showingAsk = false; selectedTab = .tools },
             onAccountConnected: { startSync(full: false) },
             onStopRequested: { stopSync() },
-            onOpenTool: { kind in openToolRequest = kind; selectedTab = .tools }
+            onOpenTool: { kind in openToolRequest = kind; selectedTab = .tools },
+            artistMap: artistMapRouter, onShowArtistMap: { showArtistMap() }
         )
         .environment(popularityStore)
         .environment(tagStore)
@@ -375,9 +389,26 @@ struct ContentView: View {
                     .environment(flaggedTracksStore)
                     .environment(libraryGapBadgeStore)
                     .environment(popularityStore)
+                    .environment(artistMapRouter)
             }
         }
         .modifier(ContentViewAlerts(imageResolutionError: $imageResolutionError, syncError: $syncError))
+    }
+
+    /// "Show in Artist Map" in an artist's menu. On the Tools tab the map opens on top of what is showing; from another tab it opens
+    /// in Tools with a way back there, leaving that tab as it was.
+    private func showArtistMap() {
+        guard let map = ToolDescriptor.all.first(where: { $0.id == .artistMap }) else { return }
+        showingSearch = false
+        // A route left over from Overview would put its own page back when Tools appears.
+        overviewToolRequest = nil
+        if selectedTab == .tools {
+            toolsNavigation.showToolPage(map, named: map.name)
+        } else {
+            let source = selectedTab
+            toolsNavigation.open(map, from: DetailPredecessor(source: source.title, detail: source.title, onReturn: { selectedTab = source }))
+            selectedTab = .tools
+        }
     }
 
     private func beginOverviewRoute(to tab: Tab) {

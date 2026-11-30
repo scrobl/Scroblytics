@@ -342,7 +342,8 @@ extension View {
     func toolRuntime(
         gapBadges: LibraryGapBadgeStore, tagWriter: TagWriteRunner, work: BackgroundWorkStore, container: ModelContainer,
         askRouter: AskSimilarRouter, askSuggestions: AskSuggestionStore, nowPlaying: NowPlayingStore, popularity: PopularityStore, onAskSimilar: @escaping () -> Void,
-        onAccountConnected: @escaping () -> Void, onStopRequested: @escaping () -> Void, onOpenTool: @escaping (ToolDescriptor.Kind) -> Void
+        onAccountConnected: @escaping () -> Void, onStopRequested: @escaping () -> Void, onOpenTool: @escaping (ToolDescriptor.Kind) -> Void,
+        artistMap: ArtistMapRouter, onShowArtistMap: @escaping () -> Void
     ) -> some View {
         libraryGapBadges(gapBadges, container: container)
             .connectivityPrompt()
@@ -350,6 +351,8 @@ extension View {
             .environment(tagWriter)
             .environment(askRouter)
             .environment(askSuggestions)
+            .environment(artistMap)
+            .onChange(of: artistMap.request?.id) { onShowArtistMap() }
             .autoPlaylistRuntime(container: container, popularity: popularity, work: work)
             .task { askSuggestions.markStale(container: container) }
             .onReceive(NotificationCenter.default.publisher(for: .scrobbleSyncDidComplete)) { _ in

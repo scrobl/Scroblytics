@@ -88,6 +88,7 @@ enum ArtistMapChecks {
             refinementChecks(report, container)
             await lookupChecks(report)
             await cacheChecks(report, container)
+            await showInMapChecks(report, container)
             print(report.failures == 0 ? "ALL CHECKS PASSED" : "\(report.failures) CHECK(S) FAILED")
             exit(report.failures == 0 ? 0 : 1)
         }
@@ -602,6 +603,92 @@ enum ArtistMapChecks {
     }
 
     // MARK: The local answer cache
+
+    // MARK: Show in Artist Map
+
+    /// "Show in Artist Map" from an artist's menu: the request, the way back, and the period the map is drawn for.
+    @MainActor
+    private static func showInMapChecks(_ r: Report, _ container: ModelContainer) async {
+        let router = ArtistMapRouter()
+        let nothing = router.take()
+        router.show(artist: "Artist A")
+        let first = router.take()
+        r.check("an artist asked for is handed to the map once", nothing == nil && first == "Artist A" && router.take() == nil && router.request?.artist == "Artist A")
+        let firstID = router.request?.id
+        router.show(artist: "Artist A")
+        r.check("asking for the same artist again is a new request", router.request?.id != firstID && router.take() == "Artist A")
+
+        let map = ToolDescriptor.all.first { $0.id == .artistMap }!
+        let finder = ToolDescriptor.all.first { $0.id == .missingData }!
+        var returns = 0
+
+        // From another tab: the map alone on the Tools stack, with a way back that Query keeps.
+        let tools = DetailNavigationCoordinator(origin: .tools)
+        tools.path.append(finder)
+        tools.open(map, from: DetailPredecessor(source: "Library", detail: "Library", onReturn: { returns += 1 }))
+        tools.setOrigin(.tools, label: map.name)
+        r.check("a map opened from another tab offers that tab as the way back, not a page", !tools.originWasOpenedOverAnotherPage)
+        r.check("from another tab the map is alone on the Tools stack, with the way back", tools.path.count == 1 && tools.predecessor?.source == "Library" && !tools.isOverAnotherPage)
+        tools.setOrigin(.tools, label: map.name)
+        tools.goToArtist(ArtistIdentity(name: "Artist B"))
+        tools.showToolPage(map, named: map.name)
+        r.check("asked again from a page opened on the map, it goes back to that map", tools.path.count == 1 && tools.predecessor?.source == "Library" && returns == 0)
+        tools.rememberToolPage()
+        tools.path.append(ToolDescriptor.query)
+        tools.predecessor = DetailPredecessor(source: "Tools", detail: "Artist Map", onReturn: {})
+        tools.returnToPredecessor()
+        r.check("coming back from Query keeps the map's way back to its tab", tools.path.count == 1 && tools.predecessor?.source == "Library" && tools.originLabel == map.name)
+        tools.returnToPredecessor()
+        r.check("going back leaves the Tools stack empty and returns once", tools.path.isEmpty && tools.predecessor == nil && returns == 1)
+
+        // On the Tools tab: on top of the page that asked, whose own Back still works afterwards.
+        let stack = DetailNavigationCoordinator(origin: .tools)
+        stack.path.append(finder)
+        stack.setOrigin(.tools, label: finder.name)
+        stack.path.append(ArtistIdentity(name: "Artist A"))
+        stack.showToolPage(map, named: map.name)
+        r.check("on the Tools tab the map opens on top of the page that asked", stack.path.count == 3 && stack.isOverAnotherPage && !stack.isOverQuery && stack.predecessor == nil)
+        stack.setOrigin(.tools, label: map.name)
+        r.check("…and knows it has to offer the way back itself", stack.originWasOpenedOverAnotherPage)
+        stack.goToArtist(ArtistIdentity(name: "Artist B"))
+        stack.closePageOver()
+        r.check("closing it restores that page's origin", !stack.isOverAnotherPage && stack.originLabel == finder.name && stack.path.count == 2)
+        stack.goBack()
+        r.check("…so its Back still goes to the tool underneath", stack.path.count == 1)
+
+        // Two pages opened over others unwind one at a time.
+        let nested = DetailNavigationCoordinator(origin: .tools)
+        nested.path.append(ToolDescriptor.query)
+        nested.setOrigin(.query)
+        nested.pushOverQuery(ToolDescriptor.all.first { $0.id == .collageGenerator }!)
+        nested.setOrigin(.tools, label: "Collage Generator")
+        nested.showToolPage(map, named: map.name)
+        nested.setOrigin(.tools, label: map.name)
+        nested.path.removeLast()
+        nested.restoreOriginIfPopped()
+        let onCollage = nested.originLabel == "Collage Generator" && nested.isOverQuery
+        nested.returnToQuery()
+        r.check("a map over a collage over a query unwinds one page at a time", onCollage && nested.path.count == 1 && nested.origin == .query && !nested.isOverAnotherPage)
+
+        // The period.
+        guard ProcessInfo.processInfo.environment["SCROBLYTICS_STORE_PATH"] != nil else {
+            print("SKIP  the map period checks need SCROBLYTICS_STORE_PATH on a scratch store")
+            return
+        }
+        let context = container.mainContext
+        let recent = Date().addingTimeInterval(-2 * 86_400), longAgo = Date().addingTimeInterval(-800 * 86_400)
+        for (artist, when) in [("Recent Artist", recent), ("Old Artist", longAgo)] {
+            context.insert(Scrobble(artistName: artist, albumName: "Album", trackName: "Song", imageURL: nil, playedAt: when, lastConfirmedAt: .now))
+        }
+        try? context.save()
+        await ScrobbleHistoryCache.shared.invalidate()
+        let model = ArtistMapModel(container: container)
+        await model.start()
+        model.showFromElsewhere("Recent Artist")
+        r.check("an artist played in the map's period keeps it", model.options.mode == .seed && model.options.seedArtist == "Recent Artist" && model.options.periodId == "last30", model.options.periodId)
+        model.showFromElsewhere("Old Artist")
+        r.check("an artist not played in it widens the map to All time", model.options.seedArtist == "Old Artist" && model.options.periodId == "alltime", model.options.periodId)
+    }
 
     @MainActor
     private static func cacheChecks(_ r: Report, _ container: ModelContainer) async {

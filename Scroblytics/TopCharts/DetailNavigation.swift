@@ -52,7 +52,7 @@ final class DetailNavigationCoordinator {
         originDepth = 0
         predecessor = nil
         toolPageBeforeQuery = nil
-        queryUnderneath = nil
+        underneath = []
     }
 
     func setOrigin(_ origin: DetailNavigationOrigin, label: String? = nil) {
@@ -77,40 +77,75 @@ final class DetailNavigationCoordinator {
     }
 
     /// Where a tool stood when it opened Query, so Back from Query lands on that tool's page rather than the Tools landing page.
-    private var toolPageBeforeQuery: (depth: Int, origin: DetailNavigationOrigin, label: String?)?
+    private var toolPageBeforeQuery: (depth: Int, origin: DetailNavigationOrigin, label: String?, predecessor: DetailPredecessor?)?
 
     /// Called just before Query is pushed onto the stack.
     func rememberToolPage() {
-        toolPageBeforeQuery = (path.count, origin, originLabel)
+        toolPageBeforeQuery = (path.count, origin, originLabel, predecessor)
     }
 
-    /// Where the Query page stood when a page was opened on top of it (the Collage Generator, from its results): what the origin was, so the
-    /// breadcrumb and Back of the query are as it left them once that page is closed.
-    private var queryUnderneath: (depth: Int, origin: DetailNavigationOrigin, label: String?, originDepth: Int)?
+    /// What the origin was under each page opened on top of another one (the Collage Generator over a query's results, the Artist Map
+    /// over whatever page asked for it), so the breadcrumb and Back underneath are as they were once that page is closed.
+    private var underneath: [(depth: Int, origin: DetailNavigationOrigin, label: String?, originDepth: Int, isQuery: Bool)] = []
 
-    /// Whether the page now on top was opened from the Query page and returns to it.
-    var isOverQuery: Bool { queryUnderneath != nil }
+    /// Whether a page now on the stack was opened from the Query page and returns to it.
+    var isOverQuery: Bool { underneath.contains { $0.isQuery } }
+
+    /// Whether a page now on the stack was opened on top of another page of this stack.
+    var isOverAnotherPage: Bool { !underneath.isEmpty }
+
+    /// Whether the page that is the origin now was itself opened on top of another page, which it then has to offer the way back to.
+    var originWasOpenedOverAnotherPage: Bool { underneath.last.map { $0.depth == originDepth - 1 } ?? false }
+
+    /// Closes the page opened on top of another, with anything opened from it, and shows what was underneath.
+    func closePageOver() {
+        guard let under = underneath.last, path.count > under.depth else { return }
+        path.removeLast(path.count - under.depth)
+        restoreOriginIfPopped()
+    }
 
     /// Opens `destination` on top of the Query page; `returnToQuery()`, the page's own Back, or popping it by any means puts the query's origin back.
     func pushOverQuery<D: Hashable>(_ destination: D) {
-        queryUnderneath = (path.count, origin, originLabel, originDepth)
+        push(destination, overQuery: true)
+    }
+
+    /// Shows a tool's page, asked for from somewhere on this stack. When that tool is already underneath what is showing, goes back
+    /// to it; otherwise opens it on top, so Back returns to the page that asked.
+    func showToolPage<D: Hashable>(_ destination: D, named name: String) {
+        if originLabel == name, originDepth > 0, path.count >= originDepth {
+            goToOrigin()
+        } else {
+            push(destination, overQuery: false)
+        }
+    }
+
+    /// Shows `destination` alone on this stack, asked for from another tab, with `predecessor` as the way back there.
+    func open<D: Hashable>(_ destination: D, from predecessor: DetailPredecessor) {
+        goHome()
+        self.predecessor = predecessor
+        path.append(destination)
+    }
+
+    private func push<D: Hashable>(_ destination: D, overQuery: Bool) {
+        underneath.append((path.count, origin, originLabel, originDepth, overQuery))
         path.append(destination)
     }
 
     /// Closes what was opened over the query and shows the query again.
     func returnToQuery() {
-        guard let under = queryUnderneath else { return }
+        guard let under = underneath.last(where: { $0.isQuery }) else { return }
         if path.count > under.depth { path.removeLast(path.count - under.depth) }
-        restoreQueryOriginIfPopped()
+        restoreOriginIfPopped()
     }
 
-    /// Called whenever the stack changes: once the page opened over the query is gone, the query's origin is back in force.
-    func restoreQueryOriginIfPopped() {
-        guard let under = queryUnderneath, path.count <= under.depth else { return }
-        queryUnderneath = nil
-        origin = under.origin
-        originLabel = under.label
-        originDepth = under.originDepth
+    /// Called whenever the stack changes: once a page opened over another is gone, the origin underneath is in force again.
+    func restoreOriginIfPopped() {
+        while let under = underneath.last, path.count <= under.depth {
+            underneath.removeLast()
+            origin = under.origin
+            originLabel = under.label
+            originDepth = under.originDepth
+        }
     }
 
     /// Back to the tab that opened this one. A Query opened from a tool returns to that tool's page; otherwise the cross-tab stack is
@@ -124,8 +159,11 @@ final class DetailNavigationCoordinator {
             origin = page.origin
             originLabel = page.label
             originDepth = page.depth
+            // A tool that was itself opened from another tab keeps its way back there ("Tools" is the way back from Query, now used).
+            if page.predecessor?.source != "Tools" { self.predecessor = page.predecessor }
         } else {
             toolPageBeforeQuery = nil
+            underneath = []
             path = NavigationPath()
             originDepth = 0
         }

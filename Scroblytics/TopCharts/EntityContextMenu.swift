@@ -264,6 +264,8 @@ private struct EntityContextMenuItems: View {
     @Environment(LovedTracksStore.self) private var lovedTracksStore
     @Environment(FlaggedTracksStore.self) private var flaggedTracksStore
     @Environment(PopularityStore.self) private var popularityStore
+    /// Absent outside the main window, where there is no map to show.
+    @Environment(ArtistMapRouter.self) private var artistMapRouter: ArtistMapRouter?
     @Binding var hasCustomImage: Bool
     @Binding var errorMessage: String?
     @Binding var resyncMessage: String?
@@ -316,6 +318,12 @@ private struct EntityContextMenuItems: View {
 
         if target.kind == .album, let onFixAlbumMatch {
             Button("Fix Album Match…", action: onFixAlbumMatch)
+            Divider()
+        }
+
+        if target.kind == .artist, let artistMapRouter, !TextNormalization.isCompilationArtist(target.artist) {
+            Button("Show in Artist Map") { artistMapRouter.show(artist: target.artist) }
+                .help("Draws the Artist Map from this artist: the artists in your library that Last.fm says are most similar")
             Divider()
         }
 

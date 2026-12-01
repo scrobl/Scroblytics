@@ -61,6 +61,13 @@ enum AlbumMatchStatus: String, CaseIterable, Sendable {
     }
 }
 
+/// A Last.fm album whose tracklist is in use without anyone having confirmed it and with too little of it played to be sure by the
+/// numbers: the page says so and offers to confirm it.
+struct UnconfirmedAlbumMatch: Sendable, Equatable {
+    let artist: String
+    let album: String
+}
+
 struct AlbumTurnoverMatchResult: Sendable {
     let basis: AlbumMatchBasis
     /// True when a canonical tracklist was found but classified ambiguous.
@@ -84,6 +91,7 @@ struct AlbumTurnoverMatchResult: Sendable {
     /// True one-track singles aren't a full-album listening pattern.
     let applicable: Bool
     let resolved: Bool
+    var unconfirmed: UnconfirmedAlbumMatch?
 }
 
 /// The Album Turnover matching/classification pipeline
@@ -362,7 +370,9 @@ enum AlbumTurnoverEngine {
     /// is written, so the next lookup retries instead of freezing a blip as
     /// a permanent "no catalog match." Only a genuine `.found` or `.noMatch`
     /// is cached, and cached indefinitely — tracklists don't change (explicit
-    /// PRD requirement, not an optional optimization). A 120ms politeness
+    /// PRD requirement, not an optional optimization). The one exception is a
+    /// miss for an album still being played, which `retryMissIfDue` asks about
+    /// again. A 120ms politeness
     /// delay follows every live fetch attempt regardless of outcome — never on a cache hit,
     /// since no network call was made.
     static func getCachedTracklist(
@@ -388,6 +398,44 @@ enum AlbumTurnoverEngine {
                     cacheKey: key, canonicalArtist: nil, canonicalAlbum: nil, tracks: nil, cachedAt: Date()
                 ))
             }
+            try context.save()
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            return fetched
+        } catch {
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            throw error
+        }
+    }
+
+    /// How long a saved "no tracklist" answer stands before it may be asked again.
+    nonisolated static let missRetryAfterDays = 3
+    /// Only an album played within this many days is asked about again: a new release often has no tracklist on Last.fm at first.
+    nonisolated static let missRetryPlayedWithinDays = 30
+
+    nonisolated static func isMissDueForRetry(cachedAt: Date, lastPlayed: Date, now: Date) -> Bool {
+        now.timeIntervalSince(cachedAt) >= Double(missRetryAfterDays) * 86_400
+            && now.timeIntervalSince(lastPlayed) <= Double(missRetryPlayedWithinDays) * 86_400
+    }
+
+    /// Asks Last.fm again about a saved "no tracklist" answer that is due. Nil, with nothing sent, when there is no saved
+    /// miss or it isn't due. Either answer is saved with today's date; a failure throws and leaves the saved miss as it was.
+    static func retryMissIfDue(
+        context: ModelContext, client: LastfmAPIClient, artist: String, album: String, lastPlayed: Date, now: Date = Date()
+    ) async throws -> AlbumTracklistResult? {
+        let key = tracklistCacheKey(artist: artist, album: album)
+        var descriptor = FetchDescriptor<AlbumTracklistCacheEntry>(predicate: #Predicate { $0.cacheKey == key })
+        descriptor.fetchLimit = 1
+        guard let entry = try context.fetch(descriptor).first, entry.tracks == nil,
+              isMissDueForRetry(cachedAt: entry.cachedAt, lastPlayed: lastPlayed, now: now)
+        else { return nil }
+        do {
+            let fetched = try await client.fetchAlbumTracklist(artist: artist, album: album)
+            if case .found(let tracklist) = fetched {
+                entry.canonicalArtist = tracklist.artist
+                entry.canonicalAlbum = tracklist.album
+                entry.tracks = tracklist.tracks
+            }
+            entry.cachedAt = now
             try context.save()
             try? await Task.sleep(nanoseconds: 120_000_000)
             return fetched
@@ -426,7 +474,8 @@ enum AlbumTurnoverEngine {
     ///     UNCONDITIONALLY `.canonical` — the confidence classifier is
     ///     bypassed entirely once a human has confirmed the match.
     ///   - tracklist found + no resolution: run `classifyConfidence`;
-    ///     confident -> `.canonical`, else `.ambiguous`/`.observed`.
+    ///     confident -> `.canonical`. Otherwise, if it is the album asked for and every track played is on it
+    ///     (`fitsEveryPlay`, even after a single play) -> `.canonical`, marked `unconfirmed`. Else `.ambiguous`/`.observed`.
     /// The catalog lookup a resolution needs, if any: `.observed` and `.manual` resolutions
     /// never look anything up; a `.canonical` one looks up its own canonical name; no
     /// resolution looks up the group's own artist + edition-stripped display name.
@@ -456,6 +505,10 @@ enum AlbumTurnoverEngine {
     ) async throws -> AlbumTurnoverMatchResult {
         var lookup: AlbumTracklistResult?
         if let request = tracklistRequest(group: group, resolution: resolution) {
+            if let lastPlayed = group.scrobbles.last?.playedAt {
+                // A failed second try leaves the saved miss standing, so what is shown without a tracklist still shows.
+                _ = try? await retryMissIfDue(context: context, client: client, artist: request.artist, album: request.album, lastPlayed: lastPlayed)
+            }
             lookup = try await getCachedTracklist(context: context, client: client, artist: request.artist, album: request.album)
         }
         return matchResult(group: group, resolution: resolution, lookup: lookup)
@@ -476,6 +529,7 @@ enum AlbumTurnoverEngine {
         var canonicalAlbum: String?
         var canonicalTrackCount: Int?
         var coverage: Double?
+        var unconfirmed: UnconfirmedAlbumMatch?
 
         if case .observed = resolution {
             basis = .observed
@@ -500,11 +554,13 @@ enum AlbumTurnoverEngine {
                     canonicalAlbum = tracklist.album
                 } else {
                     let confidence = classifyConfidence(canonicalCount: canonNorm.count, observedDistinct: observed.count, coverage: cov)
-                    if confidence == .confident {
+                    let sureByNumbers = confidence == .confident
+                    if sureByNumbers || fitsEveryPlay(group: group, request: request, tracklist: tracklist, observed: observed.titles) {
                         basis = .canonical
                         denominatorTitles = tracklist.tracks
                         canonicalArtist = tracklist.artist
                         canonicalAlbum = tracklist.album
+                        if !sureByNumbers { unconfirmed = UnconfirmedAlbumMatch(artist: tracklist.artist, album: tracklist.album) }
                     } else {
                         ambiguous = true
                         basis = .observed
@@ -524,8 +580,22 @@ enum AlbumTurnoverEngine {
             canonicalArtist: canonicalArtist, canonicalAlbum: canonicalAlbum, canonicalTrackCount: canonicalTrackCount,
             observedDistinct: observed.count, coverage: coverage,
             denominatorTitles: denominatorTitles, trackCount: trackCount, applicable: applicable,
-            resolved: resolution != nil
+            resolved: resolution != nil, unconfirmed: unconfirmed
         )
+    }
+
+    /// Whether Last.fm's tracklist can be used however little of the album has been played: it is the album that was asked for (the same
+    /// artist and album name, edition words aside) and every track played is on it. Comparing only with the tracks played instead would
+    /// call two songs of ten a full listen-through.
+    nonisolated static func fitsEveryPlay(group: AlbumGroup, request: TracklistRequest, tracklist: AlbumTracklist, observed: [String]) -> Bool {
+        func name(_ album: String) -> String {
+            let normalized = TextNormalization.normalizeAlbumName(album)
+            return normalized.isEmpty ? album.trimmingCharacters(in: .whitespaces).lowercased() : normalized
+        }
+        guard !observed.isEmpty, name(tracklist.album) == name(request.album),
+              TextNormalization.trackMatchesArtistContext(trackArtist: tracklist.artist, context: group.artist) else { return false }
+        let listed = Set(tracklist.tracks.map(TextNormalization.normalizeTrackTitleFolded))
+        return observed.allSatisfy { listed.contains(TextNormalization.normalizeTrackTitleFolded($0)) }
     }
 
     // MARK: - Cycle math
@@ -685,6 +755,7 @@ enum AlbumTurnoverEngine {
         let isCompilation: Bool
         let groupKey: String
         let imageURL: String?
+        var unconfirmed: UnconfirmedAlbumMatch?
     }
 
     /// Composes the matching/classification branch (`resolveTurnover`) with
@@ -709,7 +780,7 @@ enum AlbumTurnoverEngine {
             inProgressHeard: cycles.inProgressHeard, inProgressTotal: cycles.inProgressTotal, inProgressMissing: cycles.inProgressMissing,
             tracks: cycles.trackStates, isCompilation: TextNormalization.isCompilationArtist(group.artist),
             groupKey: groupKey(for: group),
-            imageURL: TextNormalization.firstNonPlaceholderImage(group.scrobbles.map(\.imageURL))
+            imageURL: TextNormalization.firstNonPlaceholderImage(group.scrobbles.map(\.imageURL)), unconfirmed: match.unconfirmed
         )
     }
 
@@ -755,6 +826,21 @@ enum AlbumTurnoverEngine {
         nonisolated func missingRequest(for group: AlbumGroup) -> TracklistRequest? {
             guard let request = AlbumTurnoverEngine.tracklistRequest(group: group, resolution: resolution(for: group)),
                   tracklists[AlbumTurnoverEngine.tracklistCacheKey(artist: request.artist, album: request.album)] == nil
+            else { return nil }
+            return request
+        }
+
+        /// When each saved "no tracklist" answer (a cache key in `tracklists`) was given.
+        var missDates: [String: Date] = [:]
+
+        /// The lookup to ask again for this group: its saved answer is "no tracklist" and it is due.
+        nonisolated func retryRequest(for group: AlbumGroup, now: Date) -> TracklistRequest? {
+            // How recently it was played comes first: it is cheap and rules out most albums.
+            guard let lastPlayed = group.scrobbles.last?.playedAt,
+                  now.timeIntervalSince(lastPlayed) <= Double(AlbumTurnoverEngine.missRetryPlayedWithinDays) * 86_400,
+                  let request = AlbumTurnoverEngine.tracklistRequest(group: group, resolution: resolution(for: group)),
+                  let asked = missDates[AlbumTurnoverEngine.tracklistCacheKey(artist: request.artist, album: request.album)],
+                  AlbumTurnoverEngine.isMissDueForRetry(cachedAt: asked, lastPlayed: lastPlayed, now: now)
             else { return nil }
             return request
         }
@@ -809,6 +895,7 @@ enum AlbumTurnoverEngine {
         var snapshot = Snapshot()
         for entry in (try? context.fetch(FetchDescriptor<AlbumTracklistCacheEntry>())) ?? [] {
             snapshot.tracklists[entry.cacheKey] = result(from: entry)
+            if entry.tracks == nil { snapshot.missDates[entry.cacheKey] = entry.cachedAt }
         }
         for album in (try? context.fetch(FetchDescriptor<Album>())) ?? [] {
             if let resolution = resolution(from: album) { snapshot.resolutions[album.identityKey] = resolution }
@@ -933,11 +1020,31 @@ enum AlbumTurnoverEngine {
     /// groups still missing a tracklist go through `resolveAlbumTurnover`, which fetches it from
     /// Last.fm (sequentially, rate-limited) and caches it, exactly as before. Measured after a
     /// first sync: this loop alone had kept the main thread ~60% busy for minutes.
+    /// Saved misses that are due (`retryMissIfDue`) are asked again first.
     static func resolveTurnovers(
         for groups: [AlbumGroup], context: ModelContext, client: LastfmAPIClient
     ) async throws -> [AlbumTurnover] {
         let container = context.container
-        let snapshot = await offMain { await AlbumTurnoverDataReader(modelContainer: container).loadSnapshot() }
+        var loaded = await offMain { await AlbumTurnoverDataReader(modelContainer: container).loadSnapshot() }
+        let now = Date()
+        let due = await offMain { [loaded] in
+            groups.compactMap { group -> (request: TracklistRequest, lastPlayed: Date)? in
+                guard let request = loaded.retryRequest(for: group, now: now), let lastPlayed = group.scrobbles.last?.playedAt else { return nil }
+                return (request, lastPlayed)
+            }
+        }
+        for (request, lastPlayed) in due {
+            do {
+                if let answer = try await retryMissIfDue(
+                    context: context, client: client, artist: request.artist, album: request.album, lastPlayed: lastPlayed, now: now
+                ) {
+                    loaded.tracklists[tracklistCacheKey(artist: request.artist, album: request.album)] = answer
+                }
+            } catch {
+                break // Offline, refused or unreachable: the saved answers stand, and the rest wait for a later pass.
+            }
+        }
+        let snapshot = loaded
         let cached: [Int: AlbumTurnover] = await offMain {
             var cached: [Int: AlbumTurnover] = [:]
             for (index, group) in groups.enumerated() {

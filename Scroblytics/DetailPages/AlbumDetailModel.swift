@@ -52,6 +52,8 @@ final class AlbumDetailModel {
     var isLoadingReleaseDate = false
     var turnoverState = AlbumTurnoverState.unavailable
     var currentGroup: AlbumGroup?
+    /// Why confirming the album's match failed, when it did.
+    var matchError: String?
 
     /// What weather this album is played in more than usual (Settings › Weather); no tile unless there is something to say.
     var weatherLean = EntityWeatherLean.Result.unavailable
@@ -88,6 +90,7 @@ final class AlbumDetailModel {
         releaseDate = nil
         isLoadingReleaseDate = false
         currentGroup = nil
+        matchError = nil
         client = clientProvider()
         // The tiles are there from the first frame when a lookup is on its way.
         turnoverState = client == nil ? .unavailable : .loading
@@ -217,6 +220,18 @@ final class AlbumDetailModel {
             // Turnover is an extra, not core page content: a failure just leaves the tiles out.
             guard identity.id == requested.id else { return }
             turnoverState = .unavailable
+        }
+    }
+
+    /// Saves the tracklist in use as the person's own decision, as "Fix album match…" does, then reads it again.
+    func confirmMatch() async {
+        guard let context, let group = currentGroup, case .ready(let turnover) = turnoverState, let match = turnover.unconfirmed else { return }
+        do {
+            try AlbumMatchFixEngine.applyCanonical(context: context, group: group, canonicalArtist: match.artist, canonicalAlbum: match.album)
+            matchError = nil
+            await loadTurnover()
+        } catch {
+            matchError = error.localizedDescription
         }
     }
 

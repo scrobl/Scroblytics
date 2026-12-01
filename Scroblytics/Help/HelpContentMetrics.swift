@@ -144,7 +144,9 @@ extension HelpContent {
                     "A decision you saved with **Fix album match…** always wins (a Last.fm alternate, an Apple Music edition, a pasted list, or “use the tracks I’ve played”).",
                     "An edition you set apart with **Count this edition on its own** has its own decision, and with none it asks Last.fm for its exact title (edition words kept) instead of the plain release, so a 64-track anniversary edition is compared with its own 64-track list.",
                     "Otherwise the Last.fm tracklist for the album is looked up (and cached) and judged. It is **ambiguous** if the tracklist is more than twice or under 70% the length of the distinct tracks you’ve played, if you have scrobbled under 60% of its titles, or if either list is empty. Otherwise it is a confident match.",
-                    "With no usable match the tracks you have actually played are used.",
+                    "An ambiguous list is still used when it is the album asked for (same artist and album name, edition words aside) and **every track you have played is on it**, even after a single play. So a new album shows its whole tracklist at once, and a cycle means hearing all of it. Such a match counts as **Auto-matched**; its album page says it was matched automatically and offers **Confirm** and **Fix album match…**, because it could still be another edition than the one you play.",
+                    "With no usable match (or a played track missing from an ambiguous list) the tracks you have actually played are used.",
+                    "If Last.fm has **no tracklist** for an album (common just after a release), the app asks again once 3 days have passed, for as long as you have played the album within the last 30. It asks when you open the album’s page, and when turnover is worked out, such as after a sync. Any other saved tracklist is not asked about again.",
                 ]),
                 .heading("Details"),
                 .bullets([

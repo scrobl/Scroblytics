@@ -230,7 +230,7 @@ enum HelpFieldDefinitions {
     private static let album: [String: String] = [
         "albumEditionNames": "How many edition names of the album (the standard album, a Deluxe or Anniversary edition…) are counted together for turnover and the album match. 1 for an album with a single name, or an edition you counted on its own.",
         "albumOffListTracks": "How many different tracks you played under this album name that aren’t on the album’s matched tracklist, ignoring edition words in titles. No value when the album has no real tracklist (turnover then uses the tracks you played). Pending until the tracklist has been looked up.",
-        "albumMatchStatus": "How the album’s tracklist was matched on Last.fm. “Confirmed by you”: you fixed the match, or saved a tracklist. “Using played tracks”: you chose to ignore Last.fm’s tracklist. “Auto-matched”: found and looked consistent. “Uncertain match”: found but the track counts disagree. “No match found”. Pending until the tracklist has been looked up.",
+        "albumMatchStatus": "How the album’s tracklist was matched on Last.fm. “Confirmed by you”: you fixed the match, or saved a tracklist. “Using played tracks”: you chose to ignore Last.fm’s tracklist. “Auto-matched”: found, and either its track counts looked consistent or it holds every track you have played. “Uncertain match”: found, but the track counts disagree and something you played isn’t on it (or it is under another name). “No match found”. Pending until the tracklist has been looked up.",
     ]
 
     // MARK: Tags

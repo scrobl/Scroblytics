@@ -35,6 +35,121 @@ enum DetailChecks {
     }
 
     @MainActor
+    /// A saved "no tracklist" answer is asked about again after a few days while the album is still being played.
+    /// Made-up names, an in-memory store and a stand-in for Last.fm: nothing leaves the Mac.
+    private static func checkTracklistRetry(_ check: (String, Bool, String) -> Void) async {
+        func expect(_ label: String, _ ok: Bool, _ detail: String = "") { check(label, ok, detail) }
+        let now = Date()
+        func daysAgo(_ days: Double) -> Date { now.addingTimeInterval(-days * 86_400) }
+        expect("a miss is asked again after three days for an album played within thirty",
+               AlbumTurnoverEngine.isMissDueForRetry(cachedAt: daysAgo(3), lastPlayed: daysAgo(30), now: now))
+        expect("…but not sooner, and not for an album left alone longer",
+               !AlbumTurnoverEngine.isMissDueForRetry(cachedAt: daysAgo(2.9), lastPlayed: daysAgo(1), now: now)
+                   && !AlbumTurnoverEngine.isMissDueForRetry(cachedAt: daysAgo(10), lastPlayed: daysAgo(30.1), now: now))
+
+        guard let container = try? ModelContainer(for: Schema(AppSchema.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true)) else {
+            expect("a store for the retry checks opens", false)
+            return
+        }
+        let context = container.mainContext
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FirstRunChecks.StubTransport.self]
+        let client = LastfmAPIClient(apiKey: "abcdef0123456789abcdef0123456789", username: "someone", session: URLSession(configuration: configuration))
+        let listed = #"{"album": {"name": "New Record", "artist": "Artist A", "tracks": {"track": [{"name": "Song 1"}, {"name": "Song 2"}, {"name": "Song 3"}]}}}"#
+        let unlisted = #"{"album": {"name": "New Record", "artist": "Artist A"}}"#
+        func answer(_ body: String?, status: Int = 200) {
+            // The stand-in answers on the network's own thread.
+            FirstRunChecks.StubTransport.responder = { @Sendable _ in body.map { (status, $0) } }
+            FirstRunChecks.StubTransport.requests = 0
+        }
+        var requests: Int { FirstRunChecks.StubTransport.requests }
+        func row(_ album: String) -> AlbumTracklistCacheEntry? {
+            let key = AlbumTurnoverEngine.tracklistCacheKey(artist: "Artist A", album: album)
+            return (try? context.fetch(FetchDescriptor<AlbumTracklistCacheEntry>(predicate: #Predicate { $0.cacheKey == key })))?.first
+        }
+        func saveMiss(_ album: String, asked: Date) {
+            if let existing = row(album) { context.delete(existing) }
+            try? context.save()
+            context.insert(AlbumTracklistCacheEntry(
+                cacheKey: AlbumTurnoverEngine.tracklistCacheKey(artist: "Artist A", album: album),
+                canonicalArtist: nil, canonicalAlbum: nil, tracks: nil, cachedAt: asked
+            ))
+            try? context.save()
+        }
+        func retry(lastPlayed: Date) async throws -> AlbumTracklistResult? {
+            try await AlbumTurnoverEngine.retryMissIfDue(context: context, client: client, artist: "Artist A", album: "New Record", lastPlayed: lastPlayed, now: now)
+        }
+        /// True when the retry answers "not due" (not when it throws).
+        func leftAlone(lastPlayed: Date) async -> Bool {
+            do {
+                let answered = try await retry(lastPlayed: lastPlayed)
+                return answered == nil
+            } catch { return false }
+        }
+        func group(_ album: String, played: Date) -> AlbumGroup {
+            AlbumTurnoverEngine.buildAlbumGroups(from: [ScrobbleSnapshot(artistName: "Artist A", albumName: album, trackName: "Song 1", imageURL: nil, playedAt: played)])[0]
+        }
+
+        answer(listed)
+        saveMiss("New Record", asked: daysAgo(1))
+        let early = await leftAlone(lastPlayed: daysAgo(0))
+        saveMiss("New Record", asked: daysAgo(5))
+        let stale = await leftAlone(lastPlayed: daysAgo(40))
+        expect("a miss that isn't due sends nothing", early && stale && requests == 0 && row("New Record")?.tracks == nil, "requests=\(requests)")
+
+        answer(unlisted)
+        let stillNone = try? await retry(lastPlayed: daysAgo(0))
+        var saidNone = false
+        if case .noMatch? = stillNone { saidNone = true }
+        expect("still no tracklist: the miss is kept, dated today", saidNone && requests == 1 && row("New Record")?.tracks == nil && row("New Record")?.cachedAt == now, "requests=\(requests)")
+        let again = await leftAlone(lastPlayed: daysAgo(0))
+        expect("…and is not asked again straight away", again && requests == 1, "requests=\(requests)")
+
+        answer(#"{"error": 33, "message": "Pro Required"}"#, status: 403)
+        saveMiss("New Record", asked: daysAgo(5))
+        var refused = false
+        do { _ = try await retry(lastPlayed: daysAgo(0)) } catch { refused = true }
+        expect("a refused second try throws and leaves the saved miss as it was", refused && row("New Record")?.tracks == nil && row("New Record")?.cachedAt == daysAgo(5))
+
+        answer(listed)
+        let wasOffline = ConnectivityGate.isOffline
+        ConnectivityGate.set(offline: true)
+        var stopped = false
+        do { _ = try await retry(lastPlayed: daysAgo(0)) } catch is OfflineError { stopped = true } catch {}
+        ConnectivityGate.set(offline: wasOffline)
+        expect("offline sends nothing and leaves the saved miss as it was", stopped && requests == 0 && row("New Record")?.cachedAt == daysAgo(5), "requests=\(requests)")
+
+        _ = try? await retry(lastPlayed: daysAgo(0))
+        expect("a tracklist found on the second try replaces the miss", requests == 1 && row("New Record")?.tracks == ["Song 1", "Song 2", "Song 3"] && row("New Record")?.canonicalAlbum == "New Record")
+        let settled = await leftAlone(lastPlayed: daysAgo(0))
+        expect("a saved tracklist is never asked about again", settled && requests == 1, "requests=\(requests)")
+
+        // The album's page.
+        answer(nil)
+        saveMiss("New Record", asked: daysAgo(5))
+        let unreachable = try? await AlbumTurnoverEngine.resolveAlbumTurnover(context: context, group: group("New Record", played: daysAgo(0)), resolution: nil, client: client)
+        expect("an album page still shows when the second try can't connect", unreachable?.noCanonicalMatch == true && requests == 1, "requests=\(requests)")
+        answer(listed)
+        let old = try? await AlbumTurnoverEngine.resolveAlbumTurnover(context: context, group: group("New Record", played: daysAgo(40)), resolution: nil, client: client)
+        expect("an album not played lately keeps its saved miss", old?.noCanonicalMatch == true && requests == 0, "requests=\(requests)")
+        let found = try? await AlbumTurnoverEngine.resolveAlbumTurnover(context: context, group: group("New Record", played: daysAgo(0)), resolution: nil, client: client)
+        expect("opening a recently played album picks up its tracklist", found?.basis == .canonical && found?.trackCount == 3 && found?.unconfirmed != nil && requests == 1, "requests=\(requests)")
+
+        // Several albums at once, as after a sync.
+        answer(listed)
+        saveMiss("New Record", asked: daysAgo(5))
+        let many = try? await AlbumTurnoverEngine.resolveTurnovers(for: [group("New Record", played: daysAgo(0))], context: context, client: client)
+        expect("the pass over many albums asks again too", many?.first?.trackCount == 3 && requests == 1, "requests=\(requests)")
+        answer(nil)
+        saveMiss("New Record", asked: daysAgo(5))
+        saveMiss("Other Record", asked: daysAgo(5))
+        let offlineMany = try? await AlbumTurnoverEngine.resolveTurnovers(
+            for: [group("New Record", played: daysAgo(0)), group("Other Record", played: daysAgo(0))], context: context, client: client
+        )
+        expect("…and after one failure it stops asking, without failing the pass", offlineMany?.count == 2 && requests == 1, "\(offlineMany?.count ?? -1) requests=\(requests)")
+        FirstRunChecks.StubTransport.responder = { @Sendable _ in nil }
+    }
+
     static func runHeadlessIfRequested() {
         guard ProcessInfo.processInfo.environment["SCROBLYTICS_DETAIL_CHECK"] != nil else { return }
         Task { @MainActor in
@@ -138,6 +253,43 @@ enum DetailChecks {
             check("their values read plainly", clean[0].displayText == "11" && clean[1].displayText == AlbumTurnoverEngine.formatTurnoverRate(38) && clean[2].displayText == "7" && clean[3].displayText == "8 of 11", "\(clean.map(\.displayText))")
             check("a clean match asks for no attention", clean.allSatisfy { !$0.attention })
             check("the Turnover tile always carries the way to fix the match, as a pencil, and no other tile does", clean[1].onEdit != nil && clean[1].editImage == "pencil" && clean[1].editHelp == "Fix album match…" && clean.filter { $0.onEdit != nil }.count == 1)
+            // An album barely played: Last.fm's own tracklist is used as soon as everything played is on it.
+            let tenTracks = (1...10).map { "Song \($0)" }
+            func albumPlays(_ titles: [String], album: String = "New Record") -> AlbumGroup {
+                let history = titles.enumerated().map { n, title in
+                    ScrobbleSnapshot(artistName: "Artist A", albumName: album, trackName: title, imageURL: nil, playedAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(n) * 300))
+                }
+                return AlbumTurnoverEngine.buildAlbumGroups(from: history)[0]
+            }
+            func matched(_ group: AlbumGroup, tracks: [String], album: String = "New Record", artist: String = "Artist A", resolution: StoredAlbumResolution? = nil) -> AlbumTurnoverEngine.AlbumTurnover {
+                AlbumTurnoverEngine.assemble(group: group, match: AlbumTurnoverEngine.matchResult(
+                    group: group, resolution: resolution, lookup: .found(AlbumTracklist(album: album, artist: artist, tracks: tracks))
+                ))
+            }
+            let one = matched(albumPlays(["Song 3"]), tracks: tenTracks)
+            check("after a single play the whole Last.fm tracklist is used, marked as waiting to be confirmed",
+                  one.basis == .canonical && !one.ambiguous && one.applicable && one.trackCount == 10 && one.unconfirmed == UnconfirmedAlbumMatch(artist: "Artist A", album: "New Record"),
+                  "\(one.basis) \(one.trackCount) \(String(describing: one.unconfirmed))")
+            check("…with nothing completed and one track heard", one.cyclesCompleted == 0 && one.inProgressHeard == 1 && one.inProgressTotal == 10)
+            let two = matched(albumPlays(["Song 1", "Song 2"]), tracks: tenTracks)
+            check("two songs of ten are no longer a full listen-through", two.cyclesCompleted == 0 && two.inProgressHeard == 2 && two.trackCount == 10)
+            check("its status reads Auto-matched, with nothing to review",
+                  AlbumMatchStatus.classify(AlbumTurnoverEngine.matchResult(group: albumPlays(["Song 1"]), resolution: nil, lookup: .found(AlbumTracklist(album: "New Record", artist: "Artist A", tracks: tenTracks))), resolution: nil) == .autoMatched)
+            let stray = matched(albumPlays(["Song 1", "A Bonus Song"]), tracks: tenTracks)
+            check("a played track missing from the list keeps it uncertain, counting the tracks played", stray.basis == .observed && stray.ambiguous && stray.unconfirmed == nil && stray.trackCount == 2)
+            let other = matched(albumPlays(["Song 1"]), tracks: tenTracks, album: "A Different Record")
+            check("so does a list that comes back under another album name, or another artist",
+                  other.ambiguous && other.unconfirmed == nil && matched(albumPlays(["Song 1"]), tracks: tenTracks, artist: "Artist Z").ambiguous)
+            check("an edition word in the returned name, and a remaster note on a played title, don't stop the match",
+                  matched(albumPlays(["Song 1 - Remastered 2011"]), tracks: tenTracks, album: "New Record (Deluxe Edition)").basis == .canonical)
+            let full = matched(albumPlays(tenTracks), tracks: tenTracks)
+            check("a match sure by the numbers needs no confirming", full.basis == .canonical && full.unconfirmed == nil && full.cyclesCompleted == 1)
+            let kept = matched(albumPlays(["Song 1"]), tracks: tenTracks, resolution: .canonical(canonicalArtist: "Artist A", canonicalAlbum: "New Record"))
+            check("a confirmed one is no longer waiting", kept.basis == .canonical && kept.unconfirmed == nil && kept.resolved)
+            check("choosing the tracks played still wins", matched(albumPlays(["Song 1", "Song 2"]), tracks: tenTracks, resolution: .observed).basis == .observed)
+            let single = matched(albumPlays(["Song 1"]), tracks: ["Song 1"])
+            check("a one-track single still has no listen-through", !single.applicable)
+            await checkTracklistRetry(check)
             let uncertain = AlbumDetailModel.turnoverFacts(.ready(DetailSnapshots.sampleTurnover(ambiguous: true)), onFixAlbumMatch: { edits += 100 })
             check("an uncertain match says so, asks for a look, and its button is the fix, as a warning", uncertain[1].detail == "Uncertain match" && uncertain[1].attention && uncertain[1].editHelp == "Fix album match…" && uncertain[1].editImage == "exclamationmark.triangle.fill")
             uncertain[1].onEdit?()

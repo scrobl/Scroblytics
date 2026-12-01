@@ -71,6 +71,14 @@ struct AlbumDetailView: View {
                     )
                 }
 
+                if case .ready(let turnover) = model.turnoverState, turnover.applicable, turnover.unconfirmed != nil {
+                    AlbumAutoMatchNotice(
+                        error: model.matchError,
+                        onConfirm: { Task { await model.confirmMatch() } },
+                        onFix: { showingFixSheet = true }
+                    )
+                }
+
                 if settings.isGridView(for: .track, context: .detail) {
                     // The artwork grid is the same as before: only the tracks played in the period.
                     EntitySubListView(
@@ -180,5 +188,52 @@ struct AlbumDetailView: View {
         async let release: Void = model.loadReleaseDate()
         async let ranks: Void = model.loadYearlyTopRanks()
         _ = await (turnover, stats, time, release, ranks)
+    }
+}
+
+/// Shown on an album whose Last.fm tracklist is in use although little of it has been played and nobody has confirmed it: the table and
+/// the turnover figures already go by it, and one click keeps it.
+struct AlbumAutoMatchNotice: View {
+    /// Why confirming failed, when it did.
+    var error: String?
+    let onConfirm: () -> Void
+    let onFix: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    message
+                    Spacer(minLength: 8)
+                    buttons
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    message
+                    buttons
+                }
+            }
+            if let error {
+                Text(error).font(AppTypography.metadata).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private var message: some View {
+        Label("This tracklist was matched on Last.fm automatically. Is it the edition you play?", systemImage: "wand.and.stars")
+            .font(AppTypography.supporting)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 8) {
+            Button("Confirm", action: onConfirm)
+                .help("Keep this tracklist as your own choice for the album")
+            Button("Fix Album Match…", action: onFix)
+                .help("Choose a different tracklist, or use only the tracks you’ve played")
+        }
+        .fixedSize()
     }
 }

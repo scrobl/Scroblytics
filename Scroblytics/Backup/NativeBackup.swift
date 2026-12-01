@@ -142,6 +142,9 @@ enum NativeBackupFormat {
         /// The weather home place and the trips (where you were, for the weather). Optional for the same reason as above: restoring an
         /// archive without it leaves the current ones alone. Not the downloaded weather, which can be fetched again.
         var weatherLocations: WeatherLocationBook?
+        /// What Overview shows and in what order, when you changed it. Optional for the same reason as above: restoring an archive without it
+        /// leaves the current arrangement alone.
+        var overviewLayout: OverviewLayout?
         var theme: String
         var images: [String: Data]
     }
@@ -414,6 +417,7 @@ enum NativeBackupEngine {
         try restoreArtistOrigins(archive.artistOrigins, context: context, save: false)
         try restoreNameCorrections(archive.nameCorrections, context: context, save: false)
         restoreWeatherLocations(archive.weatherLocations)
+        restoreOverviewLayout(archive.overviewLayout)
 
         UserDefaults.standard.set(archive.theme, forKey: AppearancePreference.storageKey)
         let appSettings = try context.fetch(FetchDescriptor<AppSettings>()).first
@@ -431,6 +435,13 @@ enum NativeBackupEngine {
         WeatherTripStore.save(book.trips, file: tripsFile)
         WeatherStatus.removeCaches(ofTripsNotIn: book.trips)
         NotificationCenter.default.post(name: .weatherDidUpdate, object: nil)
+    }
+
+    /// Puts back the Overview arrangement. `nil` (never changed, or an archive from before it was backed up) leaves the current one alone.
+    static func restoreOverviewLayout(_ layout: OverviewLayout?, defaults: UserDefaults = .standard) {
+        guard let layout else { return }
+        OverviewLayoutStore.save(layout, defaults: defaults)
+        NotificationCenter.default.post(name: .overviewLayoutDidChange, object: nil)
     }
 
     /// Replaces the Library Gaps confirmations with the archive's. `nil` — an archive from before they were backed
@@ -642,7 +653,7 @@ enum NativeBackupEngine {
         let username = try context.fetch(FetchDescriptor<SyncState>()).first?.username
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
         let theme = UserDefaults.standard.string(forKey: AppearancePreference.storageKey) ?? AppearancePreference.dark.rawValue
-        return .init(format: "Scroblytics Native Backup", formatVersion: NativeBackupFormat.currentVersion, createdAt: Date(), appVersion: appVersion, username: username, albums: albums, tracks: tracks, artistImages: artistImages, albumImages: albumImages, flaggedTracks: flagged, savedConditionSets: conditions, legacySavedQueries: savedQueries, linerNotes: linerNotes, toolFilters: filters, dismissedLibraryGaps: dismissed, lovedAuditDecisions: auditDecisions, releaseYearDecisions: yearDecisions, tagRules: tagRules, albumEditionMatches: editionMatches, artistOrigins: originEdits, nameCorrections: nameCorrections, autoPlaylists: autoPlaylists, weatherLocations: weatherBook, theme: theme, images: images)
+        return .init(format: "Scroblytics Native Backup", formatVersion: NativeBackupFormat.currentVersion, createdAt: Date(), appVersion: appVersion, username: username, albums: albums, tracks: tracks, artistImages: artistImages, albumImages: albumImages, flaggedTracks: flagged, savedConditionSets: conditions, legacySavedQueries: savedQueries, linerNotes: linerNotes, toolFilters: filters, dismissedLibraryGaps: dismissed, lovedAuditDecisions: auditDecisions, releaseYearDecisions: yearDecisions, tagRules: tagRules, albumEditionMatches: editionMatches, artistOrigins: originEdits, nameCorrections: nameCorrections, autoPlaylists: autoPlaylists, weatherLocations: weatherBook, overviewLayout: OverviewLayoutStore.saved(), theme: theme, images: images)
     }
 
     nonisolated private static func decode(_ data: Data) throws -> NativeBackupFormat.Archive {

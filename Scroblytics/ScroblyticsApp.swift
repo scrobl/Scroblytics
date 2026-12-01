@@ -213,6 +213,7 @@ struct ScroblyticsApp: App {
         KeychainChecks.runHeadlessIfRequested()
         BuiltInKeyChecks.runHeadlessIfRequested(container: modelContainer)
         OverviewChecks.runHeadlessIfRequested()
+        OverviewLayoutChecks.runHeadlessIfRequested()
         OverviewDrillChecks.runHeadlessIfRequested(container: modelContainer)
         ArtistMapChecks.runHeadlessIfRequested(container: modelContainer)
         ArtistMapDump.runHeadlessIfRequested(container: modelContainer)

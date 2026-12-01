@@ -56,6 +56,10 @@ enum LayoutSnapshots {
             snapshotToolControls(into: folder)
             return
         }
+        if let folder = ProcessInfo.processInfo.environment["SCROBLYTICS_LAYOUT_SNAPSHOT_OVERVIEWCARDS"] {
+            snapshotOverviewCards(into: folder, container: container)
+            return
+        }
         if let folder = ProcessInfo.processInfo.environment["SCROBLYTICS_LAYOUT_SNAPSHOT_MENUBADGE"] {
             snapshotMenuBadge(into: folder, container: container)
             return
@@ -572,6 +576,86 @@ enum LayoutSnapshots {
                 await render(Form { ScrobblerWatchSettingsSection(store: on) }.formStyle(.grouped), width: 560, scheme: scheme, name: "settings-on")
             }
             suite.removePersistentDomain(forName: "scrobbler-watch-snapshot")
+            exit(0)
+        }
+    }
+
+    /// `SCROBLYTICS_LAYOUT_SNAPSHOT_OVERVIEWCARDS=<folder>`: Overview's four library cards, filled with made-up data and empty, in a three-column
+    /// row and in one column; the header with its Customize and Share buttons at several widths; and the Customize sheet. Light and dark.
+    @MainActor
+    private static func snapshotOverviewCards(into folder: String, container: ModelContainer) {
+        Task { @MainActor in
+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            @MainActor func render<V: View>(_ view: V, width: CGFloat, height: CGFloat? = nil, scheme: String, name: String) async {
+                let appearance = scheme == "dark" ? NSAppearance.Name.darkAqua : .aqua
+                let root = view.frame(width: width).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, scheme == "dark" ? .dark : .light)
+                    .environment(LovedTracksStore()).environment(FlaggedTracksStore()).environment(PopularityStore())
+                    .environment(LibraryGapBadgeStore()).environment(TagStore()).environment(TagWriteRunner()).environment(PendingSyncEventsStore())
+                    .modelContainer(container)
+                let host = NSHostingView(rootView: root)
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height ?? 300), styleMask: [.titled], backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: appearance)
+                window.contentView = host
+                window.setContentSize(NSSize(width: width, height: height ?? 300))
+                for _ in 0..<5 { try? await Task.sleep(for: .milliseconds(150)); host.layoutSubtreeIfNeeded() }
+                window.setContentSize(NSSize(width: width, height: height ?? max(host.fittingSize.height, 24)))
+                for _ in 0..<2 { try? await Task.sleep(for: .milliseconds(150)); host.layoutSubtreeIfNeeded() }
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "\(name)-\(scheme)-\(Int(width)).png"))
+                }
+            }
+            let countries = [("US", "United States", 640, 120), ("GB", "United Kingdom", 210, 41), ("CA", "Canada", 80, 9), ("DO", "Dominican Republic With A Very Long Name", 12, 1), ("IS", "Iceland", 3, 1), ("JP", "Japan", 1, 1)]
+                .map { OriginMapResult.CountryTotal(code: $0.0, name: $0.1, weight: $0.2, artists: $0.3) }
+            let map = OriginMapResult(metric: .plays, places: [], countries: countries, total: 1200, mapped: 946, notOnMap: [.notLookedUp: 254], pendingLength: 0)
+            let stamps = [("US", "United States"), ("GB", "United Kingdom"), ("IS", "Iceland"), ("JP", "Japan")].enumerated().map { index, country in
+                CountryPassportResult.Stamp(code: country.0, name: country.1, firstHeard: Date(timeIntervalSince1970: 1_500_000_000 + Double(index) * 20_000_000),
+                                            firstArtist: index == 3 ? "An Artist With A Very Long Name That Goes On Past The Card" : "Artist \(index + 1)", artists: 3, plays: 40)
+            }
+            let passport = CountryPassportResult(stamps: stamps, steps: [], unknownArtists: 4, knownArtists: 40)
+            let anniversaries = (0..<5).map { n in
+                ReleaseAnniversary(artist: "Artist A", album: n == 1 ? "A Very Long Album Title That Goes On And On Past The End Of The Card" : "Album \(n + 1)", years: n == 2 ? 1 : 10 + n,
+                                   day: Date(), isToday: n == 0, plays: 40 - n)
+            }
+            let fresh = (0..<5).map { n in
+                NewLibraryAlbum(artist: "Artist B", album: "New Album \(n + 1)", added: Date().addingTimeInterval(Double(-n) * 86_400 * 3), songs: 10, plays: [0, 1, 2, 0, 0][n])
+            }
+            for scheme in ["dark", "light"] {
+                for width in [CGFloat(1100), 380] {
+                    let columns = Array(repeating: GridItem(.flexible(), spacing: 16), count: width >= 900 ? 3 : 1)
+                    let filled = LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                        WhereFromCard(result: map, onOpen: {}, onSelectCountry: { _ in })
+                        PassportCard(result: passport, onOpen: {}, onSelectCountry: { _ in })
+                        ReleaseAnniversariesCard(entries: anniversaries)
+                        NewInLibraryCard(entries: fresh, readAt: Date())
+                    }
+                    .padding(16)
+                    // Inside a navigation stack, as on the page: outside one, a row that opens a page is drawn dimmed.
+                    let height: CGFloat = width >= 900 ? 560 : 1100
+                    await render(NavigationStack { ScrollView { filled } }, width: width, height: height, scheme: scheme, name: "cards")
+                    let empty = LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                        WhereFromCard(result: nil, onOpen: {}, onSelectCountry: { _ in })
+                        PassportCard(result: nil, onOpen: {}, onSelectCountry: { _ in })
+                        ReleaseAnniversariesCard(entries: [])
+                        NewInLibraryCard(entries: [], readAt: nil)
+                    }
+                    .padding(16)
+                    await render(empty, width: width, scheme: scheme, name: "cards-empty")
+                }
+                let options = DateRangePresets.build(oldestScrobbleDate: Date(timeIntervalSince1970: 1_500_000_000))
+                let settings = ChartDateSettings()
+                let range = (options.first { $0.id == settings.selectedRangeId } ?? options[0]).range()
+                for width in [CGFloat(1200), 760, 560] {
+                    let header = OverviewHeader(settings: settings, rangeOptions: options, currentRange: range)
+                        .overlay(alignment: .topTrailing) { OverviewHeaderButtons(customize: {}, card: { nil }, canShare: true) }
+                        .padding(16)
+                    await render(header, width: width, scheme: scheme, name: "header")
+                }
+                await render(OverviewCustomizeView(layout: .constant(.standard)), width: 470, height: 560, scheme: scheme, name: "customize")
+                var off = OverviewLayout.standard
+                off.sections[off.sections.firstIndex { $0.id == OverviewSectionID.cards.rawValue } ?? 0].shown = false
+                await render(OverviewCustomizeView(layout: .constant(off)), width: 470, height: 560, scheme: scheme, name: "customize-cards-off")
+            }
             exit(0)
         }
     }

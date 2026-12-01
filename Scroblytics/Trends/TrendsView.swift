@@ -6,6 +6,8 @@ enum TrendsFocus: String, Sendable {
     case listening
     case longTail
     case topTags
+    case originMap
+    case passport
 }
 
 /// Trends: how listening changes over time, grouped by the question each chart answers. Every chart is built on
@@ -88,109 +90,123 @@ struct TrendsView: View {
         var id: String { rawValue }
     }
     @AppStorage("trends.group") private var groupRaw = Group.listening.rawValue
+    /// A chart further down its group that the page should scroll to once it is there.
+    @State private var scrollTarget: TrendsFocus?
     private var group: Group { Group(rawValue: groupRaw) ?? .listening }
 
     private var page: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                PageSettingsHeader("Trends") {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) {
-                            DateRangeMenu(settings: settings, rangeOptions: rangeOptions)
-                            Divider().frame(height: 22)
-                            TrendsCompareControl(settings: trends, currentRange: currentRange)
-                            Spacer(minLength: 0)
-                        }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    PageSettingsHeader("Trends") {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 12) {
+                                DateRangeMenu(settings: settings, rangeOptions: rangeOptions)
+                                Divider().frame(height: 22)
+                                TrendsCompareControl(settings: trends, currentRange: currentRange)
+                                Spacer(minLength: 0)
+                            }
 
-                        VStack(alignment: .leading, spacing: 10) {
-                            DateRangeMenu(settings: settings, rangeOptions: rangeOptions)
-                            TrendsCompareControl(settings: trends, currentRange: currentRange)
+                            VStack(alignment: .leading, spacing: 10) {
+                                DateRangeMenu(settings: settings, rangeOptions: rangeOptions)
+                                TrendsCompareControl(settings: trends, currentRange: currentRange)
+                            }
                         }
                     }
-                }
-                Picker("Show", selection: $groupRaw) {
-                    ForEach(Group.allCases) { Text($0.rawValue).tag($0.rawValue) }
-                }
-                .pickerStyle(.segmented).labelsHidden()
-                .help("Trends is split into five groups so each screen stays short and only what you’re looking at is calculated.")
-                if let errorMessage, hasAnyPlaysInRange == nil {
-                    ContentUnavailableView("Failed to load Trends", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
-                } else if let hasAnyPlaysInRange {
-                    if !hasAnyPlaysInRange {
-                        HistoryEmptyState {
-                            ContentUnavailableView("No listening in this period", systemImage: "chart.line.uptrend.xyaxis",
-                                                   description: Text("Pick a wider date range, or sync your Last.fm history."))
+                    Picker("Show", selection: $groupRaw) {
+                        ForEach(Group.allCases) { Text($0.rawValue).tag($0.rawValue) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                    .help("Trends is split into five groups so each screen stays short and only what you’re looking at is calculated.")
+                    if let errorMessage, hasAnyPlaysInRange == nil {
+                        ContentUnavailableView("Failed to load Trends", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
+                    } else if let hasAnyPlaysInRange {
+                        if !hasAnyPlaysInRange {
+                            HistoryEmptyState {
+                                ContentUnavailableView("No listening in this period", systemImage: "chart.line.uptrend.xyaxis",
+                                                       description: Text("Pick a wider date range, or sync your Last.fm history."))
+                            }
+                        } else {
+                            if group == .listening, let volumeInputs {
+                                TrendsSection(title: "Volume over time", subtitle: "How much you listened, and when", comparison: true) {
+                                    TrendsVolumeChart(inputs: volumeInputs, openQuery: openQuery)
+                                }
+                            }
+                            if group == .listening, let heatmapInputs {
+                                TrendsSection(title: "When you listen", subtitle: "Scrobbles by day of the week and hour of the day, in your local time", comparison: true) {
+                                    TrendsHeatmapChart(inputs: heatmapInputs, openQuery: openQuery)
+                                }
+                            }
+                            if group == .listening, let discoveryInputs {
+                                TrendsSection(title: "Discovery", subtitle: "How much of what you play is new to you", comparison: true) {
+                                    TrendsDiscoveryChart(inputs: discoveryInputs, openQuery: openQuery)
+                                }
+                            }
+                            if group == .weather, let weatherInputs {
+                                TrendsWeatherGroup(inputs: weatherInputs, openQuery: openQuery)
+                            }
+                            if group == .sequence, let rankBumpInputs {
+                                TrendsSection(title: "Rankings", subtitle: "How the leaders of this period rose and fell") {
+                                    TrendsRankBumpChart(inputs: rankBumpInputs, openQuery: openQuery)
+                                }
+                            }
+                            if group == .habits, let longTailInputs {
+                                TrendsSection(title: "Long tail", subtitle: "How your listening is spread across everything you play") {
+                                    TrendsLongTailChart(inputs: longTailInputs, openQuery: openQuery)
+                                }
+                            }
+                            if group == .sequence, let flowInputs {
+                                TrendsSection(title: "Listening flow", subtitle: "What you tend to play right after what, within one sitting", comparison: true) {
+                                    TrendsFlowChart(inputs: flowInputs, openArtist: { navigation.goToArtist(ArtistIdentity(name: $0)) }, openQuery: openQuery)
+                                }
+                            }
+                            if group == .habits, let loyaltyInputs {
+                                TrendsSection(title: "Loyalty", subtitle: "Which things you keep coming back to, and which were a passing phase", comparison: true) {
+                                    TrendsLoyaltyChart(inputs: loyaltyInputs, openQuery: openQuery, openEntity: openEntity)
+                                }
+                            }
+                            if group == .taste, let originMapInputs {
+                                TrendsSection(title: "Where your music is from", subtitle: "Where the artists you play were born or formed") {
+                                    TrendsOriginMapChart(inputs: originMapInputs, openQuery: openQuery)
+                                }
+                            }
+                            if group == .taste, let localSceneInputs {
+                                TrendsSection(title: "Close to home", subtitle: "How much of what you play is by artists from your own city, region and country") {
+                                    TrendsLocalSceneChart(inputs: localSceneInputs, openQuery: openQuery)
+                                }
+                            }
+                            if group == .taste, let passportInputs {
+                                TrendsSection(title: "Countries you’ve heard", subtitle: "Every country you have heard an artist from, and when you first did") {
+                                    TrendsPassportChart(inputs: passportInputs, openQuery: openQuery)
+                                }
+                                .id(TrendsFocus.passport)
+                            }
+                            if group == .taste, let decadeInputs {
+                                TrendsSection(title: "Eras", subtitle: "Which decades your listening comes from", comparison: true) {
+                                    TrendsDecadeRiverChart(inputs: decadeInputs, openQuery: openQuery)
+                                }
+                            }
+                            if group == .taste, let tagsInputs {
+                                TrendsSection(title: "Taste", subtitle: "The genres and tags your listening falls under", comparison: true) {
+                                    TrendsTagsChart(inputs: tagsInputs, openQuery: openQuery)
+                                }
+                            }
                         }
                     } else {
-                        if group == .listening, let volumeInputs {
-                            TrendsSection(title: "Volume over time", subtitle: "How much you listened, and when", comparison: true) {
-                                TrendsVolumeChart(inputs: volumeInputs, openQuery: openQuery)
-                            }
-                        }
-                        if group == .listening, let heatmapInputs {
-                            TrendsSection(title: "When you listen", subtitle: "Scrobbles by day of the week and hour of the day, in your local time", comparison: true) {
-                                TrendsHeatmapChart(inputs: heatmapInputs, openQuery: openQuery)
-                            }
-                        }
-                        if group == .listening, let discoveryInputs {
-                            TrendsSection(title: "Discovery", subtitle: "How much of what you play is new to you", comparison: true) {
-                                TrendsDiscoveryChart(inputs: discoveryInputs, openQuery: openQuery)
-                            }
-                        }
-                        if group == .weather, let weatherInputs {
-                            TrendsWeatherGroup(inputs: weatherInputs, openQuery: openQuery)
-                        }
-                        if group == .sequence, let rankBumpInputs {
-                            TrendsSection(title: "Rankings", subtitle: "How the leaders of this period rose and fell") {
-                                TrendsRankBumpChart(inputs: rankBumpInputs, openQuery: openQuery)
-                            }
-                        }
-                        if group == .habits, let longTailInputs {
-                            TrendsSection(title: "Long tail", subtitle: "How your listening is spread across everything you play") {
-                                TrendsLongTailChart(inputs: longTailInputs, openQuery: openQuery)
-                            }
-                        }
-                        if group == .sequence, let flowInputs {
-                            TrendsSection(title: "Listening flow", subtitle: "What you tend to play right after what, within one sitting", comparison: true) {
-                                TrendsFlowChart(inputs: flowInputs, openArtist: { navigation.goToArtist(ArtistIdentity(name: $0)) }, openQuery: openQuery)
-                            }
-                        }
-                        if group == .habits, let loyaltyInputs {
-                            TrendsSection(title: "Loyalty", subtitle: "Which things you keep coming back to, and which were a passing phase", comparison: true) {
-                                TrendsLoyaltyChart(inputs: loyaltyInputs, openQuery: openQuery, openEntity: openEntity)
-                            }
-                        }
-                        if group == .taste, let originMapInputs {
-                            TrendsSection(title: "Where your music is from", subtitle: "Where the artists you play were born or formed") {
-                                TrendsOriginMapChart(inputs: originMapInputs, openQuery: openQuery)
-                            }
-                        }
-                        if group == .taste, let localSceneInputs {
-                            TrendsSection(title: "Close to home", subtitle: "How much of what you play is by artists from your own city, region and country") {
-                                TrendsLocalSceneChart(inputs: localSceneInputs, openQuery: openQuery)
-                            }
-                        }
-                        if group == .taste, let passportInputs {
-                            TrendsSection(title: "Countries you’ve heard", subtitle: "Every country you have heard an artist from, and when you first did") {
-                                TrendsPassportChart(inputs: passportInputs, openQuery: openQuery)
-                            }
-                        }
-                        if group == .taste, let decadeInputs {
-                            TrendsSection(title: "Eras", subtitle: "Which decades your listening comes from", comparison: true) {
-                                TrendsDecadeRiverChart(inputs: decadeInputs, openQuery: openQuery)
-                            }
-                        }
-                        if group == .taste, let tagsInputs {
-                            TrendsSection(title: "Taste", subtitle: "The genres and tags your listening falls under", comparison: true) {
-                                TrendsTagsChart(inputs: tagsInputs, openQuery: openQuery)
-                            }
-                        }
+                        ProgressView().frame(maxWidth: .infinity, minHeight: 240)
                     }
-                } else {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 240)
                 }
+                .padding(16)
             }
-            .padding(16)
+            .task(id: scrollTarget) {
+                guard let target = scrollTarget else { return }
+                for _ in 0..<50 where passportInputs == nil { try? await Task.sleep(for: .milliseconds(100)) }
+                // The charts above it take their height as they are worked out.
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled else { return }
+                withAnimation { proxy.scrollTo(target, anchor: .top) }
+                scrollTarget = nil
+            }
         }
         .task(id: isActive) {
             applyOverviewFocus()
@@ -238,7 +254,10 @@ struct TrendsView: View {
         switch overviewFocus {
         case .listening: groupRaw = Group.listening.rawValue
         case .longTail: groupRaw = Group.habits.rawValue
-        case .topTags: groupRaw = Group.taste.rawValue
+        case .topTags, .originMap: groupRaw = Group.taste.rawValue
+        case .passport:
+            groupRaw = Group.taste.rawValue
+            scrollTarget = TrendsFocus.passport
         }
     }
 

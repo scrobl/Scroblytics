@@ -55,8 +55,8 @@ enum BackupCoverageChecks {
         "OriginAreaCacheEntry": .rebuildable("looked up again"),
     ]
 
-    /// Parts of the archive that are not a model's records: its header, the image files, and the weather places (a file, not a model).
-    static let otherFields: Set<String> = ["format", "formatVersion", "createdAt", "appVersion", "username", "images", "weatherLocations"]
+    /// Parts of the archive that are not a model's records: its header, the image files, and what is kept outside the database (the weather places, a file; Overview's arrangement, a preference).
+    static let otherFields: Set<String> = ["format", "formatVersion", "createdAt", "appVersion", "username", "images", "weatherLocations", "overviewLayout"]
 
     @MainActor
     static func runHeadlessIfRequested() {

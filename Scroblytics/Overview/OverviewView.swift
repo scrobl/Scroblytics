@@ -36,6 +36,7 @@ private struct OverviewMetricResult {
     let recentScrobbles: [RecentScrobbleEntry]
     let longTailStats: LongTailStats?
     let timeListenedSeconds: Int?
+    let originMap: OriginMapResult?
 }
 
 /// Runs every local (non-network) Overview engine and bundles the results.
@@ -77,33 +78,36 @@ private func overviewMilestoneWithResolvedImage(
 private func computeOverviewLocals(
     scrobbles allScrobbles: [ScrobbleSnapshot], range: DateRange, compareRange: DateRange?,
     metric: TopChartsMetric = .scrobbles, durationLookup: [String: Int] = [:], lovedSet: Set<String> = [],
-    imageLookup: [String: String] = [:]
+    imageLookup: [String: String] = [:], needs: OverviewNeeds = .everything
 ) -> OverviewLocalResult {
+    // Only what the page shows is worked out (`OverviewLayout.needs`). The totals and the streak are always wanted: Share's recap card
+    // is made from them.
+
     // Both independent of the page's date range (fixed rolling 24h window /
     // fixed trailing 30-day window) and computed entirely
     // locally over already-synced data — no caching concern, no network calls.
-    let last24HourSlots = HeatmapEngine.rollingLast24Hours(scrobbles: allScrobbles, anchor: Date())
+    let last24HourSlots = needs.section(.rhythm) ? HeatmapEngine.rollingLast24Hours(scrobbles: allScrobbles, anchor: Date()) : []
     let streakResult = ListeningStreakEngine.fetch(scrobbles: allScrobbles)
 
     let totals = OverviewTotalsEngine.fetch(scrobbles: allScrobbles, range: range, compareRange: compareRange, metric: metric, durationLookup: durationLookup, lovedSet: lovedSet, imageLookup: imageLookup)
 
     // Top Picks' sparklines — scoped per kind: artist-
     // only for Top artist, artist+album for Top album, artist+track (no
-    // album) for Top track. Purely local, so these run unconditionally
-    // alongside totals rather than needing their own caching or credential gate.
-    let topArtistTrend = totals.topArtist.map {
+    // album) for Top track. Purely local, so they need no caching or credential gate of their own, only Top Picks on the page.
+    let trends = needs.section(.topPicks) ? totals : nil
+    let topArtistTrend = trends?.topArtist.map {
         TrendEngine.fetch(scrobbles: allScrobbles, artist: $0.name, album: nil, track: nil, range: range)
     } ?? []
-    let topAlbumTrend = totals.topAlbum.map {
+    let topAlbumTrend = trends?.topAlbum.map {
         TrendEngine.fetch(scrobbles: allScrobbles, artist: $0.artist, album: $0.name, track: nil, range: range)
     } ?? []
-    let topTrackTrend = totals.topTrack.map {
+    let topTrackTrend = trends?.topTrack.map {
         TrendEngine.fetch(scrobbles: allScrobbles, artist: $0.artist, album: nil, track: $0.name, range: range)
     } ?? []
 
     // Bottom-of-page recent-scrobbles table — purely local, same compare
     // window as Listening Totals/Top Picks.
-    let recentScrobbles = RecentScrobblesEngine.fetch(
+    let recentScrobbles = !needs.section(.recent) ? [] : RecentScrobblesEngine.fetch(
         scrobbles: allScrobbles, range: range, compareRange: compareRange,
         metric: metric, durationLookup: durationLookup, lovedSet: lovedSet,
         imageLookup: imageLookup
@@ -114,7 +118,7 @@ private func computeOverviewLocals(
     // card itself only surfaces *previous* years (never today's own
     // scrobbles) and randomly samples 3 from the full qualifying pool on
     // each load — by design, not just a backend ranking.
-    let onThisDayPool = OnThisDayEngine.excludingCurrentYear(OnThisDayEngine.fetch(scrobbles: allScrobbles)).map { entry in
+    let onThisDayPool = OnThisDayEngine.excludingCurrentYear(needs.card(.onThisDay) ? OnThisDayEngine.fetch(scrobbles: allScrobbles) : []).map { entry in
         let target = ImageTarget(
             kind: .track,
             artist: entry.artist,
@@ -138,7 +142,7 @@ private func computeOverviewLocals(
     }
     let onThisDayEntries = OverviewRandomSample.pickThree(from: onThisDayPool)
 
-    let longTailStats = LongTailEngine.fetch(
+    let longTailStats = !needs.card(.longTail) ? nil : LongTailEngine.fetch(
         scrobbles: allScrobbles, range: range, metric: metric, durationLookup: durationLookup
     )
 
@@ -148,7 +152,7 @@ private func computeOverviewLocals(
     // Tools page's own Most Recent, Most Often — one definition of "recent
     // discovery, already played a lot" (a velocity, not two raw thresholds),
     // not a second one that quietly drifts from it.
-    let recentMostOftenPool = MostRecentMostOftenEngine.compute(
+    let recentMostOftenPool = !needs.card(.recentMostOften) ? [] : MostRecentMostOftenEngine.compute(
         scrobbles: allScrobbles, recencyWindowDays: 90, minPlays: 5, sort: .velocity
     )?.rows ?? []
     let recentMostOftenEntries = OverviewRandomSample.pickThree(from: recentMostOftenPool).map { row in
@@ -162,7 +166,7 @@ private func computeOverviewLocals(
     // the Tools page's own The Climb — a track only qualifies once it's
     // broken into a genuinely competitive rank tier, not just moved a large
     // raw distance somewhere in the long tail where that's mostly noise.
-    let climbingPool = TheClimbEngine.compute(
+    let climbingPool = !needs.card(.climbing) ? [] : TheClimbEngine.compute(
         scrobbles: allScrobbles, compareDays: 90, minPlaysNow: 5, topN: 500
     )?.rows ?? []
     let climbingEntries = OverviewRandomSample.pickThree(from: climbingPool).map { row in
@@ -174,12 +178,12 @@ private func computeOverviewLocals(
     // the nearest allowed window and evaluates relative to the range's end.
     // Randomly samples 3 from the full
     // qualifying pool on each load.
-    let fadingFavoritesEntries = OverviewRandomSample.pickThree(from: FadingFavoritesEngine.fetch(scrobbles: allScrobbles, range: range))
+    let fadingFavoritesEntries = !needs.card(.fadingFavorites) ? [] : OverviewRandomSample.pickThree(from: FadingFavoritesEngine.fetch(scrobbles: allScrobbles, range: range))
 
     // All-time, independent of the page's date range (milestones
     // track lifetime totals, not a windowed metric). Randomly
     // samples 3 from the mixed artist/album/track upcoming pool on each load.
-    let milestonesResult = MilestonesEngine.fetch(scrobbles: allScrobbles)
+    let milestonesResult = MilestonesEngine.fetch(scrobbles: needs.milestones ? allScrobbles : [])
     let milestoneCandidates = MilestonesEngine.overviewCandidates(from: milestonesResult).map {
         overviewMilestoneWithResolvedImage($0, lookup: imageLookup)
     }
@@ -349,6 +353,12 @@ struct OverviewView: View {
     @State private var errorMessage: String?
     @State private var hasLoaded = false
     @State private var needsReload = false
+    /// What the page shows and in what order, as chosen with Customize.
+    @State private var arrangement = OverviewLayoutStore.load()
+    @State private var isCustomizing = false
+    /// What the last computation covered, so switching something on works it out.
+    @State private var computedNeeds: OverviewNeeds?
+    @State private var libraryCards = OverviewLibraryCards()
 
     /// Fires when synced data, the week-start setting or the Last.fm account changes: the page must recompute.
     private static let dataChanged = NotificationCenter.historyOrNamesChanged
@@ -416,8 +426,7 @@ struct OverviewView: View {
                             currentRange: currentRange
                         )
                         .overlay(alignment: .topTrailing) {
-                            ShareButton(card: { makeRecapCard() }, isEnabled: makeRecapCard() != nil)
-                                .padding(.top, 6)
+                            OverviewHeaderButtons(customize: { isCustomizing = true }, card: { makeRecapCard() }, canShare: makeRecapCard() != nil)
                         }
                         if let errorMessage {
                             Text(errorMessage).foregroundStyle(.secondary)
@@ -427,64 +436,17 @@ struct OverviewView: View {
                                 .frame(minHeight: 360)
                         } else {
                             PendingSyncEventBanners()
-                            AlmostMilestonesSection(
-                                milestones: almostMilestones,
-                                columnCount: layout.almostColumnCount
-                            )
-                            ListeningTotalsSection(
-                                totals: totals,
-                                turnedOverCount: turnedOverCount,
-                                turnedOverLoading: turnedOverLoading,
-                                metric: overviewMetric,
-                                timeListenedSeconds: timeListenedSeconds,
-                                timeListenedLoading: timeListenedLoading,
-                                durationRemaining: durationRemaining,
-                                columnCount: layout.listeningTotalsColumnCount,
-                                openTopCharts: openTopCharts,
-                                openTrends: { openTrends(.listening) }
-                            )
-                            TopPicksSection(
-                                topArtist: totals?.topArtist, topAlbum: totals?.topAlbum, topTrack: totals?.topTrack,
-                                artistTrend: topArtistTrend, albumTrend: topAlbumTrend, trackTrend: topTrackTrend,
-                                metric: overviewMetric,
-                                columnCount: layout.featureColumnCount
-                            )
-                            LazyVGrid(columns: layout.rhythmColumns, alignment: .leading, spacing: 16) {
-                                Last24HoursCard(
-                                    slots: last24HourSlots, onOpen: { openTrends(.listening) },
-                                    onSelectHour: { date, hour in
-                                        let drill = OverviewDrill.hour(slotDate: date, hour: hour)
-                                        openQuery(drill.spec, drill.detail)
-                                    }
-                                )
-                                CurrentStreakCard(
-                                    result: streakResult, onOpen: { openTrends(.listening) },
-                                    onSelectDay: { key in
-                                        guard let drill = OverviewDrill.day(key: key) else { return }
-                                        openQuery(drill.spec, drill.detail)
-                                    }
-                                )
+                            if arrangement.showsNothing {
+                                ContentUnavailableView {
+                                    Label("Everything is switched off", systemImage: "square.grid.2x2")
+                                } actions: {
+                                    Button("Customize…") { isCustomizing = true }
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 300)
                             }
-                            LazyVGrid(columns: layout.featureColumns, alignment: .leading, spacing: 16) {
-                                OnThisDayCard(entries: onThisDayEntries, onOpen: { openTool(.timeMachine) })
-                                MilestonesCard(entries: milestoneEntries, onOpen: openMilestones)
-                                AlbumTurnoverCard(entries: albumTurnoverEntries, loading: albumTurnoverLoading, onOpen: { openTool(.albumTurnovers) })
-                                RecentMostOftenCard(entries: recentMostOftenEntries, onOpen: { openTool(.mostRecentMostOften) })
-                                ClimbingCard(entries: climbingEntries, onOpen: { openTool(.theClimb) })
-                                FadingFavoritesCard(entries: fadingFavoritesEntries, onOpen: { openTool(.fadingFavorites) })
-                                SimilarSoundsCard(
-                                    picks: reverbPicks,
-                                    loading: reverbLoading,
-                                    onOpen: { openSimilarSounds(similarSoundSeeds) }
-                                )
-                                LongTailCard(stats: longTailStats, onOpen: { openTrends(.longTail) })
-                                TopTagsCard(tags: topTags, loading: topTagsLoading, onOpen: { openTrends(.topTags) })
+                            ForEach(arrangement.shownSections, id: \.self) { section in
+                                sectionView(section, layout: layout)
                             }
-                            OverviewGoalsSection(openGoal: { id in
-                                GoalsOpenRequest.shared.goalID = id
-                                openTool(.goals)
-                            })
-                            RecentScrobblesSection(entries: recentScrobbles, layoutMode: layout.recentScrobblesMode)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -524,6 +486,10 @@ struct OverviewView: View {
             }
         }
         .task(id: isActive) { await loadIfNeeded() }
+        .modifier(OverviewArrangementModifier(
+            arrangement: $arrangement, isCustomizing: $isCustomizing,
+            computeWhatIsNewlyShown: computeWhatIsNewlyShown, reload: requestReload
+        ))
         .onChange(of: settings.selectedRangeId) { requestReload() }
         .onChange(of: settings.compareMode) { requestReload() }
         .onChange(of: settings.compareCustomDate) { requestReload() }
@@ -549,6 +515,103 @@ struct OverviewView: View {
                 if isActive { refreshMetricDependentPicks() } else { needsReload = true }
             }
         }
+    }
+
+    @ViewBuilder
+    private func sectionView(_ section: OverviewSectionID, layout: OverviewResponsiveLayout) -> some View {
+        switch section {
+        case .almostThere:
+            AlmostMilestonesSection(
+                milestones: almostMilestones,
+                columnCount: layout.almostColumnCount
+            )
+        case .totals:
+            ListeningTotalsSection(
+                totals: totals,
+                turnedOverCount: turnedOverCount,
+                turnedOverLoading: turnedOverLoading,
+                metric: overviewMetric,
+                timeListenedSeconds: timeListenedSeconds,
+                timeListenedLoading: timeListenedLoading,
+                durationRemaining: durationRemaining,
+                columnCount: layout.listeningTotalsColumnCount,
+                openTopCharts: openTopCharts,
+                openTrends: { openTrends(.listening) }
+            )
+        case .topPicks:
+            TopPicksSection(
+                topArtist: totals?.topArtist, topAlbum: totals?.topAlbum, topTrack: totals?.topTrack,
+                artistTrend: topArtistTrend, albumTrend: topAlbumTrend, trackTrend: topTrackTrend,
+                metric: overviewMetric,
+                columnCount: layout.featureColumnCount
+            )
+        case .rhythm:
+            LazyVGrid(columns: layout.rhythmColumns, alignment: .leading, spacing: 16) {
+                Last24HoursCard(
+                    slots: last24HourSlots, onOpen: { openTrends(.listening) },
+                    onSelectHour: { date, hour in
+                        let drill = OverviewDrill.hour(slotDate: date, hour: hour)
+                        openQuery(drill.spec, drill.detail)
+                    }
+                )
+                CurrentStreakCard(
+                    result: streakResult, onOpen: { openTrends(.listening) },
+                    onSelectDay: { key in
+                        guard let drill = OverviewDrill.day(key: key) else { return }
+                        openQuery(drill.spec, drill.detail)
+                    }
+                )
+            }
+        case .cards:
+            if !arrangement.shownCards.isEmpty {
+                LazyVGrid(columns: layout.featureColumns, alignment: .leading, spacing: 16) {
+                    ForEach(arrangement.shownCards, id: \.self) { cardView($0) }
+                }
+            }
+        case .goals:
+            OverviewGoalsSection(openGoal: { id in
+                GoalsOpenRequest.shared.goalID = id
+                openTool(.goals)
+            })
+        case .recent:
+            RecentScrobblesSection(entries: recentScrobbles, layoutMode: layout.recentScrobblesMode)
+        }
+    }
+
+    @ViewBuilder
+    private func cardView(_ card: OverviewCardID) -> some View {
+        switch card {
+        case .onThisDay: OnThisDayCard(entries: onThisDayEntries, onOpen: { openTool(.timeMachine) })
+        case .milestones: MilestonesCard(entries: milestoneEntries, onOpen: openMilestones)
+        case .albumTurnovers: AlbumTurnoverCard(entries: albumTurnoverEntries, loading: albumTurnoverLoading, onOpen: { openTool(.albumTurnovers) })
+        case .recentMostOften: RecentMostOftenCard(entries: recentMostOftenEntries, onOpen: { openTool(.mostRecentMostOften) })
+        case .climbing: ClimbingCard(entries: climbingEntries, onOpen: { openTool(.theClimb) })
+        case .fadingFavorites: FadingFavoritesCard(entries: fadingFavoritesEntries, onOpen: { openTool(.fadingFavorites) })
+        case .similarSounds:
+            SimilarSoundsCard(
+                picks: reverbPicks,
+                loading: reverbLoading,
+                onOpen: { openSimilarSounds(similarSoundSeeds) }
+            )
+        case .longTail: LongTailCard(stats: longTailStats, onOpen: { openTrends(.longTail) })
+        case .topTags: TopTagsCard(tags: topTags, loading: topTagsLoading, onOpen: { openTrends(.topTags) })
+        case .whereFrom:
+            WhereFromCard(result: libraryCards.originMap, onOpen: { openTrends(.originMap) }, onSelectCountry: { name in
+                openQuery(OriginMapDrill.country(name: name, range: currentRange), "Artists from \(name)")
+            })
+        case .passport:
+            PassportCard(result: libraryCards.passport, onOpen: { openTrends(.passport) }, onSelectCountry: { name in
+                openQuery(OriginMapDrill.countryAllTime(name: name), "Artists from \(name)")
+            })
+        case .releaseAnniversaries: ReleaseAnniversariesCard(entries: libraryCards.anniversaries)
+        case .newInLibrary: NewInLibraryCard(entries: libraryCards.newInLibrary, readAt: libraryCards.libraryReadAt)
+        }
+    }
+
+    /// Switching something on computes it; switching off or moving things needs no work.
+    private func computeWhatIsNewlyShown() {
+        guard let computedNeeds, !computedNeeds.covers(arrangement.needs) else { return }
+        requestReload()
     }
 
     private func loadIfNeeded() async {
@@ -583,6 +646,8 @@ struct OverviewView: View {
         // what "the comparison period" means.
         let compareRange = settings.resolveCompareRange(for: range)
         let metric = overviewMetric
+        let needs = arrangement.needs
+        computedNeeds = needs
         do {
             // One shared fetch for every purely-local card below, instead of
             // each engine independently re-fetching and re-materializing the
@@ -616,7 +681,7 @@ struct OverviewView: View {
             let lovedSet = dataSnapshot.lovedSet
             let imageLookup = dataSnapshot.imageLookup
             let result = await Task.detached(priority: .utility) {
-                computeOverviewLocals(scrobbles: snapshots, range: range, compareRange: compareRange, metric: metric, durationLookup: durationLookup, lovedSet: lovedSet, imageLookup: imageLookup)
+                computeOverviewLocals(scrobbles: snapshots, range: range, compareRange: compareRange, metric: metric, durationLookup: durationLookup, lovedSet: lovedSet, imageLookup: imageLookup, needs: needs)
             }.value
 
             last24HourSlots = result.last24HourSlots
@@ -627,7 +692,7 @@ struct OverviewView: View {
             // minutes on a cold cache (see AlbumTurnoverEngine.
             // fetchAllCompletions), so it's fetched as its own separate,
             // non-blocking task, separate from the fast Overview query.
-            loadTurnedOverCount()
+            if needs.section(.totals) { loadTurnedOverCount() }
             if metric == .timeListened {
                 let inRange = snapshots.filter { $0.playedAt >= range.from && $0.playedAt <= range.to }
                 timeListenedSeconds = sumTimeListened(inRange, lookup: durationLookup)
@@ -646,6 +711,10 @@ struct OverviewView: View {
             fadingFavoritesEntries = result.fadingFavoritesEntries
             milestoneEntries = result.milestoneEntries
             almostMilestones = result.almostMilestones
+            // After the rest, so the page doesn't wait for the cards about the library.
+            libraryCards = await offMain {
+                OverviewLibraryCards.compute(needs: needs, container: container, scrobbles: snapshots, range: range, metric: metric, imageLookup: imageLookup)
+            }
             metricCache[metricCacheKey(for: metric)] = OverviewMetricResult(
                 totals: result.totals,
                 topArtistTrend: result.topArtistTrend,
@@ -653,7 +722,8 @@ struct OverviewView: View {
                 topTrackTrend: result.topTrackTrend,
                 recentScrobbles: result.recentScrobbles,
                 longTailStats: result.longTailStats,
-                timeListenedSeconds: timeListenedSeconds
+                timeListenedSeconds: timeListenedSeconds,
+                originMap: libraryCards.originMap
             )
         } catch {
             errorMessage = "Failed to load Overview: \(error)"
@@ -666,9 +736,9 @@ struct OverviewView: View {
         // already used for the turnover-count sub-stat. Each card shows its
         // own loading state and degrades to empty on failure instead of
         // blanking the whole page's error state.
-        loadTopTags()
-        loadAlbumTurnover()
-        loadReverb()
+        if needs.card(.topTags) { loadTopTags() }
+        if needs.card(.albumTurnovers) { loadAlbumTurnover() }
+        if needs.card(.similarSounds) { loadReverb() }
     }
 
     /// Fire-and-forget: needs a live Last.fm call for any artist not yet
@@ -790,6 +860,10 @@ struct OverviewView: View {
         let range = currentRange
         let compareRange = settings.resolveCompareRange(for: range)
         let snapshots = allScrobbleSnapshots
+        // Everything the last computation covered, not only what shows right now: a card switched off and on again isn't computed anew, so
+        // it has to stay current here.
+        let needs = computedNeeds ?? arrangement.needs
+        let container = modelContext.container
         Task {
             let lookup: [String: Int]
             if metric == .timeListened {
@@ -812,15 +886,20 @@ struct OverviewView: View {
                     scrobbles: snapshots, range: range, compareRange: compareRange,
                     metric: metric, durationLookup: lookup, lovedSet: lovedSet, imageLookup: imageLookup
                 )
-                let longTail = LongTailEngine.fetch(
+                let longTail = !needs.card(.longTail) ? nil : LongTailEngine.fetch(
                     scrobbles: snapshots, range: range, metric: metric, durationLookup: lookup
                 )
-                let recent = RecentScrobblesEngine.fetch(
+                let recent = !needs.section(.recent) ? [] : RecentScrobblesEngine.fetch(
                     scrobbles: snapshots, range: range, compareRange: compareRange,
                     metric: metric, durationLookup: lookup, lovedSet: lovedSet,
                     imageLookup: imageLookup
                 )
-                return (totals, longTail, recent)
+                // Of the library cards only this one counts by the Metric.
+                let originMap = OverviewLibraryCards.compute(
+                    needs: OverviewNeeds(sections: [], cards: needs.cards.intersection([.whereFrom])), container: container, scrobbles: snapshots,
+                    range: range, metric: metric, imageLookup: [:]
+                ).originMap
+                return (totals, longTail, recent, originMap)
             }.value
             guard overviewMetric == metric else { return }
             let artistTrend = result.0.topArtist.map {
@@ -839,7 +918,8 @@ struct OverviewView: View {
                 topTrackTrend: trackTrend,
                 recentScrobbles: result.2,
                 longTailStats: result.1,
-                timeListenedSeconds: timeListenedSeconds
+                timeListenedSeconds: timeListenedSeconds,
+                originMap: result.3
             )
             metricCache[cacheKey] = cached
             applyMetricResult(cached)
@@ -862,6 +942,7 @@ struct OverviewView: View {
         topTrackTrend = result.topTrackTrend
         recentScrobbles = result.recentScrobbles
         longTailStats = result.longTailStats
+        libraryCards.originMap = result.originMap
         timeListenedSeconds = result.timeListenedSeconds
         timeListenedLoading = false
     }
@@ -887,6 +968,22 @@ struct OverviewHeader: View {
                 currentRange: currentRange
             )
         }
+    }
+}
+
+/// The buttons at the top right of Overview.
+struct OverviewHeaderButtons: View {
+    let customize: () -> Void
+    let card: @MainActor () -> ShareCard?
+    let canShare: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: customize) { Label("Customize", systemImage: "slider.horizontal.3") }
+                .help("Choose what Overview shows, and in what order")
+            ShareButton(card: card, isEnabled: canShare)
+        }
+        .padding(.top, 6)
     }
 }
 
@@ -2384,7 +2481,7 @@ extension View {
 
 // MARK: - Shared card chrome
 
-private struct OverviewCardContainer<Content: View>: View {
+struct OverviewCardContainer<Content: View>: View {
     let title: String
     let systemImage: String
     /// The 3x3 Discover grid needs every card the same height; the header
@@ -2421,7 +2518,7 @@ private struct OverviewCardContainer<Content: View>: View {
     }
 }
 
-private struct OverviewThumbnail: View {
+struct OverviewThumbnail: View {
     let url: String?
     var cornerRadius: CGFloat = 4
     var contentMode: ContentMode = .fill

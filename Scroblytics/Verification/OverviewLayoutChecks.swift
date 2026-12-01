@@ -141,15 +141,145 @@ enum OverviewLayoutChecks {
                 + songs("Old", [date(2026, 1, 1), date(2026, 1, 1), date(2026, 1, 1)]) + songs("Single", [later]) + songs("Grown", [date(2025, 1, 1), later, later])
                 + songs("Mixed", [june, june, june], albumArtist: "Various Artists", artists: ["Artist X", "Artist Y", "Artist Z"])
                 + songs("Named (Deluxe Edition)", [june, june, june]) + songs("Undated", [nil, nil, nil]) + songs("", [later, later, later])
-            let listened = plays("Played", 3) + plays("Twice", 2) + plays("Mixed", 3, artist: "Artist Y") + plays("Named", 3) + plays("Unplayed", 8, artist: "Artist Other")
+            func playsSince(_ album: String, _ count: Int, _ when: Date) -> [ScrobbleSnapshot] {
+                (0..<count).map { n in ScrobbleSnapshot(artistName: "Artist A", albumName: album, trackName: "Song \(n)", imageURL: nil, playedAt: when.addingTimeInterval(Double(n))) }
+            }
+            let listened = plays("Played", 3) + plays("Twice", 2) + plays("Mixed", 3, artist: "Artist Y") + playsSince("Named", 3, date(2026, 6, 10)) + plays("Unplayed", 8, artist: "Artist Other")
             let fresh = NewInLibraryEngine.compute(rows: library, scrobbles: listened, now: date(2026, 6, 30), calendar: calendar)
             check("albums added in the last 90 days and played twice at most, newest first", fresh.map(\.album) == ["Twice", "Unplayed"], "\(fresh.map(\.album))")
             check("each with its song count, its plays and the day its first song arrived",
                   fresh.map(\.plays) == [2, 0] && fresh.map(\.songs) == [3, 3] && fresh.map(\.added) == [later, june], "\(fresh.map { ($0.plays, $0.songs) })")
             check("an album added long ago that gained songs, a single, an undated one and songs with no album stay out",
                   !fresh.contains { ["Grown", "Single", "Undated", "", "Old"].contains($0.album) })
-            check("plays under any of an album's artists count, and so do plays of the plain edition", !fresh.contains { $0.album == "Mixed" || $0.album.hasPrefix("Named") })
+            check("plays under any of an album's artists count, and so do plays spelled another way since the only edition was added",
+                  !fresh.contains { $0.album == "Mixed" || $0.album.hasPrefix("Named") })
+            func editions(_ rows: [AppleMusicDetailRow], _ heard: [ScrobbleSnapshot], plays: Int = 2) -> [NewLibraryAlbum] {
+                NewInLibraryEngine.compute(rows: rows, scrobbles: heard, now: date(2026, 6, 30), calendar: calendar, maximumPlays: plays)
+            }
+            let long = date(2018, 6, 9)
+            let both = songs("Record", [long, long, long]) + songs("Record (25th Anniversary Edition)", [june, june, june])
+            let oldFavourite = plays("Record", 40)
+            let newEdition = editions(both, oldFavourite)
+            check("a newly added edition is new, never played, however much the older one has been played",
+                  newEdition.map(\.album) == ["Record (25th Anniversary Edition)"] && newEdition.map(\.plays) == [0] && newEdition.first?.played == nil, "\(newEdition.map { ($0.album, $0.plays) })")
+            let heardNew = editions(both, oldFavourite + playsSince("Record (25th Anniversary Edition)", 2, date(2026, 6, 15)) + playsSince("Record", 5, date(2026, 6, 15)))
+            check("only plays scrobbled as that edition count for it, however recent the others",
+                  heardNew.map(\.plays) == [2] && heardNew.first?.played == NewLibraryAlbum.ScrobbledAlbum(artist: "Artist A", album: "Record (25th Anniversary Edition)"), "\(heardNew.map(\.plays))")
+            check("another spelling of neither edition counts for neither", editions(both, oldFavourite + playsSince("Record (Remastered)", 9, date(2026, 6, 15))).map(\.plays) == [0])
+            let only = songs("Record (25th Anniversary Edition)", [june, june, june])
+            check("with only the new edition in the library, plays of the name from before it was added don't count", editions(only, oldFavourite).map(\.plays) == [0])
+            check("plays spelled another way since it was added do, the same day included",
+                  editions(only, oldFavourite + playsSince("Record", 2, date(2026, 6, 1).addingTimeInterval(-3_600))).map(\.plays) == [2])
             check("an empty library gives nothing", NewInLibraryEngine.compute(rows: [], scrobbles: listened, now: date(2026, 6, 30), calendar: calendar).isEmpty)
+
+            // MARK: What the two tools add
+            check("a released date travels with each anniversary", found.first?.released == "2001-03-06")
+            check("sorted by most played (as it arrives), by years (oldest first) and by day of the week",
+                  ReleaseAnniversaryEngine.sorted(found, by: .plays).map(\.album) == ["Two Spellings", "Monday", "Today", "Sunday"]
+                  && ReleaseAnniversaryEngine.sorted(found, by: .years).map(\.album) == ["Monday", "Two Spellings", "Today", "Sunday"]
+                  && ReleaseAnniversaryEngine.sorted(found, by: .day).map(\.album) == ["Monday", "Today", "Two Spellings", "Sunday"])
+            check("a lower minimum lets a barely played album in",
+                  ReleaseAnniversaryEngine.compute(scrobbles: history, releaseDates: known, now: date(2026, 3, 4), calendar: calendar, minimumPlays: 1).map(\.album).contains("Barely"))
+            let nextWeek = ReleaseAnniversaryEngine.compute(scrobbles: history, releaseDates: known, now: date(2026, 3, 11), calendar: calendar, today: date(2026, 3, 4))
+            check("another week lists its own albums, and none is today’s", nextWeek.map(\.album) == ["Next Week"] && !nextWeek.contains(where: \.isToday), "\(nextWeek.map(\.album))")
+            // March 2026: everything above dated in March of an earlier year, whichever week it fell in.
+            let march = ReleaseAnniversaryEngine.compute(scrobbles: history, releaseDates: known, now: date(2026, 3, 4), calendar: calendar, span: .month)
+            check("a month lists every album that came out in it, the weeks around this one included",
+                  march.map(\.album) == ["Last Week", "Next Week", "Two Spellings", "Monday", "Today", "Sunday"], "\(march.map(\.album))")
+            check("each on its day of that month, with only today’s marked",
+                  march.map { calendar.component(.day, from: $0.day) } == [1, 9, 6, 2, 4, 8] && march.filter(\.isToday).map(\.album) == ["Today"])
+            let february = ReleaseAnniversaryEngine.compute(scrobbles: plays("Leap", 3), releaseDates: leap, now: date(2027, 2, 1), calendar: calendar, span: .month)
+            check("29 February is in February outside leap years too", february.map { calendar.component(.day, from: $0.day) } == [28])
+            let pool = (0..<20).map { n in ReleaseAnniversary(artist: "Artist A", album: "Album \(n)", years: 1, day: date(2026, 3, 2), isToday: false, plays: 100 - n) }
+            var drawn: Set<String> = []
+            var orderKept = true, alwaysThree = true
+            for _ in 0..<200 {
+                let sample = ReleaseAnniversaryEngine.sample(pool)
+                alwaysThree = alwaysThree && sample.count == 3 && Set(sample.map(\.album)).count == 3
+                orderKept = orderKept && sample.map(\.plays) == sample.map(\.plays).sorted(by: >)
+                drawn.formUnion(sample.map(\.album))
+            }
+            check("the card draws three different albums, still most played first", alwaysThree && orderKept)
+            check("and over many draws all of this week’s turn up, not only the top three", drawn.count == pool.count, "\(drawn.count)")
+            check("three or fewer are all shown", ReleaseAnniversaryEngine.sample(Array(pool.prefix(2))) == Array(pool.prefix(2)) && ReleaseAnniversaryEngine.sample([]).isEmpty)
+            let older = try? JSONDecoder().decode(ReleaseAnniversariesView.Options.self, from: Data(#"{"minimumPlays":10,"sort":"years"}"#.utf8))
+            check("choices saved before the month option keep their other settings and show the week", older == ReleaseAnniversariesView.Options(span: .week, minimumPlays: 10, sort: .years))
+            let saved = ReleaseAnniversariesView.Options(span: .month, minimumPlays: 5, sort: .day)
+            check("the month choice is saved and read back", (try? JSONDecoder().decode(ReleaseAnniversariesView.Options.self, from: JSONEncoder().encode(saved))) == saved)
+            // Various-artists albums.
+            func released(_ entries: [(String, String, String)]) -> ReleaseDateEngine.Snapshot {
+                var snapshot = ReleaseDateEngine.Snapshot()
+                for (artist, album, when) in entries {
+                    snapshot.albumsByIdentityKey[TextNormalization.albumIdentityKey(artist: artist, album: album)] =
+                        ReleaseDateEngine.Snapshot.AlbumInfo(artistKey: TextNormalization.artistIdentityKey(artist), override: nil, detected: when, resolved: true)
+                }
+                return snapshot
+            }
+            let soundtrack = plays("Soundtrack Songs", 1, artist: "Artist B") + plays("Soundtrack Songs", 2, artist: "Artist C") + plays("Soundtrack Songs", 1, artist: "Artist D")
+                + plays("Soundtrack Songs", 5, artist: "Artist E")
+            let hits = plays("Greatest Hits", 4, artist: "Artist F") + plays("Greatest Hits", 4, artist: "Artist G") + plays("Greatest Hits", 4, artist: "Artist H")
+            let split = plays("Split Album", 4, artist: "Artist I") + plays("Split Album", 4, artist: "Artist J")
+            let dated = released([
+                ("Artist B", "Soundtrack Songs", "2025-03-02"), ("Artist C", "Soundtrack Songs", "2025-03-03"), ("Artist D", "Soundtrack Songs", "2025-03-03"),
+                ("Artist E", "Soundtrack Songs", "1999-03-05"),
+                ("Artist F", "Greatest Hits", "1990-03-02"), ("Artist G", "Greatest Hits", "2001-03-03"), ("Artist H", "Greatest Hits", "2010-03-04"),
+                ("Artist I", "Split Album", "2000-03-05"), ("Artist J", "Split Album", "2000-03-05"),
+            ])
+            let various = ReleaseAnniversaryEngine.compute(scrobbles: soundtrack, releaseDates: dated, now: date(2026, 3, 4), calendar: calendar)
+            let together = various.first { $0.artist == TextNormalization.variousArtistsLabel }
+            check("a various-artists album is one entry with its artists’ plays added up, even when none of them has enough alone",
+                  various.filter { $0.artist == TextNormalization.variousArtistsLabel }.count == 1 && together?.plays == 4, "\(various.map { ($0.artist, $0.plays) })")
+            check("under the date most of its plays carry, with its picture from the artist played most",
+                  together?.released == "2025-03-03" && together?.years == 1 && together?.pictureCredit == "Artist C", "\(String(describing: together))")
+            check("an artist whose date is years away is not part of it",
+                  various.contains { $0.artist == "Artist E" && $0.plays == 5 && $0.pictureCredit == nil } && various.count == 2)
+            let sameName = ReleaseAnniversaryEngine.compute(scrobbles: hits, releaseDates: dated, now: date(2026, 3, 4), calendar: calendar)
+            check("different albums that share a name stay apart", sameName.map(\.artist).sorted() == ["Artist F", "Artist G", "Artist H"], "\(sameName.map(\.artist))")
+            let two = ReleaseAnniversaryEngine.compute(scrobbles: split, releaseDates: dated, now: date(2026, 3, 4), calendar: calendar)
+            check("two artists with one album name and the very same date are one entry too", two.map(\.artist) == [TextNormalization.variousArtistsLabel] && two.map(\.plays) == [8], "\(two.map(\.artist))")
+            let apart = ReleaseAnniversaryEngine.compute(
+                scrobbles: split, releaseDates: released([("Artist I", "Split Album", "2000-03-05"), ("Artist J", "Split Album", "2000-03-06")]), now: date(2026, 3, 4), calendar: calendar
+            )
+            check("but two whose dates differ at all stay apart", apart.map(\.artist).sorted() == ["Artist I", "Artist J"])
+            let credits = ReleaseAnniversaryEngine.compute(
+                scrobbles: plays("Joint", 5, artist: "Artist K") + plays("Joint", 2, artist: "Artist K & Artist L"),
+                releaseDates: released([("Artist K", "Joint", "2000-03-05"), ("Artist K & Artist L", "Joint", "2000-03-05")]), now: date(2026, 3, 4), calendar: calendar
+            )
+            check("featured credits on one album are filed under the main artist, not as Various Artists", credits.map(\.artist) == ["Artist K"] && credits.map(\.plays) == [7], "\(credits.map(\.artist))")
+            check("a combined entry short of the minimum stays out",
+                  !ReleaseAnniversaryEngine.compute(scrobbles: soundtrack, releaseDates: dated, now: date(2026, 3, 4), calendar: calendar, minimumPlays: 5).contains { $0.artist == TextNormalization.variousArtistsLabel })
+            let rawPlays = soundtrack.map { (artist: $0.artistName, album: $0.albumName) }
+            var counted: [String: (artist: String, album: String, plays: Int)] = [:]
+            for play in rawPlays { counted[play.artist + play.album, default: (play.artist, play.album, 0)].plays += 1 }
+            check("counting plays added up decides the same as counting them one by one",
+                  TextNormalization.detectAlbumMerges(rawPlays) == TextNormalization.detectAlbumMerges(counted: Array(counted.values)))
+            let any = NewInLibraryEngine.compute(rows: library, scrobbles: listened, now: date(2026, 6, 30), calendar: calendar, maximumPlays: NewInLibraryView.anyPlays)
+            check("any number of plays lists every album added in the stretch",
+                  Set(any.map(\.album)) == ["Twice", "Unplayed", "Played", "Mixed", "Named (Deluxe Edition)"] && NewInLibraryView.maximumPlaysChoices.contains(NewInLibraryView.anyPlays))
+            let kept = NewInLibraryView.Options(days: 30, maximumPlays: NewInLibraryView.anyPlays, sort: .artist)
+            check("and that choice is saved and read back", (try? JSONDecoder().decode(NewInLibraryView.Options.self, from: JSONEncoder().encode(kept))) == kept)
+            func newer(days: Int = 90, plays: Int = 2) -> [NewLibraryAlbum] {
+                NewInLibraryEngine.compute(rows: library, scrobbles: listened, now: date(2026, 6, 30), calendar: calendar, days: days, maximumPlays: plays)
+            }
+            check("never played means no plays at all", newer(plays: 0).map(\.album) == ["Unplayed"])
+            check("allowing more plays and a longer stretch lets more albums in",
+                  Set(newer(plays: 5).map(\.album)) == ["Twice", "Unplayed", "Played", "Mixed", "Named (Deluxe Edition)"] && newer(days: 365).map(\.album).contains("Old")
+                  && newer(days: 12).map(\.album) == ["Twice"], "\(newer(plays: 5).map(\.album)) \(newer(days: 365).map(\.album)) \(newer(days: 12).map(\.album))")
+            let named = newer(plays: 5).first { $0.album.hasPrefix("Named") }
+            let mixed = newer(plays: 5).first { $0.album == "Mixed" }
+            check("a played album carries the names it is scrobbled under, to open its page; a never played one carries none",
+                  named?.played == NewLibraryAlbum.ScrobbledAlbum(artist: "Artist A", album: "Named")
+                  && mixed?.played == NewLibraryAlbum.ScrobbledAlbum(artist: "Artist Y", album: "Mixed")
+                  && newer(plays: 0).first?.played == nil, "\(String(describing: named?.played)) \(String(describing: mixed?.played))")
+            check("sorted newest first (as it arrives), by artist, and least played first",
+                  NewInLibraryEngine.sorted(fresh, by: .newest).map(\.album) == ["Twice", "Unplayed"] && NewInLibraryEngine.sorted(fresh, by: .artist).map(\.album) == ["Twice", "Unplayed"]
+                  && NewInLibraryEngine.sorted(fresh, by: .plays).map(\.album) == ["Unplayed", "Twice"])
+            check("both tools are on the Tools page under Discover, and start where their cards do",
+                  [ToolDescriptor.Kind.releaseAnniversaries, .newInLibrary].allSatisfy { kind in ToolDescriptor.all.first { $0.id == kind }?.category == "Discover" }
+                  && ReleaseAnniversariesView.Options().minimumPlays == ReleaseAnniversaryEngine.minimumPlays
+                  && NewInLibraryView.Options().days == NewInLibraryEngine.days && NewInLibraryView.Options().maximumPlays == NewInLibraryEngine.maximumPlays
+                  && ReleaseAnniversariesView.minimumPlaysChoices.contains(ReleaseAnniversaryEngine.minimumPlays)
+                  && NewInLibraryView.dayChoices.contains(NewInLibraryEngine.days) && NewInLibraryView.maximumPlaysChoices.contains(NewInLibraryEngine.maximumPlays))
 
             // MARK: Card wording
             check("shares read as whole percentages, with a small part never shown as nothing",

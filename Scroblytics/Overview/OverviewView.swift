@@ -603,8 +603,10 @@ struct OverviewView: View {
             PassportCard(result: libraryCards.passport, onOpen: { openTrends(.passport) }, onSelectCountry: { name in
                 openQuery(OriginMapDrill.countryAllTime(name: name), "Artists from \(name)")
             })
-        case .releaseAnniversaries: ReleaseAnniversariesCard(entries: libraryCards.anniversaries)
-        case .newInLibrary: NewInLibraryCard(entries: libraryCards.newInLibrary, readAt: libraryCards.libraryReadAt)
+        case .releaseAnniversaries:
+            ReleaseAnniversariesCard(entries: libraryCards.anniversaries, total: libraryCards.anniversaryCount, onOpen: { openTool(.releaseAnniversaries) })
+        case .newInLibrary:
+            NewInLibraryCard(entries: libraryCards.newInLibrary, readAt: libraryCards.libraryReadAt, onOpen: { openTool(.newInLibrary) })
         }
     }
 

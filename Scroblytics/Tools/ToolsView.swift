@@ -241,6 +241,10 @@ struct ToolsView: View {
             MultiAlbumTracksView(modelContainer: modelContainer, navigation: navigation)
         case .timeMachine:
             TimeMachineView(modelContainer: modelContainer, navigation: navigation)
+        case .releaseAnniversaries:
+            ReleaseAnniversariesView(modelContainer: modelContainer, navigation: navigation)
+        case .newInLibrary:
+            NewInLibraryView(modelContainer: modelContainer, navigation: navigation)
         case .trips:
             TripsView(modelContainer: modelContainer, navigation: navigation, openQuery: openQuery)
         case .goals:
@@ -255,7 +259,7 @@ struct ToolsView: View {
 
 /// One card on the landing grid.
 struct ToolDescriptor: Identifiable, Hashable {
-    enum Kind: Hashable { case mostRecentMostOften, theClimb, fadingFavorites, missingData, lovedStatusAudit, releaseYearAudit, libraryGaps, songsWithoutAlbums, unscrobbledPlays, tagManagement, similarSounds, flaggedTracks, duplicateScrobbles, rabbitHole, artistMap, albumTurnovers, collageGenerator, chartToppers, multiAlbumTracks, timeMachine, trips, goals, autoPlaylists, nameCorrections, query }
+    enum Kind: Hashable { case mostRecentMostOften, theClimb, fadingFavorites, missingData, lovedStatusAudit, releaseYearAudit, libraryGaps, songsWithoutAlbums, unscrobbledPlays, tagManagement, similarSounds, flaggedTracks, duplicateScrobbles, rabbitHole, artistMap, albumTurnovers, collageGenerator, chartToppers, multiAlbumTracks, timeMachine, trips, goals, autoPlaylists, nameCorrections, releaseAnniversaries, newInLibrary, query }
     let id: Kind
     let name: String
     let summary: String
@@ -384,6 +388,16 @@ struct ToolDescriptor: Identifiable, Hashable {
             id: .autoPlaylists, name: "Auto-Updating Playlists",
             summary: "Apple Music playlists that follow a chart or query: refreshed after every sync, in rank order.",
             systemImage: "arrow.triangle.2.circlepath", category: "Create"
+        ),
+        ToolDescriptor(
+            id: .releaseAnniversaries, name: "Release Anniversaries",
+            summary: "Albums you play that came out in a given week or month of earlier years.",
+            systemImage: "birthday.cake", category: "Discover"
+        ),
+        ToolDescriptor(
+            id: .newInLibrary, name: "New in Your Library",
+            summary: "Albums you lately added to Apple Music, and how much you have played them.",
+            systemImage: "sparkles", category: "Discover"
         ),
         ToolDescriptor(
             id: .timeMachine, name: "Time Machine",

@@ -834,7 +834,7 @@ struct ContentView: View {
             tallest[pass] = max(tallest[pass] ?? 0, height)
         }
         let tabs: [(String, Tab)] = [("overview", .overview), ("library", .library), ("topCharts", .topCharts), ("trends", .trends), ("milestones", .milestones), ("timeline", .timeline), ("tools", .tools)]
-        let tools: [ToolDescriptor.Kind] = [.rabbitHole, .missingData, .albumTurnovers, .multiAlbumTracks, .similarSounds, .artistMap, .tagManagement, .duplicateScrobbles, .nameCorrections, .goals, .collageGenerator, .chartToppers, .timeMachine, .trips, .query]
+        let tools: [ToolDescriptor.Kind] = [.rabbitHole, .missingData, .albumTurnovers, .multiAlbumTracks, .similarSounds, .artistMap, .tagManagement, .duplicateScrobbles, .nameCorrections, .goals, .collageGenerator, .chartToppers, .timeMachine, .trips, .releaseAnniversaries, .newInLibrary, .query]
         for pass in ["no notices", "with notices"] {
             if pass == "with notices" {
                 ScrobblerWatchStore.shared.showForTesting()

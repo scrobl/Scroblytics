@@ -13,6 +13,8 @@ extension HelpContent {
                     ["[The Climb](help://tool-climb)", "Tracks that broke into your top N", "Nothing"],
                     ["[Fading Favorites](help://tool-fading)", "Former favorites gone quiet", "Nothing"],
                     ["[Time Machine](help://tool-time-machine)", "What you played on this date in past years", "Nothing"],
+                    ["[Release Anniversaries](help://tool-release-anniversaries)", "Albums you play that came out in a given week or month of earlier years", "Release dates"],
+                    ["[New in Your Library](help://tool-new-in-library)", "Albums lately added to Apple Music, and how much you have played them", "Apple Music library details"],
                     ["[Trips](help://tool-trips)", "What you listened to while you were away", "Nothing (weather is optional)"],
                     ["[Goals](help://tool-goals)", "A deadline to hear every loved track, with a burn-down chart and forecasts", "Loved tracks from a sync"],
                     ["[Similar Sounds](help://tool-similar-sounds)", "Music in your library like chosen seeds", "Last.fm credentials"],
@@ -67,6 +69,24 @@ extension HelpContent {
             summary: "What you played on a given day, week or month across all years.",
             blocks: [
                 .paragraph("Pick a **Day / Week / Month** and a date; the tool matches the same calendar day (or the same 7 days, or the same month) in every year. Filters: a Year (or All years), minimum plays, minimum years (only with All years), track set (All, Loved, Flagged), per-artist and per-album caps, and a limit. Sort by Most Played, Most Years, Recently Played, Artist or Track. Week starts on your chosen week-start day. See [On This Day](help://metrics-streaks-heatmap)."),
+            ]
+        ),
+        HelpArticle(
+            id: "tool-release-anniversaries",
+            title: "Release Anniversaries",
+            summary: "The albums you play that came out in a given week or month of earlier years.",
+            blocks: [
+                .paragraph("Lists the albums that came out in a week (as your week start counts it) or a month of an earlier year: choose **Week** or **Month**. It opens on the current one; the arrows step to earlier or later ones and **This Week** or **This Month** returns. Choose how many times you must have played an album (**Played at all** up to **50+ plays**; 3 to begin with) and sort by **Most played**, **Oldest** or **By day**. Each row shows how many years ago and on which day, the release date and your plays; editions of an album count together under the spelling you play most. An album you played under several artists is one entry with their plays added up. With three or more unrelated artists (as [Top Charts](help://screen-top-charts) counts a various-artists album) their release dates must be within two weeks of each other; with two, the dates must be the same. It is shown as **Various Artists**, or under the main artist when the others are featured credits. A row opens the album."),
+                .paragraph("Only release dates already looked up and known to the day can appear (the tool asks for none), and 1 January is left out because sources often give it when only the year is known. [Missing Data](help://tool-missing-data) lists albums with no date, and a wrong one can be corrected on the album’s page. The [Overview](help://screen-overview) card of the same name shows three of this week’s, picked at random, and opens this tool."),
+            ]
+        ),
+        HelpArticle(
+            id: "tool-new-in-library",
+            title: "New in Your Library",
+            summary: "Albums lately added to Apple Music, and how much you have played them.",
+            blocks: [
+                .paragraph("Lists albums of at least 3 songs whose first song was added to Apple Music in the **Last 30, 90 or 365 days** and that you have **Never played**, or played **up to 2, 5 or 10** times in all, or with **Any number of plays** every one of them (90 days and up to 2 to begin with). Sort by **Newest**, **Artist** or **Least played**. **Each edition counts on its own**, so a newly added anniversary or deluxe edition is listed even if you have had the original for years. Plays count for the edition they are scrobbled under; if your scrobbles spell the name another way and your library holds just one edition, those since you added it count. A played album’s row opens its page; a row never played opens the album in the Music app, as **View in Apple Music** does on every row (off in Offline mode). A never-played album may have no picture yet."),
+                .paragraph("It reads the last [Apple Music library details](help://apple-music-details) saved on this Mac, so turn that on in **Settings › Sync**; the line above the list says when the library was read. The [Overview](help://screen-overview) card of the same name opens this tool."),
             ]
         ),
         HelpArticle(

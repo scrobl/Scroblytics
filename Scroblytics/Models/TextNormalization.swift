@@ -425,12 +425,17 @@ enum TextNormalization {
     /// affects which of two exactly-tied contributors is treated as "primary",
     /// a rare, low-stakes edge case.
     static func detectAlbumMerges(_ scrobbles: [(artist: String, album: String)]) -> [String: AlbumMergeDecision] {
+        detectAlbumMerges(counted: scrobbles.lazy.map { (artist: $0.artist, album: $0.album, plays: 1) })
+    }
+
+    /// The same, for plays already added up per artist and album.
+    static func detectAlbumMerges(counted: some Sequence<(artist: String, album: String, plays: Int)>) -> [String: AlbumMergeDecision] {
         var byNormAlbum: [String: [String: Int]] = [:]
-        for s in scrobbles {
+        for s in counted {
             guard !s.album.isEmpty else { continue }
             let norm = normalizeAlbumName(s.album)
             guard !norm.isEmpty else { continue }
-            byNormAlbum[norm, default: [:]][s.artist, default: 0] += 1
+            byNormAlbum[norm, default: [:]][s.artist, default: 0] += s.plays
         }
 
         var result: [String: AlbumMergeDecision] = [:]

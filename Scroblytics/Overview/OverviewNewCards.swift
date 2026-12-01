@@ -113,17 +113,19 @@ struct PassportCard: View {
 // MARK: - Release anniversaries
 
 struct ReleaseAnniversariesCard: View {
+    /// The ones shown, already drawn from this week's.
     let entries: [ReleaseAnniversary]
-
-    private static let rows = 3
+    /// How many there are this week in all.
+    let total: Int
+    let onOpen: () -> Void
 
     var body: some View {
-        OverviewCardContainer(title: "Release Anniversaries", systemImage: "birthday.cake") {
+        OverviewCardContainer(title: "Release Anniversaries", systemImage: "birthday.cake", onOpen: onOpen) {
             if entries.isEmpty {
                 OverviewEmptyText("No album you play came out this week, going by the release dates known so far.")
             } else {
                 VStack(spacing: 8) {
-                    ForEach(entries.prefix(Self.rows)) { entry in
+                    ForEach(entries) { entry in
                         NavigationLink(value: AlbumIdentity(artist: entry.artist, name: entry.album, imageURL: entry.imageURL)) {
                             HStack(spacing: 10) {
                                 OverviewThumbnail(url: entry.imageURL)
@@ -145,8 +147,8 @@ struct ReleaseAnniversariesCard: View {
                             currentImageURL: entry.imageURL
                         )
                     }
-                    if entries.count > Self.rows {
-                        Text("\(entries.count - Self.rows) more this week")
+                    if total > entries.count {
+                        Text("\(total - entries.count) more this week")
                             .font(AppTypography.metadata).foregroundStyle(.tertiary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -162,11 +164,12 @@ struct NewInLibraryCard: View {
     let entries: [NewLibraryAlbum]
     /// When the Apple Music library was read; nil when it never has been.
     let readAt: Date?
+    let onOpen: () -> Void
 
     private static let rows = 3
 
     var body: some View {
-        OverviewCardContainer(title: "New in Your Library", systemImage: "sparkles") {
+        OverviewCardContainer(title: "New in Your Library", systemImage: "sparkles", onOpen: onOpen) {
             if let readAt {
                 if entries.isEmpty {
                     OverviewEmptyText("No barely played album was added in the last \(NewInLibraryEngine.days) days.")
@@ -192,23 +195,21 @@ struct NewInLibraryCard: View {
     /// A played album opens its page; one never played has none to show yet, so it opens in the Music app.
     @ViewBuilder
     private func row(_ entry: NewLibraryAlbum) -> some View {
-        Group {
-            if entry.plays > 0 {
-                NavigationLink(value: AlbumIdentity(artist: entry.artist, name: entry.album, imageURL: entry.imageURL)) { label(entry) }
-            } else {
-                Button {
-                    Task { await AppleMusicLinks.open(kind: .album, artist: entry.artist, album: entry.album, track: nil) }
-                } label: { label(entry) }
-                    .buttonStyle(.plain)
-                    .disabled(Connectivity.shared.isOffline)
-                    .help(Connectivity.shared.isOffline ? "Offline mode is on. Go online to open this in Apple Music." : "Open this album in the Music app")
-            }
+        if let played = entry.played {
+            NavigationLink(value: AlbumIdentity(artist: played.artist, name: played.album, imageURL: entry.imageURL)) { label(entry) }
+                .drillDownHighlight()
+                .entityContextMenu(
+                    target: ImageTarget(kind: .album, artist: played.artist, album: played.album, track: nil),
+                    currentImageURL: entry.imageURL
+                )
+        } else {
+            Button { NewLibraryAlbumActions.openInMusic(entry) } label: { label(entry) }
+                .buttonStyle(.plain)
+                .disabled(Connectivity.shared.isOffline)
+                .help(NewLibraryAlbumActions.musicHelp)
+                .drillDownHighlight()
+                .contextMenu { NewLibraryAlbumActions.musicButton(entry) }
         }
-        .drillDownHighlight()
-        .entityContextMenu(
-            target: ImageTarget(kind: .album, artist: entry.artist, album: entry.album, track: nil),
-            currentImageURL: entry.imageURL
-        )
     }
 
     private func label(_ entry: NewLibraryAlbum) -> some View {
@@ -225,5 +226,23 @@ struct NewInLibraryCard: View {
             OverviewValueChip(text: entry.plays == 0 ? "Not played" : "\(entry.plays) \(entry.plays == 1 ? "play" : "plays")")
         }
         .drillDownLabel()
+    }
+}
+
+/// What can be done with an album that has no page yet: open it in the Music app.
+@MainActor
+enum NewLibraryAlbumActions {
+    static var musicHelp: String {
+        Connectivity.shared.isOffline ? "Offline mode is on. Go online to open this in Apple Music." : "Open this album in the Music app"
+    }
+
+    static func openInMusic(_ album: NewLibraryAlbum) {
+        guard !Connectivity.shared.isOffline else { return }
+        Task { await AppleMusicLinks.open(kind: .album, artist: album.artist, album: album.album, track: nil) }
+    }
+
+    static func musicButton(_ album: NewLibraryAlbum) -> some View {
+        Button("View in Apple Music") { openInMusic(album) }
+            .disabled(Connectivity.shared.isOffline)
     }
 }

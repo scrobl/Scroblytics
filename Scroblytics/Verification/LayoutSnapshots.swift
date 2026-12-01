@@ -626,8 +626,8 @@ enum LayoutSnapshots {
                     let filled = LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
                         WhereFromCard(result: map, onOpen: {}, onSelectCountry: { _ in })
                         PassportCard(result: passport, onOpen: {}, onSelectCountry: { _ in })
-                        ReleaseAnniversariesCard(entries: anniversaries)
-                        NewInLibraryCard(entries: fresh, readAt: Date())
+                        ReleaseAnniversariesCard(entries: Array(anniversaries.prefix(3)), total: anniversaries.count, onOpen: {})
+                        NewInLibraryCard(entries: fresh, readAt: Date(), onOpen: {})
                     }
                     .padding(16)
                     // Inside a navigation stack, as on the page: outside one, a row that opens a page is drawn dimmed.
@@ -636,8 +636,8 @@ enum LayoutSnapshots {
                     let empty = LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
                         WhereFromCard(result: nil, onOpen: {}, onSelectCountry: { _ in })
                         PassportCard(result: nil, onOpen: {}, onSelectCountry: { _ in })
-                        ReleaseAnniversariesCard(entries: [])
-                        NewInLibraryCard(entries: [], readAt: nil)
+                        ReleaseAnniversariesCard(entries: [], total: 0, onOpen: {})
+                        NewInLibraryCard(entries: [], readAt: nil, onOpen: {})
                     }
                     .padding(16)
                     await render(empty, width: width, scheme: scheme, name: "cards-empty")

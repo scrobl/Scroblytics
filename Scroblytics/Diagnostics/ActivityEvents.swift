@@ -29,11 +29,18 @@ enum ActivityEvents {
         }
         observe(.scrobbleSyncDidFail) { note in
             guard let failure = note.object as? HistoryStatus.Failure else { return }
-            ActivityLog.record(.sync, "Sync failed (\(failure.kind == .fixAccount ? "needs the account fixed" : "can be retried")): \(failure.message)\(failure.technical.map { " [\($0)]" } ?? "")")
+            ActivityLog.record(.sync, syncFailureLine(failure))
         }
         observe(.scrobbleSyncDidStop) { _ in ActivityLog.record(.sync, "Sync stopped; what was imported is kept") }
         observe(.firstImportDidFinish) { _ in ActivityLog.record(.sync, "The first import finished") }
         observe(.lastfmCredentialsDidChange) { _ in ActivityLog.record(.account, "Last.fm account settings changed") }
         observe(.offlineModeDidChange) { _ in ActivityLog.record(.network, "Offline mode turned \(ConnectivityGate.isOffline ? "on" : "off")") }
+    }
+
+    /// The line for a failed sync. What it technically was (the Last.fm error code, the HTTP status) comes before the sentence the
+    /// person saw: a log line is cut to a set length, and some of those sentences are long enough to push anything after them off.
+    nonisolated static func syncFailureLine(_ failure: HistoryStatus.Failure) -> String {
+        let kind = failure.kind == .fixAccount ? "needs the account fixed" : "can be retried"
+        return "Sync failed (\(kind))\(failure.technical.map { " [\($0)]" } ?? ""): \(failure.message)"
     }
 }

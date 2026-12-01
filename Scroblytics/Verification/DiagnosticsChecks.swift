@@ -37,6 +37,18 @@ enum DiagnosticsChecks {
             check("an HTTP failure names its status", HistoryStatus.Failure(error: LastfmAPIError.http(503)).technical == "HTTP status 503")
             check("a cancellation has no technical detail", HistoryStatus.Failure.technicalDetail(of: CancellationError()) == nil)
             check("the technical detail is kept for retry-kind failures only as text, the message is unchanged", apiFail.message == "Last.fm is temporarily unavailable. Try again shortly." && apiFail.kind == .retry)
+            // The longest sentences a failed sync can show, with Last.fm's own long message: the code must survive the line being cut.
+            let refusal = LastfmAPIError.api(code: 33, message: "Pro Required - The owner of this API key must have an active Pro subscription to call this method")
+            let long = HistoryStatus.Failure(message: LastfmAccountCheck.builtInKeyRefused, kind: .fixAccount, keyRejected: true, technical: HistoryStatus.Failure.technicalDetail(of: refusal))
+            let refusedLine = DiagnosticRedactor.clean(ActivityEvents.syncFailureLine(long))
+            check("a failed sync's log line keeps Last.fm's error code however long the message is",
+                  refusedLine.hasPrefix("Sync failed (needs the account fixed) [Last.fm error 33: Pro Required") && refusedLine.contains("]: Last.fm isn’t accepting")
+                  && refusedLine.count <= DiagnosticRedactor.maxLineLength, refusedLine)
+            let verbose = HistoryStatus.Failure(message: LastfmAccountCheck.builtInKeyRefused, kind: .fixAccount, technical: "Last.fm error 26: " + String(repeating: "word ", count: 100))
+            check("even when Last.fm's own message is longer than the line", DiagnosticRedactor.clean(ActivityEvents.syncFailureLine(verbose)).contains("[Last.fm error 26: "))
+            check("an HTTP failure's status comes first too, and a failure with no technical detail has no empty brackets",
+                  ActivityEvents.syncFailureLine(HistoryStatus.Failure(error: LastfmAPIError.http(503))).hasPrefix("Sync failed (can be retried) [HTTP status 503]: ")
+                  && ActivityEvents.syncFailureLine(HistoryStatus.Failure(message: "Stopped.", kind: .retry)) == "Sync failed (can be retried): Stopped.")
             check("it removes a known secret", !DiagnosticRedactor.clean("x SECRETSHARED y", secrets: secrets).contains("SECRETSHARED"))
             check("a long line is cut to the limit", DiagnosticRedactor.clean(String(repeating: "word ", count: 200)).count <= DiagnosticRedactor.maxLineLength)
             check("a message with line breaks becomes one line", !DiagnosticRedactor.clean("one\ntwo\r\nthree").contains("\n"))

@@ -150,7 +150,7 @@ extension HelpContent {
                 ]),
                 .heading("Details"),
                 .bullets([
-                    "Albums with fewer than 2 tracks are excluded.",
+                    "A release with only **one song** has no turnover: no figures on its page, no place on Overview or in the tool, and nothing announced. That includes a single whose second track is a version of the same title that matching ignores, such as its instrumental.",
                     "Editions of one album are grouped (unless you count one on its own): names are normalized (bracketed edition, region and year words removed) and clustered when equal, when one is a whole-word part of the other that adds only edition words, or when they are very similar (about 72% by edit distance).",
                     "Duplicate titles on a tracklist count by occurrence. A deep cut you have never played stalls the cycle.",
                     "The tool evaluates the top 50, 100, 150, 200 or 250 albums by plays, or all. Compilations (Various Artists, Soundtrack…) are excluded unless you include them.",

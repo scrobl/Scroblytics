@@ -289,6 +289,12 @@ enum DetailChecks {
             check("choosing the tracks played still wins", matched(albumPlays(["Song 1", "Song 2"]), tracks: tenTracks, resolution: .observed).basis == .observed)
             let single = matched(albumPlays(["Song 1"]), tracks: ["Song 1"])
             check("a one-track single still has no listen-through", !single.applicable)
+            let withInstrumental = ["Song 1", "Song 1 (Instrumental)"]
+            check("nor does a single listing one song and its instrumental, matched by itself or confirmed",
+                  !matched(albumPlays(["Song 1"]), tracks: withInstrumental).applicable
+                      && !matched(albumPlays(["Song 1"]), tracks: withInstrumental, resolution: .canonical(canonicalArtist: "Artist A", canonicalAlbum: "New Record")).applicable
+                      && !matched(albumPlays(["Song 1"]), tracks: withInstrumental, resolution: .manual(tracks: withInstrumental)).applicable)
+            check("a single with two different songs still has one", matched(albumPlays(["Song 1"]), tracks: ["Song 1", "Song 2"]).applicable)
             await checkTracklistRetry(check)
             let uncertain = AlbumDetailModel.turnoverFacts(.ready(DetailSnapshots.sampleTurnover(ambiguous: true)), onFixAlbumMatch: { edits += 100 })
             check("an uncertain match says so, asks for a look, and its button is the fix, as a warning", uncertain[1].detail == "Uncertain match" && uncertain[1].attention && uncertain[1].editHelp == "Fix album match…" && uncertain[1].editImage == "exclamationmark.triangle.fill")

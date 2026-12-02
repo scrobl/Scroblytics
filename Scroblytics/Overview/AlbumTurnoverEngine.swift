@@ -88,7 +88,7 @@ struct AlbumTurnoverMatchResult: Sendable {
     /// computation.
     let denominatorTitles: [String]
     let trackCount: Int
-    /// True one-track singles aren't a full-album listening pattern.
+    /// False for a release of only one song: it isn't a full-album listening pattern.
     let applicable: Bool
     let resolved: Bool
     var unconfirmed: UnconfirmedAlbumMatch?
@@ -573,7 +573,9 @@ enum AlbumTurnoverEngine {
         }
 
         let trackCount = denominatorTitles.count
-        let applicable = trackCount >= minTurnoverTracks
+        // Counted as songs, not lines: a single listing a song and its instrumental, which a play can't be told apart by, is one song.
+        let songs = Set(denominatorTitles.map(TextNormalization.normalizeTrackTitleFolded).filter { !$0.isEmpty })
+        let applicable = songs.count >= minTurnoverTracks
 
         return AlbumTurnoverMatchResult(
             basis: basis, ambiguous: ambiguous, noCanonicalMatch: noCanonicalMatch,

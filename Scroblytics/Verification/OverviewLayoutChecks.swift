@@ -5,6 +5,10 @@ import Foundation
 /// switches, what a saved one becomes in a later version, what has to be computed, saving and restoring it) and the cards added with it
 /// (Release Anniversaries, New in Your Library). Made-up data; preferences are written only to a throwaway suite. Exits 0 on success.
 enum OverviewLayoutChecks {
+    private typealias Item = OverviewLayout.Item
+    // Out here, not inside the check task: declared there, the compiler wrongly warns that the failure line "will never be executed".
+    private static func ids(_ items: [Item]) -> [String] { items.map(\.id) }
+
     @MainActor
     static func runHeadlessIfRequested() {
         guard ProcessInfo.processInfo.environment["SCROBLYTICS_OVERVIEWLAYOUT_CHECK"] != nil else { return }
@@ -14,9 +18,6 @@ enum OverviewLayoutChecks {
                 print((ok ? "PASS  " : "FAIL  ") + label + (detail.isEmpty || ok ? "" : "  [\(detail)]"))
                 if !ok { failures += 1 }
             }
-            typealias Item = OverviewLayout.Item
-            func ids(_ items: [Item]) -> [String] { items.map(\.id) }
-
             // MARK: The standard page
             let standard = OverviewLayout.standard
             check("the standard page is the sections as Overview has always had them, all on",

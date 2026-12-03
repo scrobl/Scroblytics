@@ -36,6 +36,7 @@ struct NewInLibraryView: View {
 
     private struct Result: Sendable {
         var albums: [NewLibraryAlbum]
+        var listening: [String: NewAlbumListening] = [:]
         /// When the library was read; nil when it never has been.
         var readAt: Date?
     }
@@ -52,10 +53,13 @@ struct NewInLibraryView: View {
             VStack(alignment: .leading, spacing: 16) {
                 PageSettingsHeader("New in Your Library") { controls }
                 if let result, let readAt = result.readAt, !result.albums.isEmpty {
-                    Text("\(result.albums.count.formatted()) \(result.albums.count == 1 ? "album" : "albums") · Library read \(readAt.formatted(date: .abbreviated, time: .shortened))")
-                        .font(AppTypography.metadata.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    list(NewInLibraryEngine.sorted(result.albums, by: options.sort))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(result.albums.count.formatted()) \(result.albums.count == 1 ? "album" : "albums") · Library read \(readAt.formatted(date: .abbreviated, time: .shortened))")
+                        Text(NewLibraryListeningSummary(result.albums, listening: result.listening).text)
+                    }
+                    .font(AppTypography.metadata.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    list(NewInLibraryEngine.sorted(result.albums, by: options.sort), listening: result.listening)
                 } else if let errorMessage {
                     ContentUnavailableView("Couldn’t load", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
                         .frame(maxWidth: .infinity, minHeight: 240)
@@ -121,10 +125,10 @@ struct NewInLibraryView: View {
         }
     }
 
-    private func list(_ albums: [NewLibraryAlbum]) -> some View {
+    private func list(_ albums: [NewLibraryAlbum], listening: [String: NewAlbumListening]) -> some View {
         LazyVStack(alignment: .leading, spacing: 1) {
             ForEach(albums) { album in
-                row(album)
+                row(album, listening: listening[album.id])
                 Divider()
             }
         }
@@ -135,21 +139,21 @@ struct NewInLibraryView: View {
 
     /// A played album opens its page; one never played has none to show yet, so the row opens it in the Music app, as its button does.
     @ViewBuilder
-    private func row(_ album: NewLibraryAlbum) -> some View {
+    private func row(_ album: NewLibraryAlbum, listening: NewAlbumListening?) -> some View {
         if let played = album.played {
             let open = { navigation.goToAlbum(AlbumIdentity(artist: played.artist, name: played.album, imageURL: album.imageURL)) }
-            rowContent(album, open: open)
+            rowContent(album, listening: listening, open: open)
                 .entityContextMenu(
                     target: ImageTarget(kind: .album, artist: played.artist, album: played.album, track: nil),
                     currentImageURL: album.imageURL, onOpen: open
                 )
         } else {
-            rowContent(album) { NewLibraryAlbumActions.openInMusic(album) }
+            rowContent(album, listening: listening) { NewLibraryAlbumActions.openInMusic(album) }
                 .contextMenu { NewLibraryAlbumActions.musicButton(album) }
         }
     }
 
-    private func rowContent(_ album: NewLibraryAlbum, open: @escaping () -> Void) -> some View {
+    private func rowContent(_ album: NewLibraryAlbum, listening: NewAlbumListening?, open: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
             Button(action: open) {
                 HStack(spacing: 12) {
@@ -158,6 +162,10 @@ struct NewInLibraryView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(album.album).font(AppTypography.contentTitle).lineLimit(1)
                         Text(album.artist).font(AppTypography.metadata).foregroundStyle(.secondary).lineLimit(1)
+                        if let listening {
+                            Text(listening.text).font(AppTypography.compactMetadata.monospacedDigit()).foregroundStyle(.secondary).lineLimit(2)
+                                .multilineTextAlignment(.leading).help(listening.text)
+                        }
                     }
                     Spacer(minLength: 8)
                     VStack(alignment: .trailing, spacing: 2) {
@@ -187,8 +195,12 @@ struct NewInLibraryView: View {
             let found = try await offMain(priority: .userInitiated) { () -> Result in
                 guard let file = AppleMusicDetailsStorage.load() else { return Result(albums: [], readAt: nil) }
                 let history = try await ScrobbleHistoryCache.shared.canonicalSnapshots(container: container)
-                let albums = NewInLibraryEngine.compute(rows: file.rows, scrobbles: history, now: Date(), days: days, maximumPlays: maximumPlays)
-                return Result(albums: OverviewArtwork.filling(albums, scrobbles: history, lookup: lookup), readAt: file.readAt)
+                let found = NewInLibraryEngine.computeWithPlays(rows: file.rows, scrobbles: history, now: Date(), days: days, maximumPlays: maximumPlays)
+                let turnover = await AlbumTurnoverDataReader(modelContainer: container).loadSnapshot()
+                return Result(
+                    albums: OverviewArtwork.filling(found.map(\.album), scrobbles: history, lookup: lookup),
+                    listening: NewInLibraryEngine.listening(found, history: history, turnover: turnover), readAt: file.readAt
+                )
             }
             guard !Task.isCancelled else { return }
             result = found

@@ -324,6 +324,48 @@ struct NewLibraryAlbum: Identifiable, Equatable, Sendable {
     }
 }
 
+/// How far through a newly added album you are, from the plays its row counts.
+enum NewAlbumListening: Equatable, Sendable {
+    /// `heard` of `total` tracks since the last full cycle (or ever, with no full cycle yet).
+    case cycles(completed: Int, rateDays: Double?, heard: Int, total: Int)
+    /// A tracklist was found on Last.fm, but not surely enough to count against.
+    case uncertainMatch
+    /// No tracklist to count against.
+    case noTracklist
+    /// The tracklist hasn't been looked up yet.
+    case notLookedUp
+
+    var text: String {
+        switch self {
+        case .cycles(0, _, let heard, let total): "\(heard) of \(total) tracks heard · no full cycle yet"
+        case .cycles(let completed, let rate, let heard, let total):
+            "\(completed) full \(completed == 1 ? "cycle" : "cycles") · \(AlbumTurnoverEngine.formatTurnoverRate(rate)) · \(heard) of \(total) this cycle"
+        case .uncertainMatch: "Uncertain album match"
+        case .noTracklist: "No tracklist to count against"
+        case .notLookedUp: "Tracklist not looked up yet"
+        }
+    }
+}
+
+/// The counts above the New in Your Library list.
+struct NewLibraryListeningSummary: Equatable, Sendable {
+    var completed = 0
+    var partly = 0
+    var unplayed = 0
+
+    init(_ albums: [NewLibraryAlbum], listening: [String: NewAlbumListening]) {
+        for album in albums {
+            if album.plays == 0 {
+                unplayed += 1
+            } else if case .cycles(let cycles, _, let heard, _)? = listening[album.id] {
+                if cycles > 0 { completed += 1 } else if heard > 0 { partly += 1 }
+            }
+        }
+    }
+
+    var text: String { "\(completed.formatted()) heard all the way through · \(partly.formatted()) partly heard · \(unplayed.formatted()) not played" }
+}
+
 /// How the New in Your Library tool orders its list.
 enum NewLibrarySort: String, CaseIterable, Codable, Identifiable, Sendable {
     case newest, artist, plays
@@ -356,6 +398,48 @@ enum NewInLibraryEngine {
         }.map(\.element)
     }
 
+    /// Turnover for each played album, by `NewLibraryAlbum.id`, from saved tracklists only (nothing is asked of Last.fm). The tracklist
+    /// is the one the album's page counts against; the plays are only those the row counts, so another edition's don't fill it in. An
+    /// album filed under Various Artists, or one with fewer than two songs, has none.
+    static func listening(
+        _ found: [(album: NewLibraryAlbum, plays: [ScrobbleSnapshot])], history: [ScrobbleSnapshot], turnover: AlbumTurnoverEngine.Snapshot
+    ) -> [String: NewAlbumListening] {
+        let wanted = Set(found.compactMap { entry in TextNormalization.isCompilationArtist(entry.album.artist) ? nil : entry.album.played?.artist })
+        guard !wanted.isEmpty else { return [:] }
+        let byArtist = Dictionary(grouping: history.filter { !$0.albumName.isEmpty && wanted.contains($0.artistName) }, by: \.artistName)
+        var groups: [String: [AlbumGroup]] = [:]
+        var results: [String: NewAlbumListening] = [:]
+        for (album, plays) in found {
+            guard !TextNormalization.isCompilationArtist(album.artist), let played = album.played else { continue }
+            let artistGroups = groups[played.artist]
+                ?? AlbumTurnoverEngine.buildAlbumGroups(from: byArtist[played.artist] ?? [], separateEditions: turnover.separateEditions)
+            groups[played.artist] = artistGroups
+            guard let group = AlbumTurnoverEngine.findAlbumGroup(artistGroups, album: played.album) else { continue }
+            let resolution = turnover.resolution(for: group)
+            let lookup = turnover.cachedLookup(for: group)
+            if lookup == nil, AlbumTurnoverEngine.tracklistRequest(group: group, resolution: resolution) != nil {
+                results[album.id] = .notLookedUp
+                continue
+            }
+            let match = AlbumTurnoverEngine.matchResult(group: group, resolution: resolution, lookup: lookup)
+            // Counting against the tracks played would call two songs of ten a full cycle, so that needs the person's own choice.
+            if case .observed? = resolution {} else if match.basis == .observed {
+                results[album.id] = match.ambiguous ? .uncertainMatch : .noTracklist
+                continue
+            }
+            guard match.applicable else { continue }
+            let cycles = AlbumTurnoverEngine.computeCycles(
+                scrobbles: plays.filter { $0.artistName == played.artist }, canonicalTitles: match.denominatorTitles
+            )
+            let durations = cycles.cycleDurationsDays
+            results[album.id] = .cycles(
+                completed: durations.count, rateDays: durations.isEmpty ? nil : AlbumTurnoverEngine.median(durations),
+                heard: cycles.inProgressHeard, total: cycles.inProgressTotal
+            )
+        }
+        return results
+    }
+
     /// Albums first added within the last `days` days, with at least `minimumSongs` songs in the library and at most `maximumPlays` plays,
     /// newest first. An album is its album artist and name, and **each edition counts on its own**: one newly added is new even when
     /// another edition has been there for years. A play counts for the edition spelled as it was scrobbled (under the album artist or any
@@ -365,6 +449,14 @@ enum NewInLibraryEngine {
         rows: [AppleMusicDetailRow], scrobbles: [ScrobbleSnapshot], now: Date, calendar: Calendar = AppCalendars.listening,
         days: Int = days, maximumPlays: Int = maximumPlays
     ) -> [NewLibraryAlbum] {
+        computeWithPlays(rows: rows, scrobbles: scrobbles, now: now, calendar: calendar, days: days, maximumPlays: maximumPlays).map(\.album)
+    }
+
+    /// `compute`, each album with the plays it counts, in the order of `scrobbles`.
+    static func computeWithPlays(
+        rows: [AppleMusicDetailRow], scrobbles: [ScrobbleSnapshot], now: Date, calendar: Calendar = AppCalendars.listening,
+        days: Int = days, maximumPlays: Int = maximumPlays
+    ) -> [(album: NewLibraryAlbum, plays: [ScrobbleSnapshot])] {
         guard let cutoff = calendar.date(byAdding: .day, value: -days, to: now) else { return [] }
 
         struct Album {
@@ -407,6 +499,7 @@ enum NewInLibraryEngine {
         }
         var matches: [String: Match] = [:]
         var counts: [String: [String: (artist: String, album: String, plays: Int)]] = [:]
+        var counted: [String: [ScrobbleSnapshot]] = [:]
         for play in scrobbles where !play.albumName.isEmpty {
             let spelling = play.artistName + "\u{0}" + play.albumName
             let match: Match
@@ -425,21 +518,24 @@ enum NewInLibraryEngine {
                 matches[spelling] = match
             }
             if let since = match.since, play.playedAt < since { continue }
-            for key in match.keys { counts[key, default: [:]][spelling, default: (play.artistName, play.albumName, 0)].plays += 1 }
+            for key in match.keys {
+                counts[key, default: [:]][spelling, default: (play.artistName, play.albumName, 0)].plays += 1
+                counted[key, default: []].append(play)
+            }
         }
 
-        var results: [NewLibraryAlbum] = []
+        var results: [(album: NewLibraryAlbum, plays: [ScrobbleSnapshot])] = []
         for (key, album) in recent {
             guard let added = album.added else { continue }
             let found = counts[key].map { Array($0.values) } ?? []
             let plays = found.reduce(0) { $0 + $1.plays }
             guard plays <= maximumPlays else { continue }
             let top = found.max { ($0.plays, $1.artist, $1.album) < ($1.plays, $0.artist, $0.album) }
-            results.append(NewLibraryAlbum(
+            results.append((NewLibraryAlbum(
                 artist: album.artist, album: album.title, added: added, songs: album.songs.count, plays: plays,
                 played: top.map { NewLibraryAlbum.ScrobbledAlbum(artist: $0.artist, album: $0.album) }
-            ))
+            ), counted[key] ?? []))
         }
-        return results.sorted { ($0.added, $1.artist, $1.album) > ($1.added, $0.artist, $0.album) }
+        return results.sorted { ($0.album.added, $1.album.artist, $1.album.album) > ($1.album.added, $0.album.artist, $0.album.album) }
     }
 }

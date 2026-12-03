@@ -173,6 +173,59 @@ enum OverviewLayoutChecks {
                   editions(only, oldFavourite + playsSince("Record", 2, date(2026, 6, 1).addingTimeInterval(-3_600))).map(\.plays) == [2])
             check("an empty library gives nothing", NewInLibraryEngine.compute(rows: [], scrobbles: listened, now: date(2026, 6, 30), calendar: calendar).isEmpty)
 
+            // MARK: Turnover in New in Your Library
+            func heard(_ album: String, _ titles: [String], artist: String = "Artist A", from start: Date = date(2026, 6, 2)) -> [ScrobbleSnapshot] {
+                titles.enumerated().map { n, title in ScrobbleSnapshot(artistName: artist, albumName: album, trackName: title, imageURL: nil, playedAt: start.addingTimeInterval(Double(n) * 60)) }
+            }
+            let ten = (1...10).map { "Track \($0)" }
+            func tracklist(_ snapshot: inout AlbumTurnoverEngine.Snapshot, _ album: String, _ tracks: [String]?, artist: String = "Artist A") {
+                snapshot.tracklists[AlbumTurnoverEngine.tracklistCacheKey(artist: artist, album: album)] =
+                    tracks.map { .found(AlbumTracklist(album: album, artist: artist, tracks: $0)) } ?? .noMatch
+            }
+            var lists = AlbumTurnoverEngine.Snapshot()
+            tracklist(&lists, "Partly", ten)
+            tracklist(&lists, "Through", ["Track 1", "Track 2", "Track 3"])
+            tracklist(&lists, "Unlisted", nil)
+            tracklist(&lists, "Other Songs", ten)
+            tracklist(&lists, "One Song", ["Track 1", "Track 1 (Instrumental)"])
+            let shelf = ["Partly", "Through", "Unlisted", "Other Songs", "Not Asked", "One Song", "Untouched"].flatMap { songs($0, [june, june, june]) }
+                + songs("Collected", [june, june, june], albumArtist: "Various Artists", artists: ["Artist X", "Artist Y", "Artist Z"])
+            let listens = heard("Partly", ["Track 1", "Track 2", "Track 1"]) + heard("Through", ["Track 1", "Track 2", "Track 3", "Track 2"], from: date(2026, 6, 3))
+                + heard("Unlisted", ["Track 1", "Track 2"]) + heard("Other Songs", ["Elsewhere", "Nowhere", "Anywhere", "Somewhere"])
+                + heard("Not Asked", ["Track 1"]) + heard("One Song", ["Track 1"]) + heard("Collected", ["Track 1"], artist: "Artist X")
+            func worked(_ rows: [AppleMusicDetailRow], _ plays: [ScrobbleSnapshot], _ lists: AlbumTurnoverEngine.Snapshot) -> (albums: [NewLibraryAlbum], by: [String: NewAlbumListening]) {
+                let history = plays.sorted { $0.playedAt < $1.playedAt }
+                let found = NewInLibraryEngine.computeWithPlays(rows: rows, scrobbles: history, now: date(2026, 6, 30), calendar: calendar, maximumPlays: Int.max)
+                return (found.map(\.album), Dictionary(uniqueKeysWithValues: NewInLibraryEngine.listening(found, history: history, turnover: lists).compactMap { id, value in
+                    found.first { $0.album.id == id }.map { ($0.album.album, value) }
+                }))
+            }
+            let shelved = worked(shelf, listens, lists)
+            check("a partly heard album counts its different tracks against the whole tracklist, even after a play or two",
+                  shelved.by["Partly"] == .cycles(completed: 0, rateDays: nil, heard: 2, total: 10), "\(String(describing: shelved.by["Partly"]))")
+            check("one heard right through has a full cycle, its rate, and a new cycle under way",
+                  shelved.by["Through"] == .cycles(completed: 1, rateDays: 120.0 / 86_400, heard: 1, total: 3), "\(String(describing: shelved.by["Through"]))")
+            check("with no tracklist on Last.fm, a doubtful one, or none looked up yet, it says so and counts nothing",
+                  shelved.by["Unlisted"] == .noTracklist && shelved.by["Other Songs"] == .uncertainMatch && shelved.by["Not Asked"] == .notLookedUp, "\(shelved.by)")
+            check("a one-song release, a various-artists album and an album never played have no turnover",
+                  shelved.by["One Song"] == nil && shelved.by["Collected"] == nil && shelved.by["Untouched"] == nil && shelved.albums.contains { $0.album == "Collected" && $0.plays == 1 })
+            var chosen = lists
+            chosen.resolutions[TextNormalization.albumIdentityKey(artist: "Artist A", album: "Unlisted")] = .observed
+            check("choosing the tracks played counts against those", worked(shelf, listens, chosen).by["Unlisted"] == .cycles(completed: 1, rateDays: 60.0 / 86_400, heard: 0, total: 2),
+                  "\(String(describing: worked(shelf, listens, chosen).by["Unlisted"]))")
+            let editionRows = songs("Record", [long, long, long]) + songs("Record (25th Anniversary Edition)", [june, june, june])
+            var editionLists = AlbumTurnoverEngine.Snapshot()
+            tracklist(&editionLists, "Record", ["Track 1", "Track 2", "Track 3"])
+            let editionPlays = heard("Record", ["Track 1", "Track 2", "Track 3"], from: date(2019, 1, 1)) + heard("Record (25th Anniversary Edition)", ["Track 1"])
+            let edition = worked(editionRows, editionPlays, editionLists)
+            check("another edition’s plays don’t fill in a newly added one",
+                  edition.by["Record (25th Anniversary Edition)"] == .cycles(completed: 0, rateDays: nil, heard: 1, total: 3), "\(edition.by)")
+            let counts = NewLibraryListeningSummary(shelved.albums, listening: Dictionary(uniqueKeysWithValues: shelved.albums.compactMap { album in shelved.by[album.album].map { (album.id, $0) } }))
+            check("the line above the list counts those heard through, partly and not at all", counts.completed == 1 && counts.partly == 1 && counts.unplayed == 1, "\(counts)")
+            check("and the rows read plainly",
+                  NewAlbumListening.cycles(completed: 0, rateDays: nil, heard: 2, total: 10).text == "2 of 10 tracks heard · no full cycle yet"
+                  && NewAlbumListening.cycles(completed: 2, rateDays: 20, heard: 1, total: 3).text == "2 full cycles · once every 3 weeks · 1 of 3 this cycle")
+
             // MARK: What the two tools add
             check("a released date travels with each anniversary", found.first?.released == "2001-03-06")
             check("sorted by most played (as it arrives), by years (oldest first) and by day of the week",

@@ -36,6 +36,13 @@ enum KeychainChecks {
         }
     }
 
+    /// Runs `body` on `count` threads of their own and waits for them all, however few processors there are.
+    nonisolated static func onThreads(_ count: Int, _ body: @escaping @Sendable () -> Void) {
+        let finished = DispatchSemaphore(value: 0)
+        for _ in 0..<count { Thread.detachNewThread { body(); finished.signal() } }
+        for _ in 0..<count { finished.wait() }
+    }
+
     static let accountJSON = Data(#"{"username":"listener","apiKey":"0123456789abcdef0123456789abcdef"}"#.utf8)
 
     @MainActor
@@ -108,7 +115,7 @@ enum KeychainChecks {
             let slowLocked = Stub(status: errSecInteractionNotAllowed, delay: 0.5)
             install(slowLocked)
             let outcomes = LockedBox<[LastfmCredentialsStore.ReadResult]>([])
-            DispatchQueue.concurrentPerform(iterations: 8) { _ in
+            onThreads(8) {
                 let result = LastfmCredentialsStore.read()
                 outcomes.mutate { $0.append(result) }
             }

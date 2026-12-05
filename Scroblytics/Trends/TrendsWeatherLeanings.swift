@@ -67,13 +67,27 @@ enum TrendsLeaningsEngine {
         return nil
     }
 
-    private struct Record {
-        let entity: QueryEntityID
+    /// One play of the period with what judging it needs worked out once: which item it belongs to and its calendar day.
+    struct Play {
+        /// Index into `Prepared.items`.
+        let item: Int
         let month: Int
         let day: Int
-        let hit: Bool
         let album: String
         let imageURL: String?
+        let playedAt: Date
+    }
+
+    /// A period's plays ready to be judged any number of times (each kind of weather, each season) without reading the calendar again.
+    struct Prepared {
+        var items: [QueryEntityID] = []
+        var plays: [Play] = []
+    }
+
+    struct Judgement {
+        var result = TrendsLeaningsResult.empty
+        /// The item with the most plays inside what was asked about, however it leans; nil when nothing has one.
+        var most: TrendsLeaningItem? = nil
     }
 
     private struct Accumulator {
@@ -85,13 +99,9 @@ enum TrendsLeaningsEngine {
         var imageURL: String?
     }
 
-    static func compute(
-        scrobbles: [ScrobbleSnapshot], weather: WeatherSnapshot, range: DateRange, target: QueryTarget, choice: String, adjust: Bool,
-        calendar: Calendar = AppCalendars.listening
-    ) -> TrendsLeaningsResult {
-        guard !weather.isEmpty, WeatherCondition(rawValue: choice) != nil || TemperatureBand(rawValue: choice) != nil else { return .empty }
-        var records: [Record] = []
-        var monthKnown = [Int](repeating: 0, count: 13), monthHits = monthKnown
+    static func prepare(scrobbles: [ScrobbleSnapshot], range: DateRange, target: QueryTarget, calendar: Calendar = AppCalendars.listening) -> Prepared {
+        var prepared = Prepared()
+        var index: [QueryEntityID: Int] = [:]
         for play in scrobbles where play.playedAt >= range.from && play.playedAt <= range.to {
             let entity: QueryEntityID
             switch target {
@@ -101,32 +111,54 @@ enum TrendsLeaningsEngine {
                 entity = QueryEntityID(target: .album, artist: play.artistName, name: play.albumName)
             case .track, .scrobble, .session: entity = QueryEntityID(target: .track, artist: play.artistName, name: play.trackName)
             }
-            guard let sample = weather.sample(at: play.playedAt), let hit = isWeather(sample, weather: weather, choice: choice) else { continue }
+            let item: Int
+            if let found = index[entity] { item = found } else {
+                item = prepared.items.count
+                index[entity] = item
+                prepared.items.append(entity)
+            }
             let parts = calendar.dateComponents([.year, .month, .day], from: play.playedAt)
             let month = parts.month ?? 1
-            records.append(Record(entity: entity, month: month, day: (parts.year ?? 0) * 10_000 + month * 100 + (parts.day ?? 1), hit: hit, album: play.albumName, imageURL: play.imageURL))
-            monthKnown[month] += 1
-            if hit { monthHits[month] += 1 }
+            prepared.plays.append(Play(item: item, month: month, day: (parts.year ?? 0) * 10_000 + month * 100 + (parts.day ?? 1), album: play.albumName, imageURL: play.imageURL, playedAt: play.playedAt))
         }
-        guard !records.isEmpty else { return .empty }
-        let total = records.count
-        let overall = Double(records.filter(\.hit).count) / Double(total)
+        return prepared
+    }
+
+    /// How the items lean toward whatever `isHit` says a play is in. It is given the play and its position in `prepared.plays`, and answers
+    /// nil when nothing is known about that play, which then counts for nothing.
+    static func judge(_ prepared: Prepared, adjust: Bool, isHit: (Int, Play) -> Bool?) -> Judgement {
+        var known: [(position: Int, hit: Bool)] = []
+        known.reserveCapacity(prepared.plays.count)
+        var monthKnown = [Int](repeating: 0, count: 13), monthHits = monthKnown
+        var hitTotal = 0
+        for (position, play) in prepared.plays.enumerated() {
+            guard let hit = isHit(position, play) else { continue }
+            known.append((position, hit))
+            monthKnown[play.month] += 1
+            if hit { monthHits[play.month] += 1; hitTotal += 1 }
+        }
+        guard !known.isEmpty else { return Judgement() }
+        let total = known.count
+        let overall = Double(hitTotal) / Double(total)
         let monthShare = (0...12).map { monthKnown[$0] > 0 ? Double(monthHits[$0]) / Double(monthKnown[$0]) : overall }
-        var accumulators: [QueryEntityID: Accumulator] = [:]
-        for record in records {
+        var accumulators = [Accumulator](repeating: Accumulator(), count: prepared.items.count)
+        for (position, hit) in known {
+            let play = prepared.plays[position]
             // Changed in place (copying the accumulator out and back would copy its set of days for every play).
-            accumulators[record.entity, default: Accumulator()].plays += 1
-            accumulators[record.entity, default: Accumulator()].expected += adjust ? monthShare[record.month] : overall
-            if record.hit {
-                accumulators[record.entity, default: Accumulator()].hits += 1
-                accumulators[record.entity, default: Accumulator()].days.insert(record.day)
+            accumulators[play.item].plays += 1
+            accumulators[play.item].expected += adjust ? monthShare[play.month] : overall
+            if hit {
+                accumulators[play.item].hits += 1
+                accumulators[play.item].days.insert(play.day)
             }
-            if !record.album.isEmpty { accumulators[record.entity, default: Accumulator()].album = record.album }
-            if let url = record.imageURL, !url.isEmpty, !TextNormalization.isLastfmPlaceholderImage(url) { accumulators[record.entity, default: Accumulator()].imageURL = url }
+            if !play.album.isEmpty { accumulators[play.item].album = play.album }
+            if let url = play.imageURL, !url.isEmpty, !TextNormalization.isLastfmPlaceholderImage(url) { accumulators[play.item].imageURL = url }
         }
-        let items = accumulators.compactMap { id, a -> TrendsLeaningItem? in
-            a.plays >= minimumPlays ? TrendsLeaningItem(id: id, plays: a.plays, inWeather: a.hits, expected: a.expected, days: a.days.count, album: a.album, fallbackImageURL: a.imageURL) : nil
+        func item(_ position: Int) -> TrendsLeaningItem {
+            let a = accumulators[position]
+            return TrendsLeaningItem(id: prepared.items[position], plays: a.plays, inWeather: a.hits, expected: a.expected, days: a.days.count, album: a.album, fallbackImageURL: a.imageURL)
         }
+        let items = accumulators.indices.filter { accumulators[$0].plays >= minimumPlays }.map(item)
         func order(_ a: TrendsLeaningItem, _ b: TrendsLeaningItem, descending: Bool) -> Bool {
             if a.lift != b.lift { return descending ? a.lift > b.lift : a.lift < b.lift }
             if a.plays != b.plays { return a.plays > b.plays }
@@ -136,7 +168,29 @@ enum TrendsLeaningsEngine {
             .sorted { order($0, $1, descending: true) }.prefix(listLength)
         let away = items.filter { $0.lift <= maximumAwayLift && $0.expected >= minimumExpectedAway }
             .sorted { order($0, $1, descending: false) }.prefix(listLength)
-        return TrendsLeaningsResult(toward: Array(toward), away: Array(away), eligible: items.count, totalPlays: total, baselineShare: overall, adjusted: adjust)
+        // Most plays inside it; a tie goes to the item played more altogether, then to the name that sorts first.
+        var most: Int?
+        for position in accumulators.indices where accumulators[position].hits > 0 {
+            guard let current = most else { most = position; continue }
+            let a = accumulators[position], b = accumulators[current]
+            let first = prepared.items[position], second = prepared.items[current]
+            if (a.hits, a.plays) > (b.hits, b.plays) || ((a.hits, a.plays) == (b.hits, b.plays) && (first.artist, first.name) < (second.artist, second.name)) { most = position }
+        }
+        return Judgement(
+            result: TrendsLeaningsResult(toward: Array(toward), away: Array(away), eligible: items.count, totalPlays: total, baselineShare: overall, adjusted: adjust),
+            most: most.map(item)
+        )
+    }
+
+    static func compute(
+        scrobbles: [ScrobbleSnapshot], weather: WeatherSnapshot, range: DateRange, target: QueryTarget, choice: String, adjust: Bool,
+        calendar: Calendar = AppCalendars.listening
+    ) -> TrendsLeaningsResult {
+        guard !weather.isEmpty, WeatherCondition(rawValue: choice) != nil || TemperatureBand(rawValue: choice) != nil else { return .empty }
+        let prepared = prepare(scrobbles: scrobbles, range: range, target: target, calendar: calendar)
+        return judge(prepared, adjust: adjust) { _, play in
+            weather.sample(at: play.playedAt).flatMap { isWeather($0, weather: weather, choice: choice) }
+        }.result
     }
 
     /// The artwork a row shows: the picture saved for the item (a custom one first), then the one its plays carried.

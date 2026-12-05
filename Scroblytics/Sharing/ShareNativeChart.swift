@@ -19,6 +19,8 @@ struct ShareNativeControl: Identifiable, Sendable {
         case toggle(defaultValue: Bool)
         case count(range: ClosedRange<Int>, defaultValue: Int)
         case choice([String], defaultValue: String)
+        /// Not a control: a label above a group of them.
+        case heading
     }
 
     let id: String
@@ -52,16 +54,32 @@ final class ShareNativeChart: @unchecked Sendable, Equatable {
     let fullCard: (@MainActor @Sendable (ShareCard, ShareOptions, ShareIdentity, [String: NSImage]) -> AnyView)?
     /// Switches a full card starts with in another state than the usual ("caption" is on, "footnote" off, for every chart card).
     let defaultFlags: [String: Bool]
+    /// A full card that is this wide and as tall as what is switched on, instead of one of the fixed sizes.
+    let contentWidth: CGFloat?
+    /// What the popover calls the sentence the person can retype.
+    let captionName: String
+    /// Whether the line under the title is the card's own, and stays when no comparison is included (a drawn chart's is the comparison).
+    let keepsSubtitle: Bool
+    /// The text lines when they depend on what is switched on, in place of `textLines`.
+    private let linesForOptions: (@Sendable (ShareOptions) -> [String])?
+    /// The pictures drawn with these options, when not all of `imageURLs` are (so only those are reported as missing).
+    private let drawnImageURLs: (@Sendable (ShareOptions) -> [String?])?
 
     init(
         id: String, caption: String, comparisonCaption: String? = nil, footnote: String? = nil, preferredSize: ShareSize = .wide, controls: [ShareNativeControl] = [],
         imageURLs: [String?] = [], textLines: [String] = [], zoomForShape: @escaping @Sendable (ShareSize) -> CGFloat = ShareNativeChart.defaultZoom,
-        defaultFlags: [String: Bool] = [:],
+        defaultFlags: [String: Bool] = [:], contentWidth: CGFloat? = nil, captionName: String = "Caption", keepsSubtitle: Bool = false,
+        linesForOptions: (@Sendable (ShareOptions) -> [String])? = nil, drawnImageURLs: (@Sendable (ShareOptions) -> [String?])? = nil,
         fullCard: (@MainActor @Sendable (ShareCard, ShareOptions, ShareIdentity, [String: NSImage]) -> AnyView)? = nil,
         make: @escaping @MainActor @Sendable (ShareNativeLayout, ShareOptions, [String: NSImage]) -> AnyView
     ) {
         self.fullCard = fullCard
         self.defaultFlags = defaultFlags
+        self.contentWidth = contentWidth
+        self.captionName = captionName
+        self.keepsSubtitle = keepsSubtitle
+        self.linesForOptions = linesForOptions
+        self.drawnImageURLs = drawnImageURLs
         self.id = id
         self.caption = caption
         self.comparisonCaption = comparisonCaption
@@ -73,6 +91,10 @@ final class ShareNativeChart: @unchecked Sendable, Equatable {
         self.zoomForShape = zoomForShape
         self.make = make
     }
+
+    func lines(for options: ShareOptions) -> [String] { linesForOptions?(options) ?? textLines }
+
+    func pictures(for options: ShareOptions) -> [String?] { drawnImageURLs?(options) ?? imageURLs }
 
     static func == (a: ShareNativeChart, b: ShareNativeChart) -> Bool { a === b }
 

@@ -348,7 +348,7 @@ enum DurationEngine {
 
     /// Aggregate listening time, expressed as calendar-like duration units
     /// instead of the clock notation used for an individual track runtime.
-    static func formatTimeListened(_ totalSeconds: Int) -> String {
+    nonisolated static func formatTimeListened(_ totalSeconds: Int) -> String {
         let total = max(0, totalSeconds)
         let days = total / 86400
         let hours = (total % 86400) / 3600

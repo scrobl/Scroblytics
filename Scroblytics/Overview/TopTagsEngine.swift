@@ -43,10 +43,15 @@ enum TopTagsEngine {
             names: Set(data.playsByArtist.keys), cached: data.cachedTags, context: context, credentials: credentials
         )
 
+        return weighted(playsByArtist: data.playsByArtist, tags: { tagMap[$0] }, limit: limit)
+    }
+
+    /// The weighting itself, over tags already in hand.
+    nonisolated static func weighted(playsByArtist: [String: Int], tags: (String) -> [String]?, limit: Int) -> [TopTagEntry] {
         var weights: [String: Int] = [:]
-        for (artist, plays) in data.playsByArtist {
-            guard let tags = tagMap[artist], !tags.isEmpty else { continue }
-            for tag in tags { weights[tag, default: 0] += plays }
+        for (artist, plays) in playsByArtist {
+            guard let known = tags(artist), !known.isEmpty else { continue }
+            for tag in known { weights[tag, default: 0] += plays }
         }
 
         return weights

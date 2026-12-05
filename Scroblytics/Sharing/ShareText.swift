@@ -146,8 +146,9 @@ enum ShareText {
         var lines = [head]
         let caption = native.displayCaption(for: options)
         if options.showsCaption, !caption.isEmpty { lines += ["", text(caption)] }
-        if !native.textLines.isEmpty { lines.append("") }
-        lines += native.textLines.map { (markdown ? "- " : "• ") + text($0) }
+        let body = native.lines(for: options)
+        if !body.isEmpty { lines.append("") }
+        lines += body.map { (markdown ? "- " : "• ") + text($0) }
         if options.showsFootnote, let footnote = native.footnote { lines += ["", text(footnote)] }
         if identity.showsFooter { lines += ["", markdown ? "^(made with Scroblytics)" : "Made with Scroblytics"] }
         return lines.joined(separator: "\n")

@@ -373,22 +373,27 @@ struct OverviewView: View {
         (rangeOptions.first { $0.id == settings.selectedRangeId } ?? rangeOptions[0]).range()
     }
 
-    /// A recap of the period on screen, from the totals the page holds. Nil until they have loaded (and, by time listened, until the
-    /// track lengths have).
-    private func makeRecapCard() -> ShareCard? {
-        guard let totals else { return nil }
+    /// The listening profile of the period on screen, made when the Share button is pressed: it reads more than the page itself holds
+    /// (release dates, countries, seasons and weather), so it isn't worked out on every load.
+    private func prepareProfileCard() async -> ShareCard? {
         let option = rangeOptions.first { $0.id == settings.selectedRangeId } ?? rangeOptions[0]
         let isAllTime = option.id == "alltime"
+        let range = currentRange
+        let compareRange = isAllTime ? nil : settings.resolveCompareRange(for: range)
         var compareLabel: String?
-        if !isAllTime, settings.resolveCompareRange(for: currentRange) != nil {
+        if compareRange != nil {
             compareLabel = settings.compareMode == .custom
                 ? settings.compareCustomDate.map { $0.formatted(date: .abbreviated, time: .omitted) }
                 : settings.compareMode.label
         }
-        return ShareCards.overviewRecap(ShareCards.OverviewRecapInput(
-            totals: totals, metric: overviewMetric, timeListenedSeconds: timeListenedSeconds, periodLabel: option.label, isAllTime: isAllTime,
-            compareLabel: compareLabel, firstScrobble: oldestScrobbleDate, currentStreak: streakResult?.currentStreak
-        ))
+        let request = ListeningProfileEngine.Request(
+            periodLabel: option.label, isAllTime: isAllTime, range: range, compareRange: compareRange, compareLabel: compareLabel,
+            metric: overviewMetric, hemisphere: SeasonSettings.hemisphere,
+            // The same choice as Trends › Leaning into the weather, so both name the same albums.
+            adjustWeatherForSeason: UserDefaults.standard.object(forKey: "trends.weather.adjust") as? Bool ?? true
+        )
+        guard let profile = try? await ListeningProfileLoader.profile(container: modelContext.container, request: request) else { return nil }
+        return ShareCards.listeningProfile(profile)
     }
 
     private var similarSoundSeeds: [SimilarSeed] {
@@ -426,7 +431,7 @@ struct OverviewView: View {
                             currentRange: currentRange
                         )
                         .overlay(alignment: .topTrailing) {
-                            OverviewHeaderButtons(customize: { isCustomizing = true }, card: { makeRecapCard() }, canShare: makeRecapCard() != nil)
+                            OverviewHeaderButtons(customize: { isCustomizing = true }, card: { await prepareProfileCard() }, canShare: (totals?.scrobbles ?? 0) > 0)
                         }
                         if let errorMessage {
                             Text(errorMessage).foregroundStyle(.secondary)
@@ -976,14 +981,14 @@ struct OverviewHeader: View {
 /// The buttons at the top right of Overview.
 struct OverviewHeaderButtons: View {
     let customize: () -> Void
-    let card: @MainActor () -> ShareCard?
+    let card: @MainActor () async -> ShareCard?
     let canShare: Bool
 
     var body: some View {
         HStack(spacing: 8) {
             Button(action: customize) { Label("Customize", systemImage: "slider.horizontal.3") }
                 .help("Choose what Overview shows, and in what order")
-            ShareButton(card: card, isEnabled: canShare)
+            PreparedShareButton(preparing: "Working out your listening profile…", nothing: "Nothing was played in this period.", isEnabled: canShare, prepare: card)
         }
         .padding(.top, 6)
     }

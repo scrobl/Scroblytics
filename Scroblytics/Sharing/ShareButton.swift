@@ -39,6 +39,64 @@ struct ShareButton: View {
     }
 }
 
+/// A Share button for a card that takes a moment to work out: the popover opens at once, says so, and shows the card when it is ready.
+struct PreparedShareButton: View {
+    /// What the popover says while the card is being made.
+    var preparing: String
+    /// What it says when there turns out to be nothing to put on a card.
+    var nothing: String
+    var isEnabled = true
+    let prepare: @MainActor () async -> ShareCard?
+
+    @State private var isPresented = false
+
+    var body: some View {
+        Button {
+            isPresented = true
+        } label: {
+            Label("Share", systemImage: "square.and.arrow.up")
+        }
+        .accessibilityLabel("Share")
+        .disabled(!isEnabled)
+        .help("Make an image or text of this to share")
+        .popover(isPresented: $isPresented, arrowEdge: .bottom) {
+            PreparingPopover(preparing: preparing, nothing: nothing, prepare: prepare)
+        }
+    }
+
+    private struct PreparingPopover: View {
+        let preparing: String
+        let nothing: String
+        let prepare: @MainActor () async -> ShareCard?
+
+        @State private var card: ShareCard?
+        @State private var isDone = false
+
+        var body: some View {
+            if let card {
+                SharePopover(card: card)
+            } else {
+                Group {
+                    if isDone {
+                        Text(nothing).foregroundStyle(.secondary)
+                    } else {
+                        VStack(spacing: 10) {
+                            ProgressView().controlSize(.small)
+                            Text(preparing).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(width: 360, height: 140)
+                .padding(16)
+                .task {
+                    card = await prepare()
+                    isDone = true
+                }
+            }
+        }
+    }
+}
+
 /// The card as something the system Share menu can take: rendered when the person picks a target, not before.
 struct ShareCardImage: Transferable {
     let render: @MainActor @Sendable () -> Data?
@@ -72,6 +130,13 @@ private struct SharePopover: View {
     @State private var status: String?
     @State private var renderTask: Task<Void, Never>?
 
+    /// A card as tall as its sections: the preview scrolls beside the options instead of sitting above them.
+    private var isTall: Bool { card.native?.contentWidth != nil }
+
+    static let width: CGFloat = 440
+    static let tallWidth: CGFloat = 752
+    static let tallHeight: CGFloat = 580
+
     private var identity: ShareIdentity {
         ShareIdentity(name: showsName ? accountName : nil, showsFooter: showsFooter, logo: LastfmLogoStyle(rawValue: logoRaw) ?? .circle,
                       avatar: showsName && showsAvatar ? avatar : nil)
@@ -80,24 +145,30 @@ private struct SharePopover: View {
     /// Rows whose picture exists but could not be loaded (Offline mode, or the picture is not saved on this Mac).
     private var missingPictures: Int {
         guard imagesLoaded else { return 0 }
-        return card.pictureURLs(for: options).compactMap { $0 }.filter { images[$0] == nil }.count
+        return card.drawnPictureURLs(for: options).compactMap { $0 }.filter { images[$0] == nil }.count
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            previewView
-            controls
-            if missingPictures > 0 {
-                Text(Connectivity.shared.isOffline
-                     ? "Offline mode is on: \(missingPictures) picture\(missingPictures == 1 ? "" : "s") not saved on this Mac left out."
-                     : "\(missingPictures) picture\(missingPictures == 1 ? "" : "s") couldn’t be loaded.")
-                    .font(AppTypography.supportingDense).foregroundStyle(.orange)
-            }
-            if showsName && showsAvatar && avatarMissing {
-                Text(Connectivity.shared.isOffline
-                     ? "Offline mode is on: your profile picture isn’t saved on this Mac yet, so the card goes without it."
-                     : "Your profile picture couldn’t be loaded from Last.fm, so the card goes without it.")
-                    .font(AppTypography.supportingDense).foregroundStyle(.orange)
+            if isTall {
+                HStack(alignment: .top, spacing: 16) {
+                    ScrollView { previewView }
+                        .frame(width: 340, height: Self.tallHeight)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            controls
+                            notices
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.trailing, 12)
+                        .padding(.vertical, 2) // keeps the top text box's edge inside the scrolling area
+                    }
+                    .frame(height: Self.tallHeight)
+                }
+            } else {
+                previewView
+                controls
+                notices
             }
             Divider()
             actions
@@ -106,7 +177,7 @@ private struct SharePopover: View {
             }
         }
         .padding(16)
-        .frame(width: 440)
+        .frame(width: isTall ? Self.tallWidth : Self.width)
         .task {
             options = ShareSettings.options(for: card.kindID, fallback: card.defaultOptions)
             accountName = ShareSettings.accountName(context: modelContext)
@@ -129,6 +200,22 @@ private struct SharePopover: View {
         .onDisappear { renderTask?.cancel() }
     }
 
+    @ViewBuilder
+    private var notices: some View {
+        if missingPictures > 0 {
+            Text(Connectivity.shared.isOffline
+                 ? "Offline mode is on: \(missingPictures) picture\(missingPictures == 1 ? "" : "s") not saved on this Mac left out."
+                 : "\(missingPictures) picture\(missingPictures == 1 ? "" : "s") couldn’t be loaded.")
+                .font(AppTypography.supportingDense).foregroundStyle(.orange)
+        }
+        if showsName && showsAvatar && avatarMissing {
+            Text(Connectivity.shared.isOffline
+                 ? "Offline mode is on: your profile picture isn’t saved on this Mac yet, so the card goes without it."
+                 : "Your profile picture couldn’t be loaded from Last.fm, so the card goes without it.")
+                .font(AppTypography.supportingDense).foregroundStyle(.orange)
+        }
+    }
+
     @MainActor
     private func refreshAvatar() async {
         guard showsName, showsAvatar, let name = accountName else { avatarMissing = false; return }
@@ -142,8 +229,8 @@ private struct SharePopover: View {
 
     @ViewBuilder
     private var previewView: some View {
-        // A fitted chart card has the shape of the picture the renderer made, not of a chosen size.
-        let ratio: CGFloat = card.fitsChart(for: options) && preview != nil
+        // A fitted card has the shape of the picture the renderer made, not of a chosen size.
+        let ratio: CGFloat = card.contentWidth(for: options) != nil && preview != nil
             ? (preview.map { $0.size.width / max(1, $0.size.height) } ?? 1)
             : options.size.points.width / options.size.points.height
         ZStack {
@@ -218,6 +305,43 @@ private struct SharePopover: View {
                 .labelsHidden().fixedSize()
                 Spacer()
             }
+        case .heading:
+            Text(control.label).font(AppTypography.supporting.weight(.semibold)).padding(.top, 6)
+        }
+    }
+
+    /// A chart card's own controls, with runs of tick boxes gathered so a tall card, which has many, can set them two to a row.
+    private struct ControlRun: Identifiable {
+        var controls: [ShareNativeControl]
+        var isTicks: Bool
+        var id: String { controls.first?.id ?? "" }
+    }
+
+    private func controlRuns(_ controls: [ShareNativeControl]) -> [ControlRun] {
+        controls.reduce(into: []) { runs, control in
+            let isTick = if case .toggle = control.kind { true } else { false }
+            if isTick, runs.last?.isTicks == true {
+                runs[runs.count - 1].controls.append(control)
+            } else {
+                runs.append(ControlRun(controls: [control], isTicks: isTick))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func nativeControls(_ controls: [ShareNativeControl]) -> some View {
+        if isTall {
+            ForEach(controlRuns(controls)) { run in
+                if run.isTicks {
+                    LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], alignment: .leading, spacing: 8) {
+                        ForEach(run.controls) { control in nativeControl(control) }
+                    }
+                } else {
+                    ForEach(run.controls) { control in nativeControl(control) }
+                }
+            }
+        } else {
+            ForEach(controls) { control in nativeControl(control) }
         }
     }
 
@@ -226,7 +350,7 @@ private struct SharePopover: View {
             if card.snapshot != nil {
                 Toggle("Shape the card to the chart", isOn: $options.fitToChart)
             }
-            if !card.fitsChart(for: options) {
+            if card.contentWidth(for: options) == nil {
                 Picker("Size", selection: $options.size) {
                     ForEach(ShareSize.allCases) { Text($0.label).tag($0) }
                 }
@@ -249,15 +373,15 @@ private struct SharePopover: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
-            TextField("Title", text: $options.customTitle, prompt: Text(card.title))
+            TextField("Title", text: $options.customTitle, prompt: Text(isTall ? identity.name ?? card.title : card.title))
                 .textFieldStyle(.roundedBorder)
             TextField("Subtitle", text: $options.customSubtitle, prompt: Text(card.displaySubtitle(for: ShareOptions()).isEmpty ? "Add a line under the title" : card.displaySubtitle(for: ShareOptions())))
                 .textFieldStyle(.roundedBorder)
             if let native = card.native {
-                TextField("Caption", text: $options.customCaption, prompt: Text(native.caption))
+                TextField(native.captionName, text: $options.customCaption, prompt: Text(native.caption))
                     .textFieldStyle(.roundedBorder)
-                Toggle("Show the caption", isOn: flagBinding("caption", true))
-                ForEach(native.controls) { control in nativeControl(control) }
+                Toggle("Show the \(native.captionName.lowercased())", isOn: flagBinding("caption", true))
+                nativeControls(native.controls)
                 if native.footnote != nil { Toggle("Show how it’s worked out", isOn: flagBinding("footnote", false)) }
             }
             if card.iconChoice {

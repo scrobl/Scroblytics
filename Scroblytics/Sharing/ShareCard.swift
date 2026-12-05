@@ -324,7 +324,7 @@ extension ShareCard {
         let typed = options.customSubtitle.trimmingCharacters(in: .whitespacesAndNewlines)
         if !typed.isEmpty { return typed }
         // A drawn chart's own subtitle is what it is compared with, so it goes when the comparison is left out.
-        if native != nil, !options.includesComparison { return "" }
+        if let native, !native.keepsSubtitle, !options.includesComparison { return "" }
         return profile?.subtitle ?? measure
     }
 
@@ -344,6 +344,16 @@ extension ShareCard {
 
     /// Whether the card is shaped by its chart picture (the height follows the picture) rather than by a chosen size.
     func fitsChart(for options: ShareOptions) -> Bool { snapshot != nil && options.fitToChart }
+
+    /// The width of a card that takes whatever height its content needs; nil for a card of a chosen size.
+    func contentWidth(for options: ShareOptions) -> CGFloat? {
+        fitsChart(for: options) ? fittedWidth : native?.contentWidth
+    }
+
+    /// The pictures actually on the card with these options (`pictureURLs` may include ones another choice would draw).
+    func drawnPictureURLs(for options: ShareOptions) -> [String?] {
+        native?.pictures(for: options) ?? pictureURLs(for: options)
+    }
 
     /// The width of a fitted chart card in points: the picture at its own size plus the margins, within what reads well. (A wider chart
     /// gets a wider card, so it is never shrunk to fit; a narrow one is enlarged a little.)

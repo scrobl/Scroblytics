@@ -380,13 +380,13 @@ enum TopChartsEngine {
     static func fetchRankings(
         scrobbles: [ScrobbleSnapshot], entity: TopChartsEntity, range: DateRange, compareRange: DateRange? = nil,
         limit: Int = 100, includePeak: Bool = true, metric: TopChartsMetric = .scrobbles,
-        durationLookup: [String: Int] = [:]
+        durationLookup: [String: Int] = [:], imageLookup: [String: String] = [:]
     ) -> [TopChartEntry] {
         let currentPool = project(scrobbles, range: range)
         let comparePool = compareRange.map { project(scrobbles, range: $0) }
         return rank(
             currentPool: currentPool, comparePool: comparePool, entity: entity, range: range,
-            limit: limit, includePeak: includePeak, metric: metric, durationLookup: durationLookup
+            limit: limit, includePeak: includePeak, metric: metric, durationLookup: durationLookup, imageLookup: imageLookup
         )
     }
 

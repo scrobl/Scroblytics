@@ -23,8 +23,8 @@ enum ShareRenderer {
     private static func renderer(card: ShareCard, options: ShareOptions, identity: ShareIdentity, images: [String: NSImage], scale: CGFloat) -> ImageRenderer<ShareCardView> {
         let view = ShareCardView(card: card, options: options, identity: identity, images: images)
         let renderer = ImageRenderer(content: view)
-        // A fitted chart card has a width and takes the height its content needs.
-        renderer.proposedSize = card.fitsChart(for: options) ? ProposedViewSize(width: card.fittedWidth, height: nil) : ProposedViewSize(options.size.points)
+        // A fitted chart card (and a card as tall as its sections) has a width and takes the height its content needs.
+        renderer.proposedSize = card.contentWidth(for: options).map { ProposedViewSize(width: $0, height: nil) } ?? ProposedViewSize(options.size.points)
         renderer.scale = scale
         return renderer
     }

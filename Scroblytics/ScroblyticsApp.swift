@@ -223,6 +223,7 @@ struct ScroblyticsApp: App {
         OriginChecks.runHeadlessIfRequested(container: modelContainer)
         OriginMapChecks.runHeadlessIfRequested(container: modelContainer)
         ShareChecks.runHeadlessIfRequested(container: modelContainer)
+        ListeningProfileChecks.runHeadlessIfRequested(container: modelContainer)
         ScrobbleQueryChecks.runHeadlessIfRequested(container: modelContainer)
         WeatherGapDump.runHeadlessIfRequested(container: modelContainer)
         TitleKeysDump.runHeadlessIfRequested(container: modelContainer)

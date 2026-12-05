@@ -19,6 +19,9 @@ struct QueryView: View {
 
     @State private var model: QueryBuilderModel
     @State private var hasLoaded = false
+    /// The query this page arrived with, when it was opened with one (see `HandedQuery`).
+    private let handed: HandedQuery?
+    @State private var loadedHanded = false
     @State private var showingSaveAs = false
     @State private var saveName = ""
     @State private var columnSearch = ""
@@ -40,13 +43,15 @@ struct QueryView: View {
         settings: ChartDateSettings,
         isActive: Bool,
         askRequest: Binding<AskQueryRequest?>,
-        navigation: DetailNavigationCoordinator? = nil
+        navigation: DetailNavigationCoordinator? = nil,
+        handed: HandedQuery? = nil
     ) {
         self.modelContainer = modelContainer
         self.settings = settings
         self.isActive = isActive
         self.isEmbedded = navigation != nil
         _askRequest = askRequest
+        self.handed = handed
         _model = State(initialValue: QueryBuilderModel(container: modelContainer))
         _navigation = State(initialValue: navigation ?? DetailNavigationCoordinator(origin: .query))
     }
@@ -55,8 +60,10 @@ struct QueryView: View {
 
     private var queryParentBreadcrumb: some View {
         let predecessor = navigation.predecessor
-        let source = predecessor?.source ?? "Tools"
-        let help = predecessor.map { "Back to \($0.detail)" } ?? "Back to Tools"
+        // Opened on top of another page, the way back is to that page, whatever brought the stack to it.
+        let over = handed?.backTitle
+        let source = over ?? predecessor?.source ?? "Tools"
+        let help = over.map { "Back to \($0)" } ?? predecessor.map { "Back to \($0.detail)" } ?? "Back to Tools"
 
         return HStack(spacing: 8) {
             Button(action: returnToQueryParent) {
@@ -88,7 +95,9 @@ struct QueryView: View {
     }
 
     private func returnToQueryParent() {
-        if navigation.predecessor != nil {
+        if handed?.backTitle != nil {
+            navigation.closePageOver()
+        } else if navigation.predecessor != nil {
             navigation.returnToPredecessor()
         } else {
             navigation.path = NavigationPath()
@@ -190,6 +199,13 @@ struct QueryView: View {
         }
         .onChange(of: askRequest?.id, initial: true) {
             consumeAskRequest()
+        }
+        .onAppear {
+            // Once: coming back to this page from one of its results keeps whatever has been changed here since.
+            guard let handed, !loadedHanded else { return }
+            loadedHanded = true
+            applyAsked(handed.spec, showSettings: false)
+            showsSettings = false
         }
         .alert("Save condition set", isPresented: $showingSaveAs) {
             TextField("Name", text: $saveName)

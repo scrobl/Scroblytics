@@ -5,6 +5,7 @@ import SwiftUI
 /// facts, then (when given) tags, all in one card. The pages differ only in what they pass in.
 struct DetailHeaderCard<Tags: View>: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(PlaysQueryRouter.self) private var playsQuery: PlaysQueryRouter?
     @State private var effectiveImageURL: String?
     @State private var artworkRefreshID = UUID()
     @State private var isShowingArtwork = false
@@ -34,6 +35,8 @@ struct DetailHeaderCard<Tags: View>: View {
     var shareWeather: DetailFact? = nil
     /// The page's chosen period ("Last 12 months", "All time"); when given, the card carries a Share button that makes a card of this page.
     var sharePeriodLabel: String? = nil
+    /// Whose plays the trend line counts; when given, a click on one of its points opens those plays in Query.
+    var trendSubject: SparklineDrill.Subject? = nil
     @ViewBuilder var tags: () -> Tags
 
     var body: some View {
@@ -107,7 +110,22 @@ struct DetailHeaderCard<Tags: View>: View {
     @ViewBuilder
     private var sparkline: some View {
         if let stats, !stats.trend.isEmpty {
-            TrendSparkline(buckets: stats.trend)
+            if let range = stats.trendRange, let trendSubject, let playsQuery {
+                let container = modelContext.container
+                TrendSparkline(
+                    buckets: stats.trend,
+                    title: { SparklineDrill.label(bucketStart: $0.start, range: range) },
+                    onSelect: { bucket in
+                        Task {
+                            if let drill = await SparklineDrill.load(trendSubject, bucketStart: bucket.start, range: range, container: container) {
+                                playsQuery.show(drill)
+                            }
+                        }
+                    }
+                )
+            } else {
+                TrendSparkline(buckets: stats.trend)
+            }
         } else {
             Color.clear
         }

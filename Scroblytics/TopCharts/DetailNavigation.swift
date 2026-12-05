@@ -126,6 +126,15 @@ final class DetailNavigationCoordinator {
         path.append(destination)
     }
 
+    /// Opens a Query page that arrives with its query (a click on a detail page's trend line) on top of what is showing. It becomes the
+    /// origin, so pages opened from its results lead back to it, and popping it puts back what was underneath.
+    func pushQueryPage<D: Hashable>(_ destination: D) {
+        push(destination, overQuery: false)
+        origin = .query
+        originLabel = nil
+        originDepth = path.count
+    }
+
     private func push<D: Hashable>(_ destination: D, overQuery: Bool) {
         underneath.append((path.count, origin, originLabel, originDepth, overQuery))
         path.append(destination)

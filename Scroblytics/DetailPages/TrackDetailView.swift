@@ -72,7 +72,8 @@ struct TrackDetailView: View {
                         onEditTempo: { showingBPMEdit = true }
                     ),
                     shareWeather: model.activeAlbum == nil ? EntityWeatherLean.fact(for: model.weatherLean) : nil,
-                    sharePeriodLabel: periodLabel
+                    sharePeriodLabel: periodLabel,
+                    trendSubject: .track(artist: shown.artist, track: shown.name, album: model.activeAlbum)
                 ) {
                     EntityTagsSectionView(
                         communityTags: model.communityTags, yourTags: model.yourTags, entity: .track,

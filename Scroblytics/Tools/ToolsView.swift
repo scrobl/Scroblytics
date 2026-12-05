@@ -46,6 +46,9 @@ struct ToolsView: View {
                 .navigationDestination(for: ArtistIdentity.self) { ArtistDetailView(identity: $0, settings: settings, navigation: navigation) }
                 .navigationDestination(for: AlbumIdentity.self) { AlbumDetailView(identity: $0, settings: settings, navigation: navigation) }
                 .navigationDestination(for: TrackIdentity.self) { TrackDetailView(identity: $0, settings: settings, navigation: navigation) }
+                .handedQueryDestination { handed in
+                    QueryView(modelContainer: modelContainer, settings: settings, isActive: true, askRequest: .constant(nil), navigation: navigation, handed: handed)
+                }
         }
         .onChange(of: askRequest?.id) {
             guard askRequest != nil else { return }

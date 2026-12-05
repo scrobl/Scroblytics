@@ -98,6 +98,7 @@ struct ContentView: View {
     @State private var overviewToolRequest: ToolDescriptor.Kind?
     @State private var openToolRequest: ToolDescriptor.Kind?
     @State private var artistMapRouter = ArtistMapRouter()
+    @State private var playsQueryRouter = PlaysQueryRouter()
     @State private var overviewSimilarSeeds: [SimilarSeed] = []
     @State private var overviewTrendsFocus: TrendsFocus?
     @State private var hasOverviewReturn = false
@@ -318,7 +319,8 @@ struct ContentView: View {
             onAccountConnected: { startSync(full: false) },
             onStopRequested: { stopSync() },
             onOpenTool: { kind in openToolRequest = kind; selectedTab = .tools },
-            artistMap: artistMapRouter, onShowArtistMap: { showArtistMap() }
+            artistMap: artistMapRouter, onShowArtistMap: { showArtistMap() },
+            playsQuery: playsQueryRouter, onShowPlaysQuery: { showPlaysQuery() }
         )
         .environment(popularityStore)
         .environment(tagStore)
@@ -407,6 +409,24 @@ struct ContentView: View {
         } else {
             let source = selectedTab
             toolsNavigation.open(map, from: DetailPredecessor(source: source.title, detail: source.title, onReturn: { selectedTab = source }))
+            selectedTab = .tools
+        }
+    }
+
+    /// A click on a point of a detail page's trend line. On the Tools tab, Query opens on top of the page; from another tab it opens in
+    /// Tools with a way back there, leaving that tab as it was.
+    private func showPlaysQuery() {
+        guard let drill = playsQueryRouter.take() else { return }
+        // A route left over from Overview would put its own page back when Tools appears.
+        overviewToolRequest = nil
+        if selectedTab == .tools {
+            toolsNavigation.pushQueryPage(HandedQuery(spec: drill.spec, backTitle: drill.page))
+        } else {
+            let source = selectedTab
+            if source == .overview { hasOverviewReturn = true }
+            toolsNavigation.open(HandedQuery(spec: drill.spec), from: DetailPredecessor(source: source.title, detail: drill.detail, onReturn: {
+                if source == .overview { returnToOverview() } else { selectedTab = source }
+            }))
             selectedTab = .tools
         }
     }

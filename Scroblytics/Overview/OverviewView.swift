@@ -1739,6 +1739,10 @@ struct TopPickTile: View {
 /// header, which shows the same kind of inline trend indicator.
 struct TrendSparkline: View {
     let buckets: [TrendBucket]
+    /// How the tooltip names a point; without it, by the point's first day.
+    var title: ((TrendBucket) -> String)? = nil
+    /// When given, a click opens the point under the pointer, if it has any plays.
+    var onSelect: ((TrendBucket) -> Void)? = nil
 
     @State private var hoveredIndex: Int?
 
@@ -1784,7 +1788,10 @@ struct TrendSparkline: View {
                             .frame(width: 8, height: 8)
                             .position(point)
 
-                        TrendSparklineTooltip(bucket: buckets[hoveredIndex])
+                        TrendSparklineTooltip(
+                            bucket: buckets[hoveredIndex], title: title?(buckets[hoveredIndex]),
+                            opens: onSelect != nil && buckets[hoveredIndex].count > 0
+                        )
                             .fixedSize()
                             .position(
                                 x: min(max(point.x, 64), max(64, geo.size.width - 64)),
@@ -1797,28 +1804,57 @@ struct TrendSparkline: View {
                 .onContinuousHover { phase in
                     switch phase {
                     case .active(let location):
-                        let progress = min(max(location.x / max(geo.size.width, 1), 0), 1)
-                        hoveredIndex = Int((progress * CGFloat(buckets.count - 1)).rounded())
+                        hoveredIndex = Self.index(at: location.x, width: geo.size.width, count: buckets.count)
                     case .ended:
                         hoveredIndex = nil
+                    }
+                }
+                .gesture(
+                    SpatialTapGesture().onEnded { tap in
+                        let bucket = buckets[Self.index(at: tap.location.x, width: geo.size.width, count: buckets.count)]
+                        if bucket.count > 0 { onSelect?(bucket) }
+                    },
+                    // A line that opens nothing leaves the click to whatever it sits in.
+                    including: onSelect == nil ? .subviews : .all
+                )
+                .pointerStyle(onSelect != nil && hoveredIndex.map { buckets.indices.contains($0) && buckets[$0].count > 0 } == true ? .link : .default)
+                .accessibilityChildren {
+                    if let onSelect {
+                        ForEach(buckets.filter { $0.count > 0 }, id: \.start) { bucket in
+                            Button("\(title?(bucket) ?? bucket.start.formatted(date: .abbreviated, time: .omitted)), \(bucket.count.formatted()) scrobbles. Open in Query") { onSelect(bucket) }
+                        }
                     }
                 }
                 .zIndex(hoveredIndex == nil ? 0 : 1)
             }
         }
     }
+
+    /// The point nearest a position across the line, for the pointer and for a click alike.
+    static func index(at x: CGFloat, width: CGFloat, count: Int) -> Int {
+        let progress = min(max(x / max(width, 1), 0), 1)
+        return Int((progress * CGFloat(max(count - 1, 0))).rounded())
+    }
 }
 
 private struct TrendSparklineTooltip: View {
     let bucket: TrendBucket
+    let title: String?
+    /// A click would open this point's plays.
+    let opens: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(bucket.start, format: .dateTime.month(.abbreviated).day().year())
+            Text(title ?? bucket.start.formatted(.dateTime.month(.abbreviated).day().year()))
                 .font(AppTypography.compactTitle)
             Text("Scrobbles: \(bucket.count.formatted())")
                 .font(AppTypography.metadata)
                 .foregroundStyle(Color.accentColor)
+            if opens {
+                Text("Click to see them in Query")
+                    .font(AppTypography.compactMetadata)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(9)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))

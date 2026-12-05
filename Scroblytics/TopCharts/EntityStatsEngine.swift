@@ -22,6 +22,8 @@ struct EntityStats: Sendable {
     /// This entity's own milestone thresholds crossed, plus the next one
     /// upcoming — see `MilestonesEngine.fetchForEntity`.
     let milestones: MilestonesEngine.EntityMilestones
+    /// The period `trend` was counted over, so a click on one of its points opens exactly the stretch it shows.
+    var trendRange: DateRange? = nil
 
     /// Play frequency stat: average days
     /// between plays across the entity's own lifetime. `nil` (rendered "—")
@@ -199,7 +201,8 @@ enum EntityStatsEngine {
             imageURL: image,
             loved: loved,
             trend: trend,
-            milestones: milestones
+            milestones: milestones,
+            trendRange: range
         )
     }
 
@@ -221,6 +224,6 @@ enum EntityStatsEngine {
         // Milestones are always all-time, regardless of the selected period.
         let sortedAscending = allTime.sorted { $0.playedAt < $1.playedAt }.map(\.snapshot)
         let milestones = MilestonesEngine.fetchForEntity(scrobblesSortedAscending: sortedAscending)
-        return EntityStats(plays: scrobbles.count, firstScrobble: first, lastScrobble: last, imageURL: image, loved: loved, trend: trend, milestones: milestones)
+        return EntityStats(plays: scrobbles.count, firstScrobble: first, lastScrobble: last, imageURL: image, loved: loved, trend: trend, milestones: milestones, trendRange: range)
     }
 }

@@ -61,7 +61,8 @@ struct AlbumDetailView: View {
                     facts: model.facts(onEditReleaseDate: { showingReleaseDateEdit = true }, onFixAlbumMatch: { showingFixSheet = true })
                         + AppleMusicDetailsLookup.facts(model.appleMusic, entity: "album")
                         + (EntityWeatherLean.fact(for: model.weatherLean).map { [$0] } ?? []),
-                    sharePeriodLabel: periodLabel
+                    sharePeriodLabel: periodLabel,
+                    trendSubject: .album(artist: shown.artist, album: shown.name)
                 ) {
                     EntityTagsSectionView(
                         communityTags: model.communityTags, yourTags: model.yourTags, entity: .album,

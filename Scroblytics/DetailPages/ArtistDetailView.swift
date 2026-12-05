@@ -58,7 +58,8 @@ struct ArtistDetailView: View {
                     onCorrectName: { correctingName = true },
                     facts: [ArtistOriginFact.tile(model.origin, lookupsOn: ArtistOriginStore.shared.enabled, onEdit: { showingOriginEdit = true })]
                         + AppleMusicDetailsLookup.facts(model.appleMusic, entity: "artist") + (EntityWeatherLean.fact(for: model.weatherLean).map { [$0] } ?? []),
-                    sharePeriodLabel: periodLabel
+                    sharePeriodLabel: periodLabel,
+                    trendSubject: .artist(shown.name)
                 ) {
                     EntityTagsSectionView(
                         communityTags: model.communityTags, yourTags: model.yourTags, entity: .artist,

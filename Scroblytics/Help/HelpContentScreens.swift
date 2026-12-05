@@ -122,6 +122,7 @@ extension HelpContent {
             blocks: [
                 .paragraph("Each page is one card with the artwork, name, trend line, the numbers below, and the tags, then the item’s own list: an artist’s albums or tracks, an album’s tracks, or a track’s plays. Facts that are still being looked up show “Checking…” in place, so the layout doesn’t jump."),
                 .definitions([
+                    HelpDefinition(term: "Trend line", detail: "Plays over the page’s period: by day for periods up to about three months, by week up to two years, by month beyond that. Point at it to see a day, week or month and its number of plays. Click one that has plays to list those scrobbles in [Query](help://query-basics); the way back at the top returns you to the page."),
                     HelpDefinition(term: "Stat tiles", detail: "Scrobbles (or Time listened) in the range, First scrobble and Last scrobble, and **Play frequency**: average days between plays across the item’s whole lifetime = (last − first) ÷ (plays − 1), blank with fewer than two plays."),
                     HelpDefinition(term: "Yearly medals", detail: "“#N · YYYY”: the item’s rank among everything of its kind in each past calendar year, for years it placed in the top 25. The current year isn’t included."),
                     HelpDefinition(term: "Milestones", detail: "Upcoming and achieved play-count [milestones](help://metrics-milestones) for this item."),

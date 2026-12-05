@@ -12,6 +12,8 @@ struct QueryEntityID: Hashable, Sendable {
     let name: String
     /// A scrobble is one play: its time (seconds since 1970) is what tells two plays of the same track apart. 0 for every other target.
     var at: Double = 0
+    /// And for plays of one track in the very same second, which one this is (`ScrobbleSnapshot.twin`).
+    var twin: Int = 0
 }
 
 struct QueryEntity: Identifiable, Hashable, Sendable {
@@ -111,9 +113,35 @@ final class QueryRun: @unchecked Sendable {
         self.entityScope = entityScope
         self.asOf = asOf
         self.calendar = calendar
-        self.scrobbles = scrobbles
-        self.allTimeScrobbles = allTimeScrobbles ?? scrobbles
+        // A list of single plays needs each to be told from every other. The period and the play filter keep or leave out plays by their time,
+        // so both lists number the plays of a shared second alike.
+        self.scrobbles = target == .scrobble ? Self.numberingTwins(scrobbles) : scrobbles
+        self.allTimeScrobbles = target == .scrobble ? Self.numberingTwins(allTimeScrobbles ?? scrobbles) : allTimeScrobbles ?? scrobbles
         self.snapshots = snapshots
+    }
+
+    /// A history can hold two plays of one song in the very same second (spellings that read as one here, or the same row stored twice).
+    /// Each is a play of its own, so they are numbered in the order they come. `plays` is ascending, so they are next to each other; a history
+    /// with none is handed back as it is, without being copied.
+    private static func numberingTwins(_ plays: [ScrobbleSnapshot]) -> [ScrobbleSnapshot] {
+        guard plays.count > 1 else { return plays }
+        var numbered = plays
+        var first = 0
+        /// How many plays of each song the current second has had so far; empty while it has had just one play.
+        var seen: [[String]: Int] = [:]
+        for index in 1..<plays.count {
+            let play = plays[index]
+            guard play.playedAt == plays[first].playedAt else {
+                first = index
+                if !seen.isEmpty { seen = [:] }
+                continue
+            }
+            if seen.isEmpty { seen[[plays[first].artistName, plays[first].trackName]] = 1 }
+            let before = seen[[play.artistName, play.trackName], default: 0]
+            if play.twin != before { numbered[index].twin = before }
+            seen[[play.artistName, play.trackName]] = before + 1
+        }
+        return numbered
     }
 
     func memoized<T>(_ key: String, _ build: () -> T) -> T {
@@ -132,7 +160,7 @@ final class QueryRun: @unchecked Sendable {
         case .artist: QueryEntityID(target: .artist, artist: s.artistName, name: s.artistName)
         case .album: s.albumName.isEmpty ? nil : QueryEntityID(target: .album, artist: s.artistName, name: s.albumName)
         case .track: QueryEntityID(target: .track, artist: s.artistName, name: s.trackName)
-        case .scrobble: QueryEntityID(target: .scrobble, artist: s.artistName, name: s.trackName, at: s.playedAt.timeIntervalSince1970)
+        case .scrobble: entityID(forPlay: s)
         case .session: nil   // a session is found from the history as a whole, not from one play (see `universe`)
         }
     }
@@ -214,7 +242,7 @@ final class QueryRun: @unchecked Sendable {
 
     /// A play as an entity of a run that finds single plays, whatever this run's own target is.
     func entityID(forPlay s: ScrobbleSnapshot) -> QueryEntityID {
-        QueryEntityID(target: .scrobble, artist: s.artistName, name: s.trackName, at: s.playedAt.timeIntervalSince1970)
+        QueryEntityID(target: .scrobble, artist: s.artistName, name: s.trackName, at: s.playedAt.timeIntervalSince1970, twin: s.twin)
     }
 
     /// The entities a query is evaluated over: the whole universe, or just `entityScope`'s members of it.

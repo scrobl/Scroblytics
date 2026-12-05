@@ -51,6 +51,9 @@ struct ScrobbleSnapshot: Sendable {
     let trackName: String
     let imageURL: String?
     let playedAt: Date
+    /// Tells apart plays of one song in the very same second: 0 for the first, and so for every ordinary play. Numbered by a query that
+    /// lists single plays (`QueryRun`); nothing else reads it.
+    var twin = 0
 }
 
 extension Scrobble {

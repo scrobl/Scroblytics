@@ -323,6 +323,8 @@ enum ScrobbleQueryChecks {
             let back = QueryBuilderModel.switching(toPlays.spec, to: .track, registry: registry)
             check("switching back restores most played first, a hundred, and the usual columns", sortsBy(back.spec, "plays") && back.spec.limit == 100 && back.spec.columns == [QueryFieldRef("plays"), QueryFieldRef("lastPlayed")])
 
+            sameSecondChecks { check($0, $1, $2) }
+
             // A copy of a real library, when there is one: the whole list, its order and its running counts against independent counts.
             let history = (try? await ScrobbleHistoryCache.shared.snapshots(container: container)) ?? []
             if history.count > 1000 {
@@ -476,6 +478,120 @@ enum ScrobbleQueryChecks {
             print(failures == 0 ? "ALL CHECKS PASSED" : "\(failures) CHECK(S) FAILED")
             exit(failures == 0 ? 0 : 1)
         }
+    }
+}
+
+extension ScrobbleQueryChecks {
+    /// Two plays of one song in the very same second: a history can hold them (spellings that Query reads as one, or the same row twice),
+    /// and each is still a play of its own, with its own row and its own album.
+    @MainActor
+    static func sameSecondChecks(report: (String, Bool, String) -> Void) {
+        func check(_ label: String, _ ok: Bool, _ detail: String = "") { report(label, ok, detail) }
+        let calendar = AppCalendars.listening
+        func at(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+            calendar.date(from: DateComponents(year: 2025, month: 3, day: day, hour: hour, minute: minute))!
+        }
+        func play(_ artist: String, _ track: String, _ album: String, _ date: Date) -> ScrobbleSnapshot {
+            ScrobbleSnapshot(artistName: artist, albumName: album, trackName: track, imageURL: nil, playedAt: date)
+        }
+        let book = NameCorrectionBook(rows: [NameCorrectionSnapshot(
+            key: NameKeys.track(artist: "Artist A", title: "SONG 3"), kind: .track, artistKey: NameKeys.fold("Artist A"), nameKey: NameKeys.fold("SONG 3"),
+            artist: "Artist A", original: "SONG 3", display: "Song 3", status: .corrected
+        )], version: 1)
+        let raw: [ScrobbleSnapshot] = [
+            play("Artist A", "Song 1", "Album X", at(3, 9, 0)),
+            play("artist a", "Song 1", "Album Q", at(3, 9, 0)),      // the artist spelled another way, on another album
+            play("Artist A", "Song 2", "Album X", at(3, 9, 4)),
+            play("Artist A", "Song 2", "Album X", at(3, 9, 4)),      // the very same play twice
+            play("Artist A", "Song 2", "Album X", at(3, 9, 4)),      // and a third time
+            play("Artist B", "Other", "Album Y", at(3, 9, 4)),       // another song in that second
+            play("Artist A", "Song 3", "Album X", at(3, 9, 8)),
+            play("Artist A", "SONG 3", "Album X", at(3, 9, 8)),      // a name correction makes the two titles one
+            play("Artist A", "Song 1", "Album X", at(12, 12, 0)),
+            play("Artist B", "Other", "Album Y", at(12, 12, 30)),
+        ]
+        let plays = QueryIdentity.canonicalizingArtists(raw, book: book)
+        check("same second: the plays do read as one artist and title in the same second", plays[0].artistName == plays[1].artistName && plays[6].trackName == plays[7].trackName, "\(plays.map { "\($0.artistName)/\($0.trackName)" })")
+        let asOf = at(20, 12)
+        let registry = QueryFieldRegistry.standard
+        func evaluate(_ spec: QuerySpec) -> QueryResult? {
+            guard let validated = try? spec.validate(against: registry) else { return nil }
+            let run = QueryRun(target: spec.target, asOf: asOf, scrobbles: spec.countedPlays(plays), allTimeScrobbles: plays, sessionGapMinutes: Double(spec.effectiveSessionGapMinutes))
+            return QueryEngine.evaluate(validated, run: run)
+        }
+        func cell(_ result: QueryResult?, _ row: QueryRow, _ id: String) -> QueryCell {
+            guard let key = try? registry.resolve(QueryFieldRef(id), target: row.entity.target).cacheKey else { return .missing }
+            return row.cells[key] ?? .missing
+        }
+        func number(_ result: QueryResult?, _ row: QueryRow, _ id: String) -> Double? { if case .value(.number(let n)) = cell(result, row, id) { n } else { nil } }
+        func text(_ result: QueryResult?, _ row: QueryRow, _ id: String) -> String? { if case .value(.text(let t)) = cell(result, row, id) { t } else { nil } }
+        func spec(_ columns: [String], ascending: Bool = true) -> QuerySpec {
+            var s = QuerySpec(target: .scrobble)
+            s.columns = columns.map { QueryFieldRef($0) }
+            s.sorts = [QuerySort(key: .field(QueryFieldRef("playedAt")), direction: ascending ? .ascending : .descending)]
+            return s
+        }
+
+        let listed = evaluate(spec(["playedAt", "playAlbum", "playGap", "listenNumber", "firstListen", "sessionPosition", "sessionSize"]))
+        check("same second: every play is a row of its own", listed?.rows.count == plays.count && Set(listed?.rows.map(\.id) ?? []).count == plays.count, "\(listed?.rows.count ?? -1) rows")
+        let rows = listed?.rows ?? []
+        func rowsAt(_ date: Date, _ track: String) -> [QueryRow] { rows.filter { $0.entity.id.at == date.timeIntervalSince1970 && $0.entity.name == track } }
+        let first = rowsAt(at(3, 9, 0), "Song 1")
+        check("same second: each shows its own album", Set(first.compactMap { text(listed, $0, "playAlbum") }) == ["Album X", "Album Q"], "\(first.compactMap { text(listed, $0, "playAlbum") })")
+        check("same second: and carries its own album under the title", Set(first.compactMap { listed?.entityInfo[$0.id]?.album }) == ["Album X", "Album Q"])
+        check("same second: each counts as a listen (first and second, only one the first)", first.compactMap { number(listed, $0, "listenNumber") }.sorted() == [1, 2] && first.filter { cell(listed, $0, "firstListen") == .value(.bool(true)) }.count == 1)
+        check("same second: three identical rows are the first, second and third listen", rowsAt(at(3, 9, 4), "Song 2").compactMap { number(listed, $0, "listenNumber") }.sorted() == [1, 2, 3])
+        check("same second: no time passes between them (the first of the three follows the play four minutes before)", rowsAt(at(3, 9, 4), "Song 2").compactMap { number(listed, $0, "playGap") }.sorted() == [0, 0, 240], "\(rowsAt(at(3, 9, 4), "Song 2").compactMap { number(listed, $0, "playGap") })")
+        let morning = rows.filter { $0.entity.id.at <= at(3, 9, 8).timeIntervalSince1970 }
+        check("same second: a session counts every one of them, each in its own place", morning.compactMap { number(listed, $0, "sessionPosition") }.sorted() == (1...8).map(Double.init) && morning.allSatisfy { number(listed, $0, "sessionSize") == 8 }, "\(morning.compactMap { number(listed, $0, "sessionPosition") })")
+        if let listed {
+            let shown = QueryDisplayRow.make(from: listed, imageLookup: [:])
+            check("same second: the table's rows are told apart", Set(shown.map(\.id)).count == plays.count)
+        } else {
+            check("same second: the table's rows are told apart", false, "no result")
+        }
+
+        // Every field a play can be shown with, one at a time, then the orders, caps and filters that keep their own lists of rows.
+        var refused: [String] = []
+        var short: [String] = []
+        for field in registry.fields(for: .scrobble) {
+            var s = QuerySpec(target: .scrobble)
+            s.columns = [QueryFieldRef(field.id)]
+            s.sorts = [QuerySort(key: .field(QueryFieldRef("playedAt")), direction: .descending)]
+            guard let result = evaluate(s) else { refused.append(field.id); continue }
+            if result.rows.count != plays.count { short.append(field.id) }
+        }
+        check("same second: every field of a play can be shown (\(registry.fields(for: .scrobble).count) fields)", refused.isEmpty && short.isEmpty, "refused \(refused.prefix(5)), short \(short.prefix(5))")
+        var byName = QuerySpec(target: .scrobble)
+        byName.sorts = [QuerySort(key: .field(QueryFieldRef("artist")), direction: .ascending), QuerySort(key: .field(QueryFieldRef("playAlbum")), direction: .ascending)]
+        check("same second: sorting by something other than time keeps them all", evaluate(byName)?.rows.count == plays.count)
+        var shuffled = QuerySpec(target: .scrobble)
+        shuffled.sorts = [QuerySort(key: .shuffle(seed: 7), direction: .ascending)]
+        check("same second: and so does a random order", evaluate(shuffled).map { Set($0.rows.map(\.id)).count } == plays.count)
+        var capped = spec(["playedAt"])
+        capped.groupLimit = QueryGroupLimit(perArtist: 3)
+        check("same second: a cap per artist counts each play", evaluate(capped)?.rows.count == 5)
+        var thatDay = spec(["playedAt", "playAlbum"])
+        thatDay.period = QueryPeriod(from: at(3, 0), to: at(4, 0))
+        thatDay.playFilter = QueryPlayFilter(weekdays: nil, fromHour: 9, toHour: 9)
+        check("same second: a period and an hour keep every one", evaluate(thatDay)?.rows.count == 8)
+        var songOne = spec(["playedAt", "playAlbum"])
+        songOne.groups = [[QueryCondition("name", .textIs, [.text("Song 1")])]]
+        check("same second: a condition on the song lists both and the later play", evaluate(songOne)?.rows.count == 3)
+        var yearly = spec(["playedAt"])
+        yearly.breakdown = QueryBreakdown()
+        check("same second: broken down by year", evaluate(yearly)?.rows.count == plays.count)
+
+        // The other targets count plays, and count each of these.
+        var tracks = QuerySpec(target: .track)
+        tracks.columns = [QueryFieldRef("plays")]
+        let trackRows = evaluate(tracks)
+        check("same second: a tracks query counts every play", trackRows?.rows.first { $0.entity.name == "Song 2" }.flatMap { number(trackRows, $0, "plays") } == 3)
+        var sessions = QuerySpec(target: .session)
+        sessions.columns = [QueryFieldRef("sessionPlays")]
+        sessions.sorts = [QuerySort(key: .field(QueryFieldRef("sessionBegan")), direction: .ascending)]
+        let sessionRows = evaluate(sessions)
+        check("same second: a sessions query counts every play", sessionRows?.rows.first.flatMap { number(sessionRows, $0, "sessionPlays") } == 8)
     }
 }
 

@@ -253,9 +253,10 @@ struct ListeningProfileCardView: View {
     private var inner: CGFloat { ListeningProfileCard.width - margin * 2 }
     private let columnGap: CGFloat = 40
     private var column: CGFloat { (inner - columnGap) / 2 }
-    private var gold: Color { ShareCardStyle.gold }
-    private let dim = Color.white.opacity(0.60)
-    private let tile = Color.white.opacity(0.08)
+    @Environment(\.sharePalette) private var palette
+    private var gold: Color { palette.accent }
+    private var dim: Color { palette.text(0.60) }
+    private var tile: Color { palette.fill(0.08) }
 
     private func shows(_ section: ListeningProfileCard.Section) -> Bool { ListeningProfileCard.shows(section, profile, options) }
 
@@ -288,13 +289,13 @@ struct ListeningProfileCardView: View {
         .frame(minHeight: ListeningProfileCard.minimumHeight, alignment: .top)
         // A little past the edges: the sections rarely add up to a whole number of points, and the last row of pixels must be covered too.
         .background { backdrop.padding(.vertical, -2) }
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, palette.colorScheme)
     }
 
     /// The cover of the most played album, far out of focus behind everything.
     private var backdrop: some View {
         ZStack {
-            LinearGradient(colors: [Color(red: 0.05, green: 0.05, blue: 0.07), Color(red: 0.10, green: 0.09, blue: 0.13)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: palette.gradient, startPoint: .top, endPoint: .bottom)
             if let url = profile.topAlbums.first?.imageURL, let image = images[url] {
                 Color.clear
                     .overlay {
@@ -307,10 +308,10 @@ struct ListeningProfileCardView: View {
                     }
                     .clipped()
                     // A white cover would otherwise turn the whole card grey.
-                    .colorMultiply(Color(white: 0.55))
-                    .opacity(0.40)
+                    .colorMultiply(Color(white: palette.isLight ? 1 : 0.55))
+                    .opacity(palette.isLight ? 0.30 : 0.40)
             }
-            Color.black.opacity(0.32)
+            palette.scrim(palette.isLight ? 0.35 : 0.32)
         }
     }
 
@@ -331,7 +332,7 @@ struct ListeningProfileCardView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     let typed = options.customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                     Text(typed.isEmpty ? name ?? card.title : typed)
-                        .font(.system(size: 66, weight: .heavy, design: .rounded)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
+                        .font(.system(size: 66, weight: .heavy, design: .rounded)).foregroundStyle(palette.ink).lineLimit(1).minimumScaleFactor(0.5)
                     let subtitle = card.displaySubtitle(for: options)
                     if !subtitle.isEmpty {
                         Text(subtitle).font(.system(size: 27, weight: .medium)).foregroundStyle(dim).lineLimit(1).minimumScaleFactor(0.6)
@@ -341,7 +342,7 @@ struct ListeningProfileCardView: View {
             .padding(.top, 20)
             if options.showsCaption, let sentence = card.native?.displayCaption(for: options), !sentence.isEmpty {
                 Text(sentence)
-                    .font(.system(size: 33, weight: .semibold, design: .rounded)).foregroundStyle(.white)
+                    .font(.system(size: 33, weight: .semibold, design: .rounded)).foregroundStyle(palette.ink)
                     .lineLimit(3).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 22)
             }
@@ -357,7 +358,7 @@ struct ListeningProfileCardView: View {
             LastfmMark(size: 100, style: .circle)
         } else {
             Text(String((name ?? "").prefix(1)).uppercased())
-                .font(.system(size: 46, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+                .font(.system(size: 46, weight: .heavy, design: .rounded)).foregroundStyle(palette.ink)
                 .frame(width: 100, height: 100).background(tile, in: Circle())
         }
     }
@@ -396,14 +397,14 @@ struct ListeningProfileCardView: View {
                 Image(nsImage: image).resizable().scaledToFill()
             } else {
                 ZStack {
-                    Color.white.opacity(0.10)
-                    Image(systemName: symbol).font(.system(size: width * 0.34)).foregroundStyle(Color.white.opacity(0.35))
+                    palette.fill(0.10)
+                    Image(systemName: symbol).font(.system(size: width * 0.34)).foregroundStyle(palette.text(0.35))
                 }
             }
         }
         .frame(width: width, height: width)
         .clipShape(RoundedRectangle(cornerRadius: round ? width / 2 : width * 0.08, style: .continuous))
-        .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
+        .shadow(color: palette.shadow(0.35), radius: 10, y: 5)
     }
 
     private func tiles(_ figures: [ShareStat]) -> some View {
@@ -415,7 +416,7 @@ struct ListeningProfileCardView: View {
                     ForEach(Array(figures[start..<min(start + perRow, figures.count)].enumerated()), id: \.offset) { _, stat in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(stat.label.uppercased()).font(.system(size: 17, weight: .semibold)).tracking(1.4).foregroundStyle(dim).lineLimit(1).minimumScaleFactor(0.6)
-                            Text(stat.value).font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
+                            Text(stat.value).font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(palette.ink).lineLimit(1).minimumScaleFactor(0.5)
                                 // One height for every tile, even when a long figure has to be drawn smaller.
                                 .frame(height: 48, alignment: .leading)
                         }
@@ -435,7 +436,7 @@ struct ListeningProfileCardView: View {
                     HStack(spacing: 20) {
                         Text("\(index + 1)").font(.system(size: 30, weight: .heavy, design: .rounded)).foregroundStyle(gold).frame(width: 34)
                         artwork(artist.imageURL, width: 66, round: true, symbol: "person.fill")
-                        Text(artist.name).font(.system(size: 31, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                        Text(artist.name).font(.system(size: 31, weight: .semibold)).foregroundStyle(palette.ink).lineLimit(1)
                         Spacer(minLength: 12)
                         Text(ListeningProfileCard.figure(artist)).font(.system(size: 27, weight: .medium, design: .rounded).monospacedDigit()).foregroundStyle(dim)
                     }
@@ -455,7 +456,7 @@ struct ListeningProfileCardView: View {
                 ForEach(Array(profile.topAlbums.enumerated()), id: \.offset) { _, album in
                     VStack(alignment: .leading, spacing: 3) {
                         artwork(album.imageURL, width: side).padding(.bottom, 6)
-                        Text(album.name).font(.system(size: 20, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                        Text(album.name).font(.system(size: 20, weight: .semibold)).foregroundStyle(palette.ink).lineLimit(1)
                         Text(album.artist ?? "").font(.system(size: 19)).foregroundStyle(dim).lineLimit(1)
                     }
                     .frame(width: side, alignment: .leading)
@@ -471,11 +472,11 @@ struct ListeningProfileCardView: View {
             VStack(alignment: .leading, spacing: 16) {
                 ForEach(Array(profile.genres.enumerated()), id: \.offset) { _, genre in
                     HStack(spacing: 16) {
-                        Text(genre.label.capitalized).font(.system(size: 24, weight: .medium)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+                        Text(genre.label.capitalized).font(.system(size: 24, weight: .medium)).foregroundStyle(palette.ink).lineLimit(1).minimumScaleFactor(0.7)
                             .frame(width: label, alignment: .leading)
                         ZStack(alignment: .leading) {
                             Capsule().fill(tile)
-                            Capsule().fill(gold).frame(width: max(14, longest * genre.share))
+                            Capsule().fill(palette.accentFill).frame(width: max(14, longest * genre.share))
                         }
                         .frame(width: longest, height: 14)
                     }
@@ -489,7 +490,7 @@ struct ListeningProfileCardView: View {
             HStack(alignment: .bottom, spacing: 10) {
                 ForEach(Array(profile.decades.enumerated()), id: \.offset) { _, decade in
                     VStack(spacing: 8) {
-                        UnevenRoundedRectangle(topLeadingRadius: 6, topTrailingRadius: 6).fill(gold).frame(height: max(4, 138 * decade.share))
+                        UnevenRoundedRectangle(topLeadingRadius: 6, topTrailingRadius: 6).fill(palette.accentFill).frame(height: max(4, 138 * decade.share))
                         Text(decade.label).font(.system(size: 18, weight: .medium)).foregroundStyle(dim).lineLimit(1).minimumScaleFactor(0.6)
                     }
                     .frame(maxWidth: .infinity)
@@ -505,7 +506,7 @@ struct ListeningProfileCardView: View {
                 ForEach(profile.countries, id: \.code) { country in
                     HStack(spacing: 16) {
                         Text(CountryNames.flag(forCode: country.code)).font(.system(size: 28))
-                        Text(country.name).font(.system(size: 27, weight: .medium)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
+                        Text(country.name).font(.system(size: 27, weight: .medium)).foregroundStyle(palette.ink).lineLimit(1).minimumScaleFactor(0.7)
                         Spacer(minLength: 8)
                         Text("\(country.percent)%").font(.system(size: 26, weight: .medium, design: .rounded).monospacedDigit()).foregroundStyle(dim)
                     }
@@ -520,7 +521,7 @@ struct ListeningProfileCardView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .bottom, spacing: 4) {
                     ForEach(Array(profile.hours.enumerated()), id: \.offset) { _, count in
-                        UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4).fill(gold)
+                        UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4).fill(palette.accentFill)
                             .frame(maxWidth: .infinity)
                             .frame(height: max(4, 112 * Double(count) / Double(tallest)))
                     }
@@ -540,10 +541,10 @@ struct ListeningProfileCardView: View {
             HStack(alignment: .top, spacing: gap) {
                 ForEach(ListeningProfileCard.seasonPicks(profile, options), id: \.row.season) { entry in
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(entry.row.season.label).font(.system(size: 26, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                        Text(entry.row.season.label).font(.system(size: 26, weight: .bold, design: .rounded)).foregroundStyle(palette.ink)
                         Text("\(entry.row.percent)% of plays").font(.system(size: 19)).foregroundStyle(dim).padding(.bottom, 8)
                         artwork(entry.pick.imageURL, width: side).padding(.bottom, 6)
-                        Text(entry.pick.album).font(.system(size: 22, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                        Text(entry.pick.album).font(.system(size: 22, weight: .semibold)).foregroundStyle(palette.ink).lineLimit(1)
                         Text(entry.pick.artist).font(.system(size: 20)).foregroundStyle(dim).lineLimit(1)
                         Text(ListeningProfileCard.value(entry.pick)).font(.system(size: 20, weight: .medium, design: .rounded).monospacedDigit()).foregroundStyle(dim)
                     }
@@ -579,7 +580,7 @@ struct ListeningProfileCardView: View {
                     Text(choice.uppercased()).font(.system(size: 18, weight: .bold)).tracking(2)
                 }
                 .foregroundStyle(gold)
-                Text(pick.album).font(.system(size: 22, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                Text(pick.album).font(.system(size: 22, weight: .semibold)).foregroundStyle(palette.ink).lineLimit(1)
                 Text(pick.artist).font(.system(size: 20)).foregroundStyle(dim).lineLimit(1)
                 Text(ListeningProfileCard.value(pick)).font(.system(size: 20, weight: .medium, design: .rounded).monospacedDigit()).foregroundStyle(dim)
             }
@@ -594,11 +595,11 @@ struct ListeningProfileCardView: View {
             artwork(song.imageURL, width: 132)
             VStack(alignment: .leading, spacing: 5) {
                 heading(ListeningProfileCard.songTitle(profile))
-                Text(song.name).font(.system(size: 33, weight: .bold, design: .rounded)).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.7)
+                Text(song.name).font(.system(size: 33, weight: .bold, design: .rounded)).foregroundStyle(palette.ink).lineLimit(2).minimumScaleFactor(0.7)
                 if let artist = song.artist { Text(artist).font(.system(size: 25)).foregroundStyle(dim).lineLimit(1) }
             }
             Spacer(minLength: 12)
-            Text(ListeningProfileCard.songFigure(song)).font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(.white).fixedSize()
+            Text(ListeningProfileCard.songFigure(song)).font(.system(size: 34, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(palette.ink).fixedSize()
         }
         .padding(20)
         .background(tile, in: RoundedRectangle(cornerRadius: 22, style: .continuous))

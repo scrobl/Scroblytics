@@ -219,6 +219,9 @@ struct ShareOptions: Codable, Equatable, Sendable {
     var customCaption = ""
     /// Which value column of a query card the image shows. Not remembered: the columns differ from one query to the next.
     var valueColumn: Int? = nil
+    /// The theme and accent the card is drawn in. One choice for all cards, filled in when drawing (`ShareSettings.style`), so it is not
+    /// remembered here.
+    var style = ShareStyle()
 
     private enum CodingKeys: String, CodingKey { case size, rowCount, showValues, showMovement, showDate, icon, showNotes, showWeather, fitToChart, layout, flags, numbers, picks }
 
@@ -267,6 +270,9 @@ struct ShareIdentity: Equatable, Sendable {
 }
 
 extension ShareCard {
+    /// Whether the chosen accent colour shows anywhere on this card. A goal card's colours say where the goal stands.
+    var usesAccent: Bool { kindID != GoalShareCards.kindID }
+
     /// The rows a card shows for these options: the first `rowCount`, never more than exist.
     func visibleRows(for options: ShareOptions) -> [ShareRow] {
         Array(rows.prefix(max(1, min(options.rowCount, options.size.maxRows))))

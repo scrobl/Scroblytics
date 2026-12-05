@@ -229,16 +229,18 @@ struct ShareVolumeChart: View {
     private func value(_ p: TrendsVolume.Point) -> Int { running ? p.cumulative : p.count }
     private func compareValue(_ p: TrendsVolume.Point) -> Int? { running ? p.cumulativeCompare : p.compareCount }
 
+    @Environment(\.sharePalette) private var palette
+
     var body: some View {
         Chart {
             ForEach(volume.points) { p in
                 if area {
                     AreaMark(x: .value("Date", p.start), y: .value("Value", value(p)), series: .value("Series", "Selected"))
-                        .foregroundStyle(LinearGradient(colors: [Color.accentColor.opacity(0.4), Color.accentColor.opacity(0.03)], startPoint: .top, endPoint: .bottom))
+                        .foregroundStyle(LinearGradient(colors: [palette.chartAccent.opacity(0.4), palette.chartAccent.opacity(0.03)], startPoint: .top, endPoint: .bottom))
                         .interpolationMethod(.monotone)
                 }
                 LineMark(x: .value("Date", p.start), y: .value("Value", value(p)), series: .value("Series", "Selected"))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(palette.chartAccent)
                     .lineStyle(StrokeStyle(lineWidth: 2.2))
                     .interpolationMethod(.monotone)
                 if compare, let other = compareValue(p) {
@@ -251,7 +253,7 @@ struct ShareVolumeChart: View {
         }
         .chartYAxis {
             AxisMarks(position: .leading) { value in
-                AxisGridLine().foregroundStyle(Color.white.opacity(0.12))
+                AxisGridLine().foregroundStyle(palette.fill(0.12))
                 AxisValueLabel { if let v = value.as(Int.self) { Text(metric == .plays ? v.formatted() : TrendsDuration.formatCompact(v)) } }
             }
         }
@@ -326,6 +328,8 @@ struct ShareDiscoveryChart: View {
     let legend: Bool
     let height: CGFloat
 
+    @Environment(\.sharePalette) private var palette
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Chart {
@@ -343,7 +347,7 @@ struct ShareDiscoveryChart: View {
             .chartYScale(domain: 0...max(10, ceil((discovery.points.map { max($0.newPercent, compare ? ($0.comparePercent ?? 0) : 0) }.max() ?? 0) / 10) * 10))
             .chartYAxis {
                 AxisMarks(position: .leading) { value in
-                    AxisGridLine().foregroundStyle(Color.white.opacity(0.12))
+                    AxisGridLine().foregroundStyle(palette.fill(0.12))
                     AxisValueLabel { if let v = value.as(Double.self) { Text("\(Int(v))%") } }
                 }
             }
@@ -375,6 +379,8 @@ struct ShareRankBumpChart: View {
         return (1...bucket).filter { (series.ranks[safe: $0] ?? nil) != nil && (series.ranks[safe: $0 - 1] ?? nil) == nil }.count
     }
 
+    @Environment(\.sharePalette) private var palette
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Chart {
@@ -396,7 +402,7 @@ struct ShareRankBumpChart: View {
             .chartYScale(domain: 0.5...(Double(data.topN) + 0.5))
             .chartYAxis {
                 AxisMarks(position: .leading, values: Array(1...data.topN)) { value in
-                    AxisGridLine().foregroundStyle(Color.white.opacity(0.12))
+                    AxisGridLine().foregroundStyle(palette.fill(0.12))
                     AxisValueLabel { if let v = value.as(Int.self) { Text("#\(data.topN + 1 - v)") } }
                 }
             }
@@ -424,6 +430,8 @@ struct ShareLongTailChart: View {
     let stats: Bool
     let layout: ShareNativeLayout
 
+    @Environment(\.sharePalette) private var palette
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if stats, let figures = data.stats {
@@ -436,18 +444,18 @@ struct ShareLongTailChart: View {
                         }
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                        .background(palette.fill(0.08), in: RoundedRectangle(cornerRadius: 8))
                     }
                 }
             }
             Chart {
                 ForEach(data.bins) { bin in
-                    BarMark(x: .value("Range", bin.label), y: .value("Count", bin.count)).foregroundStyle(Color.accentColor.opacity(0.85)).cornerRadius(2)
+                    BarMark(x: .value("Range", bin.label), y: .value("Count", bin.count)).foregroundStyle(palette.chartAccent.opacity(0.85)).cornerRadius(2)
                 }
             }
             .chartXScale(domain: data.bins.map(\.label))
             .chartXAxis { AxisMarks { _ in AxisValueLabel(orientation: .verticalReversed).font(AppTypography.chartAxis) } }
-            .chartYAxis { AxisMarks(position: .leading) { _ in AxisGridLine().foregroundStyle(Color.white.opacity(0.12)); AxisValueLabel() } }
+            .chartYAxis { AxisMarks(position: .leading) { _ in AxisGridLine().foregroundStyle(palette.fill(0.12)); AxisValueLabel() } }
             .frame(height: max(140, layout.logical.height - (stats ? 56 : 0)))
         }
     }
@@ -475,12 +483,14 @@ struct ShareErasChart: View {
         .chartLegend(.hidden)
         .chartYAxis {
             AxisMarks(position: .leading, values: [0, 25, 50, 75, 100]) { value in
-                AxisGridLine().foregroundStyle(Color.white.opacity(0.12))
+                AxisGridLine().foregroundStyle(palette.fill(0.12))
                 AxisValueLabel { if let v = value.as(Double.self) { Text("\(Int(v))%") } }
             }
         }
         .frame(height: max(100, height))
     }
+
+    @Environment(\.sharePalette) private var palette
 
     var body: some View {
         let both = compare && data.comparePoints != nil
@@ -519,12 +529,14 @@ struct ShareTagBars: View {
     private var rows: [TrendsTags.Row] { Array(tags.rows.prefix(count)) }
     private var maximum: Int { max(1, rows.map { max($0.plays, $0.comparePlays ?? 0) }.max() ?? 1) }
 
+    @Environment(\.sharePalette) private var palette
+
     var body: some View {
         let rowHeight = max(30, min(84, (layout.logical.height - CGFloat(rows.count - 1) * 10) / CGFloat(max(rows.count, 1))))
         VStack(alignment: .leading, spacing: 10) {
             ForEach(rows) { row in
                 let diff: Double? = (row.comparePlays ?? 0) > 0 ? (Double(row.plays) - Double(row.comparePlays ?? 0)) / Double(row.comparePlays ?? 1) * 100 : nil
-                let tint: Color = diff.map { $0 > 0 ? .green : $0 < 0 ? .red : .accentColor } ?? .accentColor
+                let tint: Color = diff.map { $0 > 0 ? .green : $0 < 0 ? .red : palette.chartAccent } ?? palette.chartAccent
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text(row.tag.capitalized).font(AppTypography.metadata.weight(.semibold)).lineLimit(1)
@@ -532,14 +544,14 @@ struct ShareTagBars: View {
                         Text(TrendsWeight.format(row.plays, metric: metric)).font(AppTypography.metadata.monospacedDigit()).foregroundStyle(.secondary)
                         if changes, let diff {
                             Text((diff >= 0 ? "+" : "") + diff.formatted(.number.precision(.fractionLength(1))) + "%")
-                                .font(AppTypography.metadata.monospacedDigit()).foregroundStyle(diff >= 0 ? Color.green : Color.red).frame(minWidth: 56, alignment: .trailing)
+                                .font(AppTypography.metadata.monospacedDigit()).foregroundStyle(palette.readable(diff >= 0 ? Color.green : Color.red)).frame(minWidth: 56, alignment: .trailing)
                         }
                     }
                     if bars {
                         GeometryReader { geo in
                             let scale = geo.size.width / CGFloat(maximum)
                             ZStack(alignment: .leading) {
-                                RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.10))
+                                RoundedRectangle(cornerRadius: 3).fill(palette.fill(0.10))
                                 RoundedRectangle(cornerRadius: 3).fill(tint.opacity(0.9)).frame(width: max(2, CGFloat(row.plays) * scale))
                                 if changes, let compare = row.comparePlays { Rectangle().fill(Color.purple).frame(width: 2).offset(x: max(0, CGFloat(compare) * scale - 1)) }
                             }
@@ -606,6 +618,8 @@ struct ShareFlowList: View {
     let changes: Bool
     let layout: ShareNativeLayout
 
+    @Environment(\.sharePalette) private var palette
+
     var body: some View {
         let shown = Array(edges.prefix(count))
         let maximum = Double(shown.first?.count ?? 1)
@@ -623,7 +637,7 @@ struct ShareFlowList: View {
                     }
                     if bars {
                         GeometryReader { geo in
-                            RoundedRectangle(cornerRadius: 3).fill(Color.accentColor.opacity(0.85)).frame(width: max(3, geo.size.width * Double(edge.count) / maximum))
+                            RoundedRectangle(cornerRadius: 3).fill(palette.chartAccent.opacity(0.85)).frame(width: max(3, geo.size.width * Double(edge.count) / maximum))
                         }
                         .frame(height: 7)
                     }
@@ -637,11 +651,11 @@ struct ShareFlowList: View {
     @ViewBuilder
     private func badge(_ edge: TrendsFlow.Edge) -> some View {
         switch edge.status {
-        case .new: Text("new").font(AppTypography.denseBadge).foregroundStyle(.green)
-        case .dropped: Text("gone").font(AppTypography.denseBadge).foregroundStyle(.red)
+        case .new: Text("new").font(AppTypography.denseBadge).foregroundStyle(palette.readable(.green))
+        case .dropped: Text("gone").font(AppTypography.denseBadge).foregroundStyle(palette.readable(.red))
         case .shared:
             let delta = edge.count - (edge.previousCount ?? edge.count)
-            if delta != 0 { Text((delta > 0 ? "+" : "") + delta.formatted()).font(AppTypography.denseBadge.monospacedDigit()).foregroundStyle(delta > 0 ? Color.green : Color.red) }
+            if delta != 0 { Text((delta > 0 ? "+" : "") + delta.formatted()).font(AppTypography.denseBadge.monospacedDigit()).foregroundStyle(palette.readable(delta > 0 ? Color.green : Color.red)) }
         }
     }
 }

@@ -135,6 +135,7 @@ struct ShareNativeChartCardView: View {
     private var size: CGSize { options.size.points }
     private let margin: CGFloat = 64
     private let panelInset: CGFloat = 22
+    @Environment(\.sharePalette) private var palette
 
     var body: some View {
         if let full = native.fullCard {
@@ -153,7 +154,7 @@ struct ShareNativeChartCardView: View {
                 if options.showsCaption, !native.displayCaption(for: options).isEmpty {
                     Text(native.displayCaption(for: options))
                         .font(.system(size: 34, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.92))
+                        .foregroundStyle(palette.text(0.92))
                         .lineLimit(3)
                         .minimumScaleFactor(0.7)
                         .fixedSize(horizontal: false, vertical: true)
@@ -164,8 +165,8 @@ struct ShareNativeChartCardView: View {
                     let inner = CGSize(width: max(40, geometry.size.width - panelInset * 2), height: max(40, geometry.size.height - panelInset * 2))
                     let logical = CGSize(width: inner.width / zoom, height: inner.height / zoom)
                     ZStack(alignment: .topLeading) {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.white.opacity(0.06))
-                        RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.10), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 24, style: .continuous).fill(palette.fill(0.06))
+                        RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(palette.fill(0.10), lineWidth: 1)
                         native.make(ShareNativeLayout(logical: logical, zoom: zoom, shape: options.size), options, images)
                             .frame(width: logical.width, height: logical.height, alignment: .topLeading)
                             .scaleEffect(zoom, anchor: .topLeading)
@@ -178,7 +179,7 @@ struct ShareNativeChartCardView: View {
                 if options.showsFootnote, let footnote = native.footnote, !footnote.isEmpty {
                     Text(footnote)
                         .font(.system(size: 21, weight: .regular))
-                        .foregroundStyle(Color.white.opacity(0.62))
+                        .foregroundStyle(palette.text(0.62))
                         .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 14)
@@ -188,6 +189,6 @@ struct ShareNativeChartCardView: View {
             .padding(margin)
         }
         .frame(width: size.width, height: size.height)
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, palette.colorScheme)
     }
 }

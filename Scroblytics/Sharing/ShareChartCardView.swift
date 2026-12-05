@@ -11,18 +11,19 @@ struct ShareChartCardView: View {
     private var fitted: Bool { card.fitsChart(for: options) }
     private var size: CGSize { fitted ? CGSize(width: card.fittedWidth, height: 0) : options.size.points }
     private let margin: CGFloat = 64
+    @Environment(\.sharePalette) private var palette
 
     var body: some View {
         if fitted {
             content
                 .background { GeometryReader { proxy in ShareCardBackground(size: proxy.size, imageURL: nil, images: [:]) } }
                 .frame(width: size.width)
-                .environment(\.colorScheme, .dark)
+                .environment(\.colorScheme, palette.colorScheme)
         } else {
             content
                 .background { ShareCardBackground(size: size, imageURL: nil, images: [:]) }
                 .frame(width: size.width, height: size.height)
-                .environment(\.colorScheme, .dark)
+                .environment(\.colorScheme, palette.colorScheme)
         }
     }
 
@@ -39,7 +40,7 @@ struct ShareChartCardView: View {
                         .interpolation(.high)
                         .scaledToFit()
                         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                        .shadow(color: .black.opacity(0.4), radius: 20, y: 8)
+                        .shadow(color: palette.shadow(0.4), radius: 20, y: 8)
                 }
                 .frame(maxWidth: .infinity, maxHeight: fitted ? nil : .infinity)
                 if ShareCardFooter.isShown(identity) { ShareCardFooter(identity: identity).padding(.top, 20) }
@@ -54,14 +55,14 @@ struct ShareChartCardView: View {
             if !summary.headline.isEmpty {
                 Text(summary.headline)
                     .font(.system(size: 58, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
             }
             if let detail = summary.detail {
                 Text(detail)
                     .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.7))
+                    .foregroundStyle(palette.text(0.7))
                     .lineLimit(2)
             }
             if !summary.legend.isEmpty {
@@ -75,7 +76,7 @@ struct ShareChartCardView: View {
                             }
                             Text(item.label)
                                 .font(.system(size: 24, weight: .medium))
-                                .foregroundStyle(Color.white.opacity(0.7))
+                                .foregroundStyle(palette.text(0.7))
                                 .lineLimit(1)
                         }
                     }
@@ -85,7 +86,7 @@ struct ShareChartCardView: View {
             if let change = summary.change {
                 Text(change)
                     .font(.system(size: 30, weight: .semibold))
-                    .foregroundStyle(summary.isUp ? Color(red: 0.30, green: 0.80, blue: 0.45) : Color(red: 0.95, green: 0.38, blue: 0.38))
+                    .foregroundStyle(palette.readable(summary.isUp ? Color(red: 0.30, green: 0.80, blue: 0.45) : Color(red: 0.95, green: 0.38, blue: 0.38), ratio: 4))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }

@@ -1,31 +1,21 @@
 import AppKit
 import SwiftUI
 
-/// What every card shares: the gold accent, the blurred-artwork background and the optional identity footer.
-enum ShareCardStyle {
-    static let gold = Color(red: 1.0, green: 0.82, blue: 0.32)
-}
-
-extension ShareCardStyle {
-    /// A milestone tier's colour on a dark card: the app's tier colours, gold for the prestige tiers (which the app marks with its accent).
-    static func milestoneColor(_ tier: Int) -> Color {
-        MilestoneFormatting.isPrestigeMilestone(tier) ? gold : MilestoneFormatting.milestoneColor(tier)
-    }
-}
-
-/// What stands in for the picture of something that has none (the library's total): a trophy on a gold tile, or the Last.fm logo.
+/// What stands in for the picture of something that has none (the library's total): a trophy on an accent tile, or the Last.fm logo.
 struct SharePlaceholderIcon: View {
     let icon: ShareIcon
     let side: CGFloat
+
+    @Environment(\.sharePalette) private var palette
 
     var body: some View {
         switch icon {
         case .trophy:
             ZStack {
-                RoundedRectangle(cornerRadius: side * 0.12, style: .continuous).fill(ShareCardStyle.gold.opacity(0.18))
+                RoundedRectangle(cornerRadius: side * 0.12, style: .continuous).fill(palette.accentFill.opacity(0.18))
                 Image(systemName: "trophy.fill")
                     .font(.system(size: side * 0.5))
-                    .foregroundStyle(ShareCardStyle.gold)
+                    .foregroundStyle(palette.accent)
             }
             .frame(width: side, height: side)
         case .lastfm:
@@ -40,19 +30,21 @@ struct ShareCardBackground: View {
     let imageURL: String?
     let images: [String: NSImage]
 
+    @Environment(\.sharePalette) private var palette
+
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(red: 0.05, green: 0.05, blue: 0.07), Color(red: 0.10, green: 0.09, blue: 0.13)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: palette.gradient, startPoint: .top, endPoint: .bottom)
             if let imageURL, let image = images[imageURL] {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFill()
                     .frame(width: size.width, height: size.height)
                     .blur(radius: 70)
-                    .opacity(0.34)
+                    .opacity(palette.isLight ? 0.30 : 0.34)
                     .clipped()
             }
-            Rectangle().fill(Color.black.opacity(0.35))
+            Rectangle().fill(palette.scrim(0.35))
         }
         .frame(width: size.width, height: size.height)
         .clipped()
@@ -61,6 +53,8 @@ struct ShareCardBackground: View {
 
 struct ShareCardFooter: View {
     let identity: ShareIdentity
+
+    @Environment(\.sharePalette) private var palette
 
     nonisolated static func isShown(_ identity: ShareIdentity) -> Bool { identity.showsFooter || !(identity.name ?? "").isEmpty }
 
@@ -72,7 +66,7 @@ struct ShareCardFooter: View {
                     LastfmMark(size: 34, style: identity.logo)
                     Text(name)
                         .font(.system(size: 28, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.75))
+                        .foregroundStyle(palette.text(0.75))
                         .lineLimit(1)
                 }
             }
@@ -80,7 +74,7 @@ struct ShareCardFooter: View {
             if identity.showsFooter {
                 Text("Scroblytics")
                     .font(.system(size: 26, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.5))
+                    .foregroundStyle(palette.text(0.5))
             }
         }
     }
@@ -94,6 +88,11 @@ struct ShareCardView: View {
     let images: [String: NSImage]
 
     var body: some View {
+        content.environment(\.sharePalette, SharePalette(options.style))
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if let native = card.native {
             ShareNativeChartCardView(card: card, native: native, options: options, identity: identity, images: images)
         } else if let snapshot = card.snapshot {
@@ -115,7 +114,8 @@ struct ShareListHeader: View {
     let card: ShareCard
     let options: ShareOptions
 
-    private var gold: Color { ShareCardStyle.gold }
+    @Environment(\.sharePalette) private var palette
+    private var gold: Color { palette.accent }
     private var showsMovementCaption: Bool { options.showMovement && card.hasMovement }
 
     var body: some View {
@@ -132,7 +132,7 @@ struct ShareListHeader: View {
                 if options.showDate {
                     Text(card.generatedAt.formatted(date: .abbreviated, time: .omitted))
                         .font(.system(size: 26, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.62))
+                        .foregroundStyle(palette.text(0.62))
                         .lineLimit(1)
                 }
             }
@@ -141,13 +141,13 @@ struct ShareListHeader: View {
             let longTitle = shownTitle.count > 24
             Text(shownTitle)
                 .font(.system(size: longTitle ? 56 : 76, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
+                .foregroundStyle(palette.ink)
                 .lineLimit(longTitle ? 2 : 1)
                 .minimumScaleFactor(0.5)
             if !card.displaySubtitle(for: options).isEmpty {
                 Text(card.displaySubtitle(for: options))
                     .font(.system(size: 32, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.68))
+                    .foregroundStyle(palette.text(0.68))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
             }
@@ -160,14 +160,14 @@ struct ShareListHeader: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 }
-                .foregroundStyle(Color.white.opacity(0.5))
+                .foregroundStyle(palette.text(0.5))
                 .padding(.top, 2)
             }
         }
     }
 }
 
-/// The one dark card design. Sizes are in points (see `ShareSize.points`); the renderer scales to pixels. Everything it draws is handed
+/// The list card. Sizes are in points (see `ShareSize.points`); the renderer scales to pixels. Everything it draws is handed
 /// in (pictures already loaded), because an image renderer draws one frame and waits for nothing.
 struct ShareTopListCardView: View {
     let card: ShareCard
@@ -179,7 +179,8 @@ struct ShareTopListCardView: View {
     private var size: CGSize { options.size.points }
     private var columns: Int { options.size.columns }
     private let margin: CGFloat = 64
-    private var gold: Color { ShareCardStyle.gold }
+    @Environment(\.sharePalette) private var palette
+    private var gold: Color { palette.accent }
 
     var body: some View {
         ZStack {
@@ -193,7 +194,7 @@ struct ShareTopListCardView: View {
             .padding(margin)
         }
         .frame(width: size.width, height: size.height)
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, palette.colorScheme)
     }
 
     private var hasFooter: Bool { ShareCardFooter.isShown(identity) }
@@ -258,7 +259,7 @@ struct ShareTopListCardView: View {
             if card.numbered {
                 Text("\(row.rank)")
                     .font(.system(size: min(max(height * 0.40, 14), 48), weight: .heavy, design: .rounded))
-                    .foregroundStyle(row.rank == 1 ? gold : Color.white.opacity(0.8))
+                    .foregroundStyle(row.rank == 1 ? gold : palette.text(0.8))
                     .frame(width: height * 0.62, alignment: .center)
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
@@ -267,13 +268,13 @@ struct ShareTopListCardView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.title)
                     .font(.system(size: titleSize, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.ink)
                     .lineLimit(1)
                 if let subtitle = card.detailLine(row, options: options) {
                     // A line that carries why a track was chosen is longer than an artist's name: smaller, on up to two lines.
                     Text(subtitle)
                         .font(.system(size: titleSize * subtitleFactor, weight: .regular))
-                        .foregroundStyle(Color.white.opacity(0.62))
+                        .foregroundStyle(palette.text(0.62))
                         .lineLimit(hasNote ? 2 : 1)
                 }
             }
@@ -285,7 +286,7 @@ struct ShareTopListCardView: View {
                 } else {
                     Text(card.valueText(row, options: options))
                         .font(.system(size: titleSize * 0.8, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(Color.white.opacity(0.85))
+                        .foregroundStyle(palette.text(0.85))
                         .lineLimit(1)
                         .fixedSize()
                 }
@@ -296,7 +297,7 @@ struct ShareTopListCardView: View {
 
     /// A milestone as the Milestones page draws it: a trophy and the tier's number in the tier's colour, with the date beside it.
     private func milestonePill(_ milestone: ShareMilestone, size: CGFloat) -> some View {
-        let color = ShareCardStyle.milestoneColor(milestone.tier)
+        let color = palette.milestoneColor(milestone.tier)
         return HStack(spacing: size * 0.4) {
             HStack(spacing: size * 0.18) {
                 Image(systemName: "trophy.fill").font(.system(size: size * 0.55, weight: .semibold))
@@ -307,11 +308,11 @@ struct ShareTopListCardView: View {
             .padding(.horizontal, size * 0.45).padding(.vertical, size * 0.18)
             .foregroundStyle(color)
             .background(color.opacity(0.22), in: Capsule())
-            .overlay(Capsule().stroke(MilestoneFormatting.isPrestigeMilestone(milestone.tier) ? ShareCardStyle.gold : .clear, lineWidth: 2))
+            .overlay(Capsule().stroke(MilestoneFormatting.isPrestigeMilestone(milestone.tier) ? palette.accentFill : .clear, lineWidth: 2))
             .frame(width: size * 3.7, alignment: .trailing)
             Text(milestone.date)
                 .font(.system(size: size * 0.62, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.7))
+                .foregroundStyle(palette.text(0.7))
                 .frame(width: size * 4.4, alignment: .leading)
         }
         .lineLimit(1)
@@ -327,10 +328,10 @@ struct ShareTopListCardView: View {
                 SharePlaceholderIcon(icon: options.icon, side: side)
             } else {
                 ZStack {
-                    Color.white.opacity(0.10)
+                    palette.fill(0.10)
                     Image(systemName: "music.note")
                         .font(.system(size: side * 0.36))
-                        .foregroundStyle(Color.white.opacity(0.35))
+                        .foregroundStyle(palette.text(0.35))
                 }
             }
         }
@@ -344,7 +345,7 @@ struct ShareTopListCardView: View {
         case .none:
             EmptyView()
         case .same:
-            badge("–", color: Color.white.opacity(0.18), foreground: Color.white.opacity(0.7), size: size)
+            badge("–", color: palette.fill(0.18), foreground: palette.text(0.7), size: size)
         case .up(let n):
             badge("▲\(n)", color: Color(red: 0.20, green: 0.70, blue: 0.40), foreground: .white, size: size)
         case .down(let n):

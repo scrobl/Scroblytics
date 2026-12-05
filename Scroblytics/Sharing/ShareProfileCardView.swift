@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The card for one artist, album or track: its picture, name, the page's numbers as tiles, rank-by-year and milestone chips, and the
-/// trend line. Same dark design as the list card; everything it draws is handed in.
+/// trend line. Same design as the list card; everything it draws is handed in.
 struct ShareProfileCardView: View {
     let card: ShareCard
     let options: ShareOptions
@@ -13,7 +13,8 @@ struct ShareProfileCardView: View {
     private var size: CGSize { options.size.points }
     private var isWide: Bool { options.size == .wide }
     private let margin: CGFloat = 64
-    private var gold: Color { ShareCardStyle.gold }
+    @Environment(\.sharePalette) private var palette
+    private var gold: Color { palette.accent }
     private var stats: [ShareStat] { card.visibleStats(for: options) }
 
     var body: some View {
@@ -28,7 +29,7 @@ struct ShareProfileCardView: View {
             .padding(margin)
         }
         .frame(width: size.width, height: size.height)
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, palette.colorScheme)
     }
 
     // MARK: Layouts
@@ -78,14 +79,14 @@ struct ShareProfileCardView: View {
         VStack(alignment: alignment, spacing: 6) {
             Text(card.displayTitle(for: options))
                 .font(.system(size: size, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
+                .foregroundStyle(palette.ink)
                 .lineLimit(3)
                 .minimumScaleFactor(0.45)
                 .multilineTextAlignment(alignment == .center ? .center : .leading)
             if !card.displaySubtitle(for: options).isEmpty {
                 Text(card.displaySubtitle(for: options))
                     .font(.system(size: size * 0.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.68))
+                    .foregroundStyle(palette.text(0.68))
                     .lineLimit(2)
                     .minimumScaleFactor(0.6)
                     .multilineTextAlignment(alignment == .center ? .center : .leading)
@@ -144,7 +145,7 @@ struct ShareProfileCardView: View {
             if options.showDate {
                 Text(card.generatedAt.formatted(date: .abbreviated, time: .omitted))
                     .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.62))
+                    .foregroundStyle(palette.text(0.62))
                     .lineLimit(1)
             }
         }
@@ -160,7 +161,7 @@ struct ShareProfileCardView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.4)
             }
-            .foregroundStyle(profile.headlineTier.map(ShareCardStyle.milestoneColor) ?? gold)
+            .foregroundStyle(profile.headlineTier.map(palette.milestoneColor) ?? gold)
         }
     }
 
@@ -168,13 +169,13 @@ struct ShareProfileCardView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(card.displayTitle(for: options))
                 .font(.system(size: titleSize, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
+                .foregroundStyle(palette.ink)
                 .lineLimit(3)
                 .minimumScaleFactor(0.5)
             if !card.displaySubtitle(for: options).isEmpty {
                 Text(card.displaySubtitle(for: options))
                     .font(.system(size: titleSize * 0.46, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.68))
+                    .foregroundStyle(palette.text(0.68))
                     .lineLimit(2)
                     .minimumScaleFactor(0.6)
             }
@@ -191,16 +192,16 @@ struct ShareProfileCardView: View {
                 SharePlaceholderIcon(icon: options.icon, side: side)
             } else {
                 ZStack {
-                    Color.white.opacity(0.10)
+                    palette.fill(0.10)
                     Image(systemName: profile.kind == "Artist" ? "person.fill" : "music.note")
                         .font(.system(size: side * 0.34))
-                        .foregroundStyle(Color.white.opacity(0.35))
+                        .foregroundStyle(palette.text(0.35))
                 }
             }
         }
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: side * 0.06, style: .continuous))
-        .shadow(color: .black.opacity(0.45), radius: 24, y: 10)
+        .shadow(color: palette.shadow(0.45), radius: 24, y: 10)
     }
 
     private func statGrid(columns: Int, valueSize: CGFloat) -> some View {
@@ -222,6 +223,8 @@ struct ShareProfileCardView: View {
 struct ShareTrendLine: View {
     let values: [Int]
 
+    @Environment(\.sharePalette) private var palette
+
     var body: some View {
         GeometryReader { proxy in
             let points = Self.points(values, in: proxy.size)
@@ -233,13 +236,13 @@ struct ShareTrendLine: View {
                     path.addLine(to: CGPoint(x: last.x, y: proxy.size.height))
                     path.closeSubpath()
                 }
-                .fill(LinearGradient(colors: [ShareCardStyle.gold.opacity(0.38), ShareCardStyle.gold.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                .fill(LinearGradient(colors: [palette.accentFill.opacity(0.38), palette.accentFill.opacity(0.02)], startPoint: .top, endPoint: .bottom))
                 Path { path in
                     guard let first = points.first else { return }
                     path.move(to: first)
                     points.dropFirst().forEach { path.addLine(to: $0) }
                 }
-                .stroke(ShareCardStyle.gold, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                .stroke(palette.accentFill, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
             }
         }
     }
@@ -266,6 +269,8 @@ struct ShareStatGrid: View {
     let columns: Int
     let valueSize: CGFloat
 
+    @Environment(\.sharePalette) private var palette
+
     var body: some View {
         let rows = stride(from: 0, to: stats.count, by: columns).map { Array(stats[$0..<min($0 + columns, stats.count)]) }
         VStack(spacing: 14) {
@@ -283,12 +288,12 @@ struct ShareStatGrid: View {
             Text(stat.label.uppercased())
                 .font(.system(size: 18, weight: .semibold))
                 .tracking(1.5)
-                .foregroundStyle(Color.white.opacity(0.55))
+                .foregroundStyle(palette.text(0.55))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             Text(stat.value)
                 .font(.system(size: valueSize, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
+                .foregroundStyle(palette.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.45)
                 .frame(height: valueSize * 1.25, alignment: .leading)
@@ -297,7 +302,7 @@ struct ShareStatGrid: View {
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(palette.fill(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 }
 
@@ -306,6 +311,8 @@ struct ShareStatGrid: View {
 struct ShareChipFlow: View {
     let chips: [ShareChip]
     var maxRows = 3
+
+    @Environment(\.sharePalette) private var palette
 
     static let chipHeight: CGFloat = 47
     static let spacing: CGFloat = 12
@@ -339,14 +346,14 @@ struct ShareChipFlow: View {
         .padding(.horizontal, 18)
         .frame(height: Self.chipHeight)
         .fixedSize(horizontal: true, vertical: false)
-        .foregroundStyle(Color(red: 0.78, green: 0.62, blue: 1.0))
+        .foregroundStyle(palette.rankText)
         .background(tint.opacity(0.20), in: Capsule())
     }
 
     /// A milestone, as the pages draw it: a trophy and the tier's number in the tier's colour, what it was for beside it, and a gold ring for
     /// the prestige tiers.
     private func milestoneChip(_ chip: ShareChip, tier: Int) -> some View {
-        let color = ShareCardStyle.milestoneColor(tier)
+        let color = palette.milestoneColor(tier)
         return HStack(spacing: 8) {
             Image(systemName: "trophy.fill").font(.system(size: 22, weight: .semibold))
             Text(MilestoneFormatting.formatMilestone(tier))
@@ -364,6 +371,6 @@ struct ShareChipFlow: View {
         .fixedSize(horizontal: true, vertical: false)
         .foregroundStyle(color)
         .background(color.opacity(0.22), in: Capsule())
-        .overlay(Capsule().stroke(MilestoneFormatting.isPrestigeMilestone(tier) ? ShareCardStyle.gold : .clear, lineWidth: 2))
+        .overlay(Capsule().stroke(MilestoneFormatting.isPrestigeMilestone(tier) ? palette.accentFill : .clear, lineWidth: 2))
     }
 }

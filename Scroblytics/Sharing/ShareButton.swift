@@ -111,6 +111,21 @@ struct ShareCardImage: Transferable {
     }
 }
 
+/// How the one-column Share window uses a screen too short for all of it: the preview gives way first, down to a size still worth looking
+/// at, and after that the options scroll. The buttons stay in view.
+enum SharePopoverFit {
+    static let smallestPreview: CGFloat = 280
+    static let smallestOptions: CGFloat = 160
+    /// The screen's height less the buttons, the margins and the window's own edge: what the preview and the options may take together.
+    static func room(screenHeight: CGFloat) -> CGFloat { screenHeight - 160 }
+
+    static func heights(preview: CGFloat, options: CGFloat, room: CGFloat) -> (preview: CGFloat, options: CGFloat) {
+        guard preview + options > room else { return (preview, options) }
+        let shownPreview = min(preview, max(smallestPreview, room - options))
+        return (shownPreview, min(options, max(smallestOptions, room - shownPreview)))
+    }
+}
+
 private struct SharePopover: View {
     let card: ShareCard
 
@@ -119,6 +134,8 @@ private struct SharePopover: View {
     @AppStorage(ShareSettings.showsAvatarKey) private var showsAvatar = false
     @AppStorage(ShareSettings.showsFooterKey) private var showsFooter = false
     @AppStorage(ShareSettings.logoKey) private var logoRaw = LastfmLogoStyle.circle.rawValue
+    @AppStorage(ShareSettings.themeKey) private var themeRaw = ShareTheme.dark.rawValue
+    @AppStorage(ShareSettings.accentKey) private var accentHex = ""
     @State private var options = ShareOptions()
     @State private var images: [String: NSImage] = [:]
     @State private var imagesLoaded = false
@@ -129,6 +146,8 @@ private struct SharePopover: View {
     @State private var avatarMissing = false
     @State private var status: String?
     @State private var renderTask: Task<Void, Never>?
+    /// The height the options and notices take in the one-column layout, measured so the window can be kept on the screen.
+    @State private var optionsHeight: CGFloat = 0
 
     /// A card as tall as its sections: the preview scrolls beside the options instead of sitting above them.
     private var isTall: Bool { card.native?.contentWidth != nil }
@@ -140,6 +159,13 @@ private struct SharePopover: View {
     private var identity: ShareIdentity {
         ShareIdentity(name: showsName ? accountName : nil, showsFooter: showsFooter, logo: LastfmLogoStyle(rawValue: logoRaw) ?? .circle,
                       avatar: showsName && showsAvatar ? avatar : nil)
+    }
+
+    /// This card's options with the look chosen for all cards, as it is drawn.
+    private var drawingOptions: ShareOptions {
+        var drawing = options
+        drawing.style = ShareSettings.style(themeRaw: themeRaw, accentHex: accentHex)
+        return drawing
     }
 
     /// Rows whose picture exists but could not be loaded (Offline mode, or the picture is not saved on this Mac).
@@ -166,9 +192,7 @@ private struct SharePopover: View {
                     .frame(height: Self.tallHeight)
                 }
             } else {
-                previewView
-                controls
-                notices
+                oneColumn
             }
             Divider()
             actions
@@ -178,6 +202,7 @@ private struct SharePopover: View {
         }
         .padding(16)
         .frame(width: isTall ? Self.tallWidth : Self.width)
+        .staysOpenForColorPanel()
         .task {
             options = ShareSettings.options(for: card.kindID, fallback: card.defaultOptions)
             accountName = ShareSettings.accountName(context: modelContext)
@@ -197,6 +222,8 @@ private struct SharePopover: View {
         .onChange(of: avatar) { scheduleRender() }
         .onChange(of: showsFooter) { scheduleRender() }
         .onChange(of: logoRaw) { scheduleRender() }
+        .onChange(of: themeRaw) { scheduleRender() }
+        .onChange(of: accentHex) { scheduleRender() }
         .onDisappear { renderTask?.cancel() }
     }
 
@@ -225,14 +252,41 @@ private struct SharePopover: View {
         avatarMissing = avatar == nil
     }
 
+    /// The preview above the options.
+    @ViewBuilder
+    private var oneColumn: some View {
+        let room = SharePopoverFit.room(screenHeight: NSScreen.main?.visibleFrame.height ?? 1_000)
+        let natural = (Self.width - 32) / previewRatio
+        let heights = SharePopoverFit.heights(preview: natural, options: optionsHeight, room: room)
+        previewView
+            .frame(height: heights.preview)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                controls
+                notices
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 2)
+            .padding(.trailing, heights.options < optionsHeight ? 14 : 2) // room for the scroll bar
+            .padding(.vertical, 2) // keeps the text boxes' edges inside the scrolling area
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { optionsHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(height: optionsHeight == 0 ? nil : heights.options)
+        .padding(.horizontal, -2)
+    }
+
     // MARK: Preview
+
+    /// A fitted card has the shape of the picture the renderer made, not of a chosen size.
+    private var previewRatio: CGFloat {
+        card.contentWidth(for: options) != nil && preview != nil
+            ? (preview.map { $0.size.width / max(1, $0.size.height) } ?? 1)
+            : options.size.points.width / options.size.points.height
+    }
 
     @ViewBuilder
     private var previewView: some View {
-        // A fitted card has the shape of the picture the renderer made, not of a chosen size.
-        let ratio: CGFloat = card.contentWidth(for: options) != nil && preview != nil
-            ? (preview.map { $0.size.width / max(1, $0.size.height) } ?? 1)
-            : options.size.points.width / options.size.points.height
         ZStack {
             RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.25))
             if let preview {
@@ -241,7 +295,7 @@ private struct SharePopover: View {
                 ProgressView().controlSize(.small)
             }
         }
-        .aspectRatio(ratio, contentMode: .fit)
+        .aspectRatio(previewRatio, contentMode: .fit)
         .frame(maxWidth: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.separator.opacity(0.6), lineWidth: 1) }
@@ -261,7 +315,7 @@ private struct SharePopover: View {
     @MainActor
     private func renderPreview() {
         guard imagesLoaded else { return }
-        preview = ShareRenderer.nsImage(card: card, options: options, identity: identity, images: images, scale: 0.8)
+        preview = ShareRenderer.nsImage(card: card, options: drawingOptions, identity: identity, images: images, scale: 0.8)
     }
 
     // MARK: Options
@@ -373,6 +427,12 @@ private struct SharePopover: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
+            ShareStyleControls(showsAccent: card.usesAccent)
+            if card.snapshot != nil {
+                Text("The theme changes the card around the chart. The chart itself is a picture of the window.")
+                    .font(AppTypography.supportingDense).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             TextField("Title", text: $options.customTitle, prompt: Text(isTall ? identity.name ?? card.title : card.title))
                 .textFieldStyle(.roundedBorder)
             TextField("Subtitle", text: $options.customSubtitle, prompt: Text(card.displaySubtitle(for: ShareOptions()).isEmpty ? "Add a line under the title" : card.displaySubtitle(for: ShareOptions())))
@@ -450,8 +510,8 @@ private struct SharePopover: View {
                 .disabled(!imagesLoaded)
             Button("Save PNG…") { savePNG() }
                 .disabled(!imagesLoaded)
-            ShareLink(item: ShareCardImage(render: { [card, options, identity, images] in
-                ShareRenderer.png(card: card, options: options, identity: identity, images: images)
+            ShareLink(item: ShareCardImage(render: { [card, drawingOptions, identity, images] in
+                ShareRenderer.png(card: card, options: drawingOptions, identity: identity, images: images)
             }), preview: SharePreview(card.title)) {
                 Text("Share…")
             }
@@ -470,7 +530,7 @@ private struct SharePopover: View {
 
     @MainActor
     private func fullPNG() -> Data? {
-        ShareRenderer.png(card: card, options: options, identity: identity, images: images)
+        ShareRenderer.png(card: card, options: drawingOptions, identity: identity, images: images)
     }
 
     @MainActor

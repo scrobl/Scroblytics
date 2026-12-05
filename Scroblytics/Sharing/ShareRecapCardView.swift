@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The card for a period (a Timeline month): its totals, the top artist, album and track with their pictures, and the milestones
-/// reached. Same dark design as the others; everything it draws is handed in.
+/// reached. Same design as the others; everything it draws is handed in.
 struct ShareRecapCardView: View {
     let card: ShareCard
     let options: ShareOptions
@@ -13,7 +13,8 @@ struct ShareRecapCardView: View {
     private var size: CGSize { options.size.points }
     private var isWide: Bool { options.size == .wide }
     private let margin: CGFloat = 64
-    private var gold: Color { ShareCardStyle.gold }
+    @Environment(\.sharePalette) private var palette
+    private var gold: Color { palette.accent }
 
     /// The picture behind everything: the first pick that has one (the album, for a month).
     private var backgroundURL: String? {
@@ -32,7 +33,7 @@ struct ShareRecapCardView: View {
             .padding(margin)
         }
         .frame(width: size.width, height: size.height)
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, palette.colorScheme)
     }
 
     private var narrowBody: some View {
@@ -41,7 +42,7 @@ struct ShareRecapCardView: View {
             kickerRow
             Text(card.displayTitle(for: options))
                 .font(.system(size: 84, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
+                .foregroundStyle(palette.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
             ShareStatGrid(stats: card.visibleStats(for: options), columns: 4, valueSize: 40)
@@ -69,7 +70,7 @@ struct ShareRecapCardView: View {
                 kickerRow
                 Text(card.displayTitle(for: options))
                     .font(.system(size: 96, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.ink)
                     .lineLimit(2)
                     .minimumScaleFactor(0.5)
                 ShareStatGrid(stats: card.visibleStats(for: options), columns: 2, valueSize: 46)
@@ -88,7 +89,7 @@ struct ShareRecapCardView: View {
                 Spacer(minLength: 0)
                 Text(card.generatedAt.formatted(date: .abbreviated, time: .omitted))
                     .font(.system(size: 26, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.62))
+                    .foregroundStyle(palette.text(0.62))
                     .lineLimit(1)
             }
         }
@@ -101,16 +102,16 @@ struct ShareRecapCardView: View {
                     Image(nsImage: image).resizable().scaledToFill()
                 } else {
                     ZStack {
-                        Color.white.opacity(0.10)
+                        palette.fill(0.10)
                         Image(systemName: pick.role.contains("Artist") ? "person.fill" : "music.note")
                             .font(.system(size: side * 0.34))
-                            .foregroundStyle(Color.white.opacity(0.35))
+                            .foregroundStyle(palette.text(0.35))
                     }
                 }
             }
             .frame(width: side, height: side)
             .clipShape(RoundedRectangle(cornerRadius: side * 0.08, style: .continuous))
-            .shadow(color: .black.opacity(0.4), radius: 14, y: 6)
+            .shadow(color: palette.shadow(0.4), radius: 14, y: 6)
             VStack(alignment: .leading, spacing: 4) {
                 Text(pick.role.uppercased())
                     .font(.system(size: 20, weight: .semibold))
@@ -118,19 +119,19 @@ struct ShareRecapCardView: View {
                     .foregroundStyle(gold)
                 Text(pick.title)
                     .font(.system(size: 38, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.ink)
                     .lineLimit(2)
                     .minimumScaleFactor(0.6)
                 if let subtitle = pick.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.system(size: 28, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.65))
+                        .foregroundStyle(palette.text(0.65))
                         .lineLimit(1)
                 }
                 if options.showValues {
                     Text(pick.value)
                         .font(.system(size: 26, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(Color.white.opacity(0.8))
+                        .foregroundStyle(palette.text(0.8))
                 }
             }
             Spacer(minLength: 0)

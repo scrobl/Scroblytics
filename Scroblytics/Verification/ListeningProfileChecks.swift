@@ -124,6 +124,18 @@ enum ListeningProfileChecks {
         )
     }
 
+    /// The card of the made-up year, with its pictures, for the gallery of every share card.
+    @MainActor
+    static func galleryCard() -> (ShareCard, [String: NSImage])? {
+        let world = world()
+        var request = ListeningProfileEngine.Request(periodLabel: "2025", isAllTime: false, range: world.range)
+        request.compareRange = world.before
+        request.compareLabel = "2024"
+        guard let profile = ListeningProfileEngine.build(plays: world.plays, request: request, library: world.library) else { return nil }
+        let card = ShareCards.listeningProfile(profile, now: date(2026, 1, 1))
+        return (card, sampleImages(card))
+    }
+
     // MARK: - Checks
 
     @MainActor

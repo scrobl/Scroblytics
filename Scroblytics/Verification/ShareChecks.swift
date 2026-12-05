@@ -48,6 +48,15 @@ enum ShareChecks {
             Task { @MainActor in writeSnapshots(into: folder); exit(0) }
             return
         }
+        if let folder = env["SCROBLYTICS_SHARE_GALLERY"] {
+            // `SCROBLYTICS_SHARE_GALLERY_STYLE=light` or `light:#3388FF` (or `dark:#…`) draws every card that way.
+            if let wanted = env["SCROBLYTICS_SHARE_GALLERY_STYLE"] {
+                let parts = wanted.split(separator: ":").map(String.init)
+                ShareRenderer.styleOverride = ShareSettings.style(themeRaw: parts.first ?? "", accentHex: parts.count > 1 ? parts[1] : "")
+            }
+            Task { @MainActor in await ShareStyleChecks.writeGallery(into: folder); exit(0) }
+            return
+        }
         guard env["SCROBLYTICS_SHARE_CHECK"] != nil else { return }
         Task { @MainActor in
             var failures = 0
@@ -577,7 +586,7 @@ enum ShareChecks {
             var otherTier = milestoneCard
             otherTier.profile?.headlineTier = 100
             check("…and its colour follows it", ShareRenderer.png(card: otherTier, options: ShareOptions(), identity: .anonymous, images: [:]) != ShareRenderer.png(card: milestoneCard, options: ShareOptions(), identity: .anonymous, images: [:]))
-            check("the tier colours are the app's, gold for the prestige tiers", ShareCardStyle.milestoneColor(25_000) == ShareCardStyle.gold && ShareCardStyle.milestoneColor(100) == MilestoneFormatting.milestoneColor(100) && ShareCardStyle.milestoneColor(100) != ShareCardStyle.milestoneColor(1000))
+            check("the tier colours are the app's, the accent (gold unless changed) for the prestige tiers", SharePalette().milestoneColor(25_000) == SharePalette().accent && SharePalette().accentText == SharePalette.darkGold && SharePalette().milestoneColor(100) == MilestoneFormatting.milestoneColor(100) && SharePalette().milestoneColor(100) != SharePalette().milestoneColor(1000))
             let recapSwatch = NSImage(size: NSSize(width: 64, height: 64), flipped: false) { rect in NSColor.systemPurple.setFill(); rect.fill(); return true }
             for size in ShareSize.allCases {
                 var o = ShareOptions(); o.size = size
@@ -738,6 +747,9 @@ enum ShareChecks {
                 check("the leanings card loads the artwork its rows show", !leanings.images.isEmpty && !leanings.card.pictureURLs(for: leanings.card.defaultOptions).isEmpty, "\(leanings.images.count)")
                 check("its text lists the rows with their plays and days", ShareText.plain(leanings.card, options: leanings.card.defaultOptions).contains("plays on"))
             }
+
+            // MARK: Theme and accent
+            await ShareStyleChecks.run { check($0, $1, $2) }
 
             print(failures == 0 ? "ALL CHECKS PASSED" : "\(failures) CHECK(S) FAILED")
             exit(failures == 0 ? 0 : 1)
@@ -1339,7 +1351,7 @@ enum ShareChecks {
     }
 
     @MainActor
-    private static func writeSnapshots(into folder: String) {
+    static func writeSnapshots(into folder: String) {
         try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let compare = DateRange(from: Date(timeIntervalSince1970: 1_697_500_000), to: Date(timeIntervalSince1970: 1_728_000_000))
         let card = ShareCards.topChart(entries: sampleEntries(), entity: .album, metric: .scrobbles, periodLabel: "Year to date", compareRange: compare)

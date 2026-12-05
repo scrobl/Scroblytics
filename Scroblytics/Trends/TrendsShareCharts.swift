@@ -236,6 +236,8 @@ struct ShareLeaningsRows: View {
     let showsCounts: Bool
     let showsBars: Bool
 
+    @Environment(\.sharePalette) private var palette
+
     private var rowHeight: CGFloat {
         let count = max(items.count, 1)
         return max(34, min(96, (layout.logical.height - CGFloat(count - 1) * 8) / CGFloat(count)))
@@ -267,7 +269,7 @@ struct ShareLeaningsRows: View {
                 }
                 .padding(.horizontal, 8)
                 .frame(height: rowHeight)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(palette.fill(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -279,7 +281,7 @@ struct ShareLeaningsRows: View {
         if index < urls.count, let url = urls[index], let image = images[url] {
             Image(nsImage: image).resizable().scaledToFill().frame(width: side, height: side).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         } else {
-            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.10)).frame(width: side, height: side)
+            RoundedRectangle(cornerRadius: 6, style: .continuous).fill(palette.fill(0.10)).frame(width: side, height: side)
                 .overlay(Image(systemName: target == .artist ? "person.fill" : "music.note").foregroundStyle(.secondary))
         }
     }
@@ -293,6 +295,8 @@ struct SharePlacesView: View {
     let unit: TemperatureUnit
     let layout: ShareNativeLayout
     let options: ShareOptions
+
+    @Environment(\.sharePalette) private var palette
 
     private var trips: [TrendsStay] { Array(result.trips.prefix(options.number("rows", 3))) }
     private var rowCount: Int { trips.count + (options.flag("home", true) && result.home != nil ? 1 : 0) }
@@ -328,7 +332,7 @@ struct SharePlacesView: View {
         if options.flag("artists", true), !stay.topArtists.isEmpty { second.append(stay.topArtists.map(\.name).joined(separator: ", ")) }
         return HStack(alignment: .top, spacing: 10) {
             HStack(alignment: .top, spacing: 6) {
-                Circle().fill(stay.isHome ? Color.white.opacity(0.5) : result.tint(for: stay)).frame(width: 9, height: 9).padding(.top, 4)
+                Circle().fill(stay.isHome ? palette.fill(0.5) : result.tint(for: stay)).frame(width: 9, height: 9).padding(.top, 4)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(stay.isHome ? "\(stay.city) · home" : stay.city).font(AppTypography.metadata.weight(.semibold)).lineLimit(1)
                     Text(stay.isHome ? "everything else" : (stay.tripCount > 1 ? stay.summaryLine : TrendsShareCharts.dateRange(stay))).font(AppTypography.compactMetadata).foregroundStyle(.secondary).lineLimit(1)
@@ -343,6 +347,6 @@ struct SharePlacesView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: rowHeight)
-        .background((stay.isHome ? Color.white : result.tint(for: stay)).opacity(stay.isHome ? 0.06 : 0.16), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(stay.isHome ? palette.fill(0.06) : result.tint(for: stay).opacity(0.16), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }

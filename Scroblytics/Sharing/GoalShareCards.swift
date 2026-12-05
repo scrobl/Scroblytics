@@ -6,6 +6,8 @@ import SwiftUI
 /// plan would have you, the status in its colour, the figures, and the burn-down with its fill (and, from the goal's own page, the
 /// forecasts). An achieved goal is gold. Drawn for the card at its own size (`ShareNativeChart`).
 enum GoalShareCards {
+    static let kindID = "goal.burndown"
+
     /// nil when the goal has no tracks to speak of.
     static func card(
         goal: ListeningGoal, analysis a: GoalAnalysis, result: GoalResult?, calendar: Calendar = AppCalendars.listening, now: Date = Date()
@@ -47,7 +49,7 @@ enum GoalShareCards {
         )
         return ShareCard(
             title: goal.title, period: "\(GoalsView.dayLabel(goal.start)) – \(GoalsView.dayLabel(goal.deadline))", measure: goal.criteria.summary,
-            rows: [], valueLabel: "", hasMovement: false, generatedAt: now, kindID: "goal.burndown", native: native
+            rows: [], valueLabel: "", hasMovement: false, generatedAt: now, kindID: kindID, native: native
         )
     }
 
@@ -111,7 +113,7 @@ struct GoalShareModel: Sendable {
     let calendar: Calendar
 }
 
-/// The whole card, in the dark design of the other share cards with the goal card's own touches: a wash of the status colour, the
+/// The whole card, in the design of the other share cards with the goal card's own touches: a wash of the status colour, the
 /// bar and its tick, and (when achieved) a gold rim.
 struct GoalShareCardView: View {
     let card: ShareCard
@@ -122,16 +124,18 @@ struct GoalShareCardView: View {
     private var a: GoalAnalysis { model.analysis }
     private var status: GoalCardStatus { model.status }
     private var achieved: Bool { status.kind == .complete }
-    private var color: Color { achieved ? GoalCardStatus.gold : status.color }
+    private var color: Color { achieved ? palette.achievedGold : palette.readable(status.color, ratio: 3) }
+    private var barColor: Color { achieved ? palette.achievedGoldFill : color }
     private var size: CGSize { options.size.points }
     private var isWide: Bool { options.size == .wide }
     private let margin: CGFloat = 64
+    @Environment(\.sharePalette) private var palette
 
     var body: some View {
         ZStack {
             ShareCardBackground(size: size, imageURL: nil, images: [:])
             // A wash of the goal's colour from the top left, stronger for an achieved goal (as on its card in the app).
-            LinearGradient(colors: [color.opacity(achieved ? 0.34 : 0.18), .clear], startPoint: .topLeading, endPoint: UnitPoint(x: 0.7, y: 0.6))
+            LinearGradient(colors: [(achieved ? GoalCardStatus.gold : color).opacity(achieved ? 0.34 : 0.18), .clear], startPoint: .topLeading, endPoint: UnitPoint(x: 0.7, y: 0.6))
                 .frame(width: size.width, height: size.height)
             if achieved { rim }
             VStack(alignment: .leading, spacing: 0) {
@@ -142,7 +146,7 @@ struct GoalShareCardView: View {
         }
         .frame(width: size.width, height: size.height)
         .clipped()
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, palette.colorScheme)
     }
 
     /// The gold edge of an achieved goal: a thin rim with a glow just inside it.
@@ -200,7 +204,7 @@ struct GoalShareCardView: View {
             Spacer(minLength: 16)
             if options.showDate {
                 Text(card.generatedAt.formatted(date: .abbreviated, time: .omitted))
-                    .font(.system(size: 26, weight: .semibold)).foregroundStyle(Color.white.opacity(0.62)).lineLimit(1)
+                    .font(.system(size: 26, weight: .semibold)).foregroundStyle(palette.text(0.62)).lineLimit(1)
             }
         }
     }
@@ -216,10 +220,10 @@ struct GoalShareCardView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(card.displayTitle(for: options))
                 .font(.system(size: titleSize, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.5)
+                .foregroundStyle(palette.ink).lineLimit(2).minimumScaleFactor(0.5)
             if !subtitle.isEmpty {
                 Text(subtitle)
-                    .font(.system(size: 32, weight: .medium)).foregroundStyle(Color.white.opacity(0.68)).lineLimit(1).minimumScaleFactor(0.6)
+                    .font(.system(size: 32, weight: .medium)).foregroundStyle(palette.text(0.68)).lineLimit(1).minimumScaleFactor(0.6)
             }
         }
     }
@@ -230,10 +234,10 @@ struct GoalShareCardView: View {
             HStack(alignment: .firstTextBaseline, spacing: 18) {
                 Text("\(GoalCardStatus.percent(a))%")
                     .font(.system(size: percentSize, weight: .heavy, design: .rounded).monospacedDigit())
-                    .foregroundStyle(achieved ? GoalCardStatus.gold : .white)
+                    .foregroundStyle(achieved ? palette.achievedGold : palette.ink)
                     .lineLimit(1).minimumScaleFactor(0.6)
                 Text("\(a.heardNow.formatted()) of \(a.membersNow.formatted()) heard")
-                    .font(.system(size: 30, weight: .medium)).foregroundStyle(Color.white.opacity(0.7))
+                    .font(.system(size: 30, weight: .medium)).foregroundStyle(palette.text(0.7))
                     .lineLimit(1).minimumScaleFactor(0.6)
             }
             Label(status.headline, systemImage: status.symbol)
@@ -242,7 +246,7 @@ struct GoalShareCardView: View {
                 .padding(.horizontal, 20).padding(.vertical, 10)
                 .background(color.opacity(0.18), in: Capsule())
                 .lineLimit(1).minimumScaleFactor(0.6)
-            GoalProgressBar(heard: status.heardShare, plan: status.planShare, color: color, tickWidth: 6)
+            GoalProgressBar(heard: status.heardShare, plan: status.planShare, color: barColor, tickWidth: 6)
                 .frame(height: barHeight)
         }
     }
@@ -252,7 +256,7 @@ struct GoalShareCardView: View {
         let native = card.native
         if options.showsCaption, let native, !native.displayCaption(for: options).isEmpty {
             Text(native.displayCaption(for: options))
-                .font(.system(size: 28, weight: .medium)).foregroundStyle(Color.white.opacity(0.85))
+                .font(.system(size: 28, weight: .medium)).foregroundStyle(palette.text(0.85))
                 .lineLimit(3).minimumScaleFactor(0.7).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -265,12 +269,12 @@ struct GoalShareCardView: View {
             let logical = CGSize(width: inner.width / zoom, height: inner.height / zoom)
             let legend = options.flag("legend", true)
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color.white.opacity(0.06))
-                RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.10), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 24, style: .continuous).fill(palette.fill(0.06))
+                RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(palette.fill(0.10), lineWidth: 1)
                 GoalShareChartView(
                     analysis: a, forecasts: options.flag("forecasts", true) ? model.forecasts : [:], calendar: model.calendar,
                     showsPlan: options.flag("plan", true), showsBands: options.flag("bands", false), showsLegend: legend,
-                    achieved: achieved, tint: color, height: max(100, logical.height - (legend ? 34 : 4))
+                    achieved: achieved, tint: barColor, height: max(100, logical.height - (legend ? 34 : 4))
                 )
                 .frame(width: logical.width, height: logical.height, alignment: .topLeading)
                 .scaleEffect(zoom, anchor: .topLeading)
@@ -283,7 +287,7 @@ struct GoalShareCardView: View {
     }
 }
 
-/// The burn-down on a share card: light on dark, sized from the card, with the area under the line filled like the cards in the app.
+/// The burn-down on a share card: sized from the card, with the area under the line filled like the cards in the app.
 struct GoalShareChartView: View {
     let analysis: GoalAnalysis
     let forecasts: [GoalScenarioKind: GoalForecast]
@@ -296,11 +300,13 @@ struct GoalShareChartView: View {
     var tint: Color = .white
     let height: CGFloat
 
+    @Environment(\.sharePalette) private var palette
+
     private func date(_ day: Int) -> Date { calendar.date(byAdding: .day, value: day, to: analysis.startDay) ?? analysis.startDay }
     private var kinds: [GoalScenarioKind] { GoalScenarioKind.allCases.filter { forecasts[$0] != nil } }
-    /// Forecasts are blue, orange and green, so the goal's own line is white beside them, and in the goal's colour alone.
-    private var actualColor: Color { achieved ? GoalCardStatus.gold : (kinds.isEmpty ? tint : .white) }
-    private var muted: Color { .white.opacity(0.7) }
+    /// Forecasts are blue, orange and green, so the goal's own line is white (black on the light card) beside them, and in the goal's colour alone.
+    private var actualColor: Color { achieved ? palette.achievedGoldFill : (kinds.isEmpty ? tint : palette.ink) }
+    private var muted: Color { palette.text(0.7) }
 
     var body: some View {
         let a = analysis
@@ -311,7 +317,7 @@ struct GoalShareChartView: View {
                 if showsPlan {
                     ForEach(Array(a.plan.enumerated()), id: \.offset) { day, value in
                         LineMark(x: .value("Date", date(day)), y: .value("Tracks", value), series: .value("Series", "On target"))
-                            .foregroundStyle(Color.white.opacity(0.55))
+                            .foregroundStyle(palette.text(0.55))
                             .lineStyle(StrokeStyle(lineWidth: 2, dash: [6, 5]))
                     }
                 }
@@ -350,7 +356,7 @@ struct GoalShareChartView: View {
                 }
                 RuleMark(x: .value("Today", today))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
-                    .foregroundStyle(Color.white.opacity(0.5))
+                    .foregroundStyle(palette.text(0.5))
                     .annotation(position: .top, alignment: .leading, spacing: 2) {
                         Text(a.daysUntilStart > 0 ? "Start" : "Today").font(.caption).foregroundStyle(muted)
                     }
@@ -364,13 +370,13 @@ struct GoalShareChartView: View {
             .chartYScale(domain: 0...yMax)
             .chartXAxis {
                 AxisMarks { _ in
-                    AxisGridLine().foregroundStyle(Color.white.opacity(0.10))
+                    AxisGridLine().foregroundStyle(palette.fill(0.10))
                     AxisValueLabel().foregroundStyle(muted)
                 }
             }
             .chartYAxis {
                 AxisMarks(position: .trailing) { _ in
-                    AxisGridLine().foregroundStyle(Color.white.opacity(0.14))
+                    AxisGridLine().foregroundStyle(palette.fill(0.14))
                     AxisValueLabel().foregroundStyle(muted)
                 }
             }
@@ -379,7 +385,7 @@ struct GoalShareChartView: View {
             if showsLegend {
                 TagFlowLayout(spacing: 14) {
                     legendItem("Actual", actualColor)
-                    if showsPlan { legendItem("On target", Color.white.opacity(0.55)) }
+                    if showsPlan { legendItem("On target", palette.text(0.55)) }
                     ForEach(kinds) { legendItem($0.label, GoalSeries(kind: $0).color) }
                 }
             }

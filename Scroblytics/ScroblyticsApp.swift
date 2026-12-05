@@ -518,7 +518,7 @@ enum SettingsTab: String {
     static let storageKey = "settings.selectedTab"
 }
 
-/// Settings › General › Sharing: what a shared card says about you, by default nothing.
+/// Settings › General › Sharing: how shared cards look, and what they say about you (by default nothing).
 struct SharingSettingsSection: View {
     @AppStorage(ShareSettings.showsNameKey) private var showsName = false
     @AppStorage(ShareSettings.showsAvatarKey) private var showsAvatar = false
@@ -527,6 +527,10 @@ struct SharingSettingsSection: View {
 
     var body: some View {
         Section("Sharing") {
+            ShareStyleControls()
+            Text("The look of every card you share. The accent colours headings and highlights; colours that mean something, such as a rise, a fall or a goal’s status, stay as they are. A colour too faint to read on the chosen theme is darkened or lightened on the card.")
+                .font(AppTypography.supporting)
+                .foregroundStyle(.secondary)
             Toggle("Show my Last.fm name on shared cards", isOn: $showsName)
             Toggle("Include my Last.fm profile picture with my name", isOn: $showsAvatar)
                 .disabled(!showsName)

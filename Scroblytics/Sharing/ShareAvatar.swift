@@ -79,6 +79,8 @@ struct ShareAvatarView: View {
     let data: Data
     var size: CGFloat
 
+    @Environment(\.sharePalette) private var palette
+
     var body: some View {
         if let image = NSImage(data: data) {
             Image(nsImage: image)
@@ -86,7 +88,7 @@ struct ShareAvatarView: View {
                 .scaledToFill()
                 .frame(width: size, height: size)
                 .clipShape(Circle())
-                .overlay { Circle().stroke(Color.white.opacity(0.28), lineWidth: max(1, size / 24)) }
+                .overlay { Circle().stroke(palette.fill(0.28), lineWidth: max(1, size / 24)) }
         }
     }
 }

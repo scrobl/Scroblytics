@@ -496,6 +496,9 @@ private struct SharePopover: View {
                 .disabled(accountName == nil || !showsName)
                 .padding(.leading, 18)
             Toggle("Show “Scroblytics” on the card", isOn: $showsFooter)
+            if card.kindID == ListeningProfileCard.kindID {
+                Toggle("Show the Last.fm logo in the upper right", isOn: flagBinding(ListeningProfileCard.cornerLogoID, false))
+            }
         }
         .toggleStyle(.checkbox)
         .font(AppTypography.supporting)

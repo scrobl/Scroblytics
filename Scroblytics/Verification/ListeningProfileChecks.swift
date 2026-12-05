@@ -238,8 +238,57 @@ enum ListeningProfileChecks {
         check("decade labels run ≤60s, 70s … 20s", (0..<TrendsDecadeRiver.decades.count).map(ListeningProfileEngine.decadeShortLabel) == ["≤60s", "70s", "80s", "90s", "00s", "10s", "20s"])
         check("the summary line copes with whatever is known", ListeningProfileEngine.sentence(genres: [], decade: 0) == "Music from before 1970 played most." && ListeningProfileEngine.sentence(genres: ["pop"], decade: nil) == "Mostly pop." && ListeningProfileEngine.sentence(genres: [], decade: nil).isEmpty)
 
+        discoveryChecks(world, profile, allTime: bare, checkDetail)
         cardChecks(profile, bare: bare, check)
         timeChecks(world, byPlays: profile, check)
+    }
+
+    /// First listens and new artists against a plain pass over the plays.
+    @MainActor
+    private static func discoveryChecks(_ world: World, _ profile: ListeningProfile, allTime: ListeningProfile?, _ check: (String, Bool, String) -> Void) {
+        guard let found = profile.discovery else { check("a profile with plays has a discovery section", false, ""); return }
+        var firstTrack: [String: Date] = [:], firstArtist: [String: Date] = [:]
+        for play in world.plays {
+            let track = play.artistName + "|" + play.trackName
+            firstTrack[track] = min(firstTrack[track] ?? play.playedAt, play.playedAt)
+            firstArtist[play.artistName] = min(firstArtist[play.artistName] ?? play.playedAt, play.playedAt)
+        }
+        let inRange = world.plays.filter { $0.playedAt >= world.range.from && $0.playedAt <= world.range.to }
+        let new = firstTrack.values.filter { $0 >= world.range.from && $0 <= world.range.to }.count
+        check("first listens are the tracks first ever played in the period (\(new)); the rest are repeats", found.new == new && found.repeats == inRange.count - new, "\(found.new) \(found.repeats)")
+        let barred = found.slices.reduce(0) { $0 + $1.total }
+        check("the bars add up to the same, a bar a week over a year", barred == inRange.count && found.sliceSpan == "week" && found.slices.count >= 52 && found.slices.count <= 54, "\(found.slices.count) \(found.sliceSpan)")
+        let newNames = Set(inRange.map(\.artistName)).filter { (firstArtist[$0] ?? .distantPast) >= world.range.from }
+        var counts: [String: Int] = [:]
+        for play in inRange where newNames.contains(play.artistName) { counts[play.artistName, default: 0] += 1 }
+        let ordered = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(5)
+        let names: [String] = found.finds.map(\.artist.name)
+        let plays: [Int] = found.finds.map(\.artist.plays)
+        check("the new artists are the ones the totals count (\(newNames.count)), and the five played most are listed", found.newArtists == newNames.count && profile.newArtists == newNames.count && names == ordered.map(\.key) && plays == ordered.map(\.value), "\(names) \(plays)")
+        let dates = found.finds.allSatisfy { $0.firstHeard == firstArtist[$0.artist.name] }
+        check("each with the day it was first played", dates, "")
+        let began = world.plays[0].playedAt
+        var best: (index: Int, share: Double)?
+        for (index, slice) in found.slices.enumerated() {
+            guard slice.total >= 20, slice.new > 0, slice.start >= began.addingTimeInterval(365 * 86400) else { continue }
+            let share = Double(slice.new) / Double(slice.total)
+            if best == nil || share > best!.share { best = (index, share) }
+        }
+        check("the most new music is the bar with the highest share of first listens", found.peak.map { Double(found.slices[$0].new) / Double(found.slices[$0].total) } == best?.share, "\(String(describing: found.peak))")
+        let everything = allTime?.discovery
+        check("All time counts every track once as new and lists no new artists", everything?.new == firstTrack.count && everything?.finds.isEmpty == true && everything?.newArtists == 0, "\(String(describing: everything?.new))")
+
+        // Twelve years of one play a day: months are put together so that the bars still fit.
+        let long: [ScrobbleSnapshot] = (0..<4380).map { day in
+            ScrobbleSnapshot(artistName: "Artist A", albumName: "", trackName: "Song \(day / 30)", imageURL: nil, playedAt: date(2013, 1, 1).addingTimeInterval(Double(day) * 86400 + 43_200))
+        }
+        let request = ListeningProfileEngine.Request(periodLabel: "All time", isAllTime: true, range: DateRange(from: .distantPast, to: date(2030, 1, 1)), now: date(2025, 1, 1))
+        let years = ListeningProfileEngine.build(plays: long, request: request, library: ListeningProfileEngine.Library())?.discovery
+        check("a long history is drawn in at most 60 bars, starting where it starts and ending today", years.map { $0.slices.count <= 60 && $0.slices.count > 30 && $0.sliceSpan.hasSuffix(" months") && $0.slices[0].total > 0 && $0.slices.reduce(0) { $0 + $1.total } == 4380 && $0.spansYears } == true, "\(years?.slices.count ?? -1) \(years?.sliceSpan ?? "")")
+        let card = ShareCards.listeningProfile(profile, now: date(2026, 1, 1))
+        let lines = card.native?.lines(for: card.defaultOptions) ?? []
+        check("the text says the share of first listens and names the new artists", lines.contains { $0.hasPrefix("Discoverer: ") && $0.contains("first listen") } && (names.isEmpty || lines.contains { $0.contains("heard for the first time") && $0.contains(names[0]) }), "")
+        check("a share too small to round to 1% says so", ListeningProfileCard.shareText(0.001) == "<1%" && ListeningProfileCard.shareText(0) == "0%" && ListeningProfileCard.shareText(0.234) == "23%", "")
     }
 
     /// The same world ranked by time listened. Every track but the autumn one has a length, and the long ones belong to artists who are
@@ -321,8 +370,8 @@ enum ListeningProfileChecks {
         let card = ShareCards.listeningProfile(profile, now: date(2026, 1, 1))
         let options = card.defaultOptions
         let toggles = card.native?.controls.filter { if case .toggle = $0.kind { true } else { false } }.map(\.id) ?? []
-        check("every section has its switch, in the card's order", Array(toggles.prefix(10)) == ListeningProfileCard.Section.allCases.map(\.id))
-        check("the extra totals are offered and start off (no streak to offer)", Array(toggles.dropFirst(10)) == ["more.time", "compare", "more.newArtists", "more.tracks"] && ListeningProfileCard.tiles(profile, options).map(\.label) == ["Scrobbles", "Artists", "Albums", "Per day"])
+        check("every section has its switch, in the card's order", Array(toggles.prefix(ListeningProfileCard.Section.allCases.count)) == ListeningProfileCard.Section.allCases.map(\.id))
+        check("the extra totals are offered and start off (no streak to offer)", Array(toggles.dropFirst(ListeningProfileCard.Section.allCases.count)) == ["more.time", "compare", "more.newArtists", "more.tracks"] && ListeningProfileCard.tiles(profile, options).map(\.label) == ["Scrobbles", "Artists", "Albums", "Per day"])
         check("the subtitle says since when, though no comparison is switched on", card.displaySubtitle(for: options).hasPrefix("Scrobbling since "))
         let bareIDs = bare.map { ListeningProfileCard.controls($0).map(\.id) } ?? []
         check("sections with nothing to show are not offered", !bareIDs.isEmpty && ![ListeningProfileCard.Section.genres, .decades, .countries, .weather].map(\.id).contains(where: bareIDs.contains) && !bareIDs.contains(ListeningProfileCard.weatherChoiceID) && !bareIDs.contains("compare") && !bareIDs.contains("more.time") && !bareIDs.contains("more.newArtists"))
@@ -359,7 +408,7 @@ enum ListeningProfileChecks {
             ShareRenderer.png(card: card, options: options, identity: identity, images: images).flatMap { NSBitmapImageRep(data: $0) }
         }
         let full = render(options)
-        check("the card is 1080 wide at 2x, taller than it is wide with every section (\(full?.pixelsWide ?? 0) × \(full?.pixelsHigh ?? 0))", full?.pixelsWide == 2160 && (full?.pixelsHigh ?? 0) > 4000 && (full?.pixelsHigh ?? 0) < 7000)
+        check("the card is 1080 wide at 2x, taller than it is wide with every section (\(full?.pixelsWide ?? 0) × \(full?.pixelsHigh ?? 0))", full?.pixelsWide == 2160 && (full?.pixelsHigh ?? 0) > 4000 && (full?.pixelsHigh ?? 0) < 8000)
         check("it is not blank", full.map { ShareChecks.luminanceSpread($0) > 0.05 } == true)
         var short = options
         short.flags[ListeningProfileCard.Section.seasons.id] = false
@@ -389,6 +438,28 @@ enum ListeningProfileChecks {
         check("the seasons' choice changes the picture", png(options, .anonymous) != png(most, .anonymous))
         var uncaptioned = options
         uncaptioned.flags["caption"] = false
+        var cornered = options
+        cornered.flags[ListeningProfileCard.cornerLogoID] = true
+        check("the corner logo is off unless switched on, follows the chosen mark, and is the red circle where that is None",
+              ListeningProfileCard.cornerLogo(options, .anonymous) == nil
+                  && LastfmLogoStyle.allCases.allSatisfy { ListeningProfileCard.cornerLogo(cornered, ShareIdentity(logo: $0)) == ($0 == .none ? .circle : $0) })
+        check("switched on, the logo is drawn, each mark its own way",
+              png(cornered, .anonymous) != png(options, .anonymous) && png(cornered, ShareIdentity(logo: .circle)) != png(cornered, ShareIdentity(logo: .wordmark)))
+        check("and the card keeps its height", render(cornered)?.pixelsHigh == full?.pixelsHigh)
+        let layouts = (1...6).map { ListeningProfileCard.weatherLayout($0, width: 960, gap: 18) }
+        check("the weather covers sit in one row, or two rows of three when all six have an album",
+              layouts.map { $0.rows.map(\.count) } == [[1], [2], [3], [4], [5], [3, 3]])
+        let fills = [4, 5].allSatisfy { count -> Bool in
+            let drawn: CGFloat = layouts[count - 1].side * CGFloat(count) + CGFloat(18 * (count - 1))
+            return abs(drawn - 960) < 0.01
+        }
+        let keeps = [1, 2, 3, 6].allSatisfy { count -> Bool in layouts[count - 1].side == layouts[3].side }
+        check("four and five fill the card; one to three and six keep the size of a row of four", fills && keeps)
+        let tileRows = (0...9).map { ListeningProfileCard.tileRows($0).map(\.count) }
+        check("the figure tiles fill even rows of up to four, however many are switched on",
+              tileRows == [[], [1], [2], [3], [4], [3, 2], [3, 3], [4, 3], [4, 4], [3, 3, 3]])
+        let tileOrder = (1...9).allSatisfy { count -> Bool in ListeningProfileCard.tileRows(count).flatMap { Array($0) } == Array(0..<count) }
+        check("every tile is placed once, in order", tileOrder)
         check("the summary line can be left off or retyped", png(options, .anonymous) != png(uncaptioned, .anonymous) && { var typed = options; typed.customCaption = "My own words"; return png(typed, .anonymous) != png(options, .anonymous) }())
     }
 
@@ -487,6 +558,10 @@ enum ListeningProfileChecks {
                 "genres": profile.genres.map { [$0.label, $0.percent] as [Any] }, "decades": profile.decades.map { [$0.label, $0.percent] as [Any] },
                 "countryCount": profile.countryCount, "countries": profile.countries.map { [$0.code, $0.percent] as [Any] },
                 "hours": profile.hours, "hemisphere": "\(hemisphere)", "adjust": adjust,
+                "discovery": profile.discovery.map { d in
+                    ["new": d.new, "repeats": d.repeats, "bars": d.slices.count, "span": d.sliceSpan, "newArtists": d.newArtists,
+                     "peak": ListeningProfileCard.peakLine(d) ?? "", "finds": d.finds.map { [$0.artist.name, $0.artist.plays, Int($0.firstHeard.timeIntervalSince1970)] as [Any] }] as [String: Any]
+                } ?? [:],
                 "seasons": profile.seasons.map { ["season": $0.season.label, "percent": $0.percent, "usual": pick($0.usual), "most": pick($0.most)] as [String: Any] },
                 "weather": profile.weather.map { ["choice": $0.choice, "usual": pick($0.usual), "most": pick($0.most)] as [String: Any] },
             ]

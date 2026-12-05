@@ -16,7 +16,7 @@ enum ListeningProfileCard {
 
     /// The parts of the card, in the order they stand; each is on until switched off.
     enum Section: String, CaseIterable {
-        case totals, artists, albums, genres, decades, countries, hours, seasons, weather, song
+        case totals, artists, albums, genres, decades, countries, hours, discovery, seasons, weather, song
 
         var id: String { "show.\(rawValue)" }
         var label: String {
@@ -28,6 +28,7 @@ enum ListeningProfileCard {
             case .decades: "Decades"
             case .countries: "Countries"
             case .hours: "When I listen"
+            case .discovery: "Discovery"
             case .seasons: "Seasons"
             case .weather: "Weather"
             case .song: "Most played song"
@@ -53,6 +54,7 @@ enum ListeningProfileCard {
         case .decades: !profile.decades.isEmpty
         case .countries: !profile.countries.isEmpty
         case .hours: profile.hours.contains { $0 > 0 }
+        case .discovery: profile.discovery != nil
         case .seasons: !profile.seasons.isEmpty
         case .weather: !profile.weather.isEmpty
         case .song: profile.topSong != nil
@@ -129,6 +131,19 @@ enum ListeningProfileCard {
         return tiles + Extra.allCases.compactMap { options.flag($0.id, false) ? extraStat($0, profile) : nil }
     }
 
+    /// Which figure tiles share a row: as few rows of up to four as will hold them, as even as possible with the fuller rows first. Each row
+    /// is stretched across the card, so both edges line up whatever is switched on.
+    static func tileRows(_ count: Int) -> [Range<Int>] {
+        guard count > 0 else { return [] }
+        let rows = (count + 3) / 4
+        var start = 0
+        return (0..<rows).map { row in
+            let size = count / rows + (row < count % rows ? 1 : 0)
+            defer { start += size }
+            return start..<(start + size)
+        }
+    }
+
     static func weatherSymbol(_ choice: String) -> String {
         switch choice {
         case "Rain": "cloud.rain.fill"
@@ -140,17 +155,68 @@ enum ListeningProfileCard {
         }
     }
 
+    /// How the weather covers are set out, so that the section is symmetrical however many weathers have an album: four or five in one row
+    /// across the card; fewer at the size of a row of four, centred; six as two centred rows of three at that size.
+    static func weatherLayout(_ count: Int, width: CGFloat, gap: CGFloat) -> (rows: [Range<Int>], side: CGFloat) {
+        let perRow = count > 5 ? 3 : max(1, count)
+        let columns: CGFloat = count == 5 ? 5 : 4
+        let rows = stride(from: 0, to: count, by: perRow).map { $0..<min($0 + perRow, count) }
+        return (rows, (width - gap * (columns - 1)) / columns)
+    }
+
+    /// "23%", or "<1%" for a little that would round to nothing.
+    static func shareText(_ share: Double) -> String {
+        share > 0 && share < 0.005 ? "<1%" : "\(Int((share * 100).rounded()))%"
+    }
+
+    static func discoveryLine(_ discovery: ListeningProfile.Discovery) -> String {
+        "\(shareText(discovery.newShare)) of plays were a first listen (\(discovery.new.formatted()) of \((discovery.new + discovery.repeats).formatted()))"
+    }
+
+    /// "Most new music: week of Mar 3 (41%)".
+    static func peakLine(_ discovery: ListeningProfile.Discovery) -> String? {
+        guard let index = discovery.peak, discovery.slices.indices.contains(index) else { return nil }
+        let slice = discovery.slices[index]
+        let day = discovery.spansYears ? slice.start.formatted(.dateTime.month(.abbreviated).day().year()) : slice.start.formatted(.dateTime.month(.abbreviated).day())
+        let when = switch discovery.sliceSpan {
+        case "day": day
+        case "week": "week of \(day)"
+        case "month": slice.start.formatted(.dateTime.month(.wide).year())
+        default: "\(discovery.sliceSpan) from \(day)"
+        }
+        return "Most new music: \(when) (\(shareText(Double(slice.new) / Double(max(1, slice.total)))) first listens)"
+    }
+
+    static func newArtistsLine(_ count: Int) -> String {
+        count == 1 ? "1 artist heard for the first time" : "\(count.formatted()) artists heard for the first time"
+    }
+
+    static func firstHeard(_ date: Date, spansYears: Bool) -> String {
+        "first heard \(spansYears ? date.formatted(.dateTime.month(.abbreviated).year()) : date.formatted(.dateTime.month(.abbreviated).day()))"
+    }
+
     static func countriesTitle(_ count: Int) -> String { count == 1 ? "From 1 country" : "From \(count.formatted()) countries" }
 
     static func topTenLine(_ percent: Int, byTime: Bool) -> String {
         "My top 10 artists are \(percent)% of \(byTime ? "my listening time" : "everything I play")."
     }
 
+    /// The switch for a Last.fm mark in the card's upper right corner; off unless turned on.
+    static let cornerLogoID = "logo.corner"
+
+    /// The mark drawn in the corner, if any: the one chosen in Settings › General › Sharing, or the red circle where that choice is "None",
+    /// since the corner was asked for.
+    static func cornerLogo(_ options: ShareOptions, _ identity: ShareIdentity) -> LastfmLogoStyle? {
+        guard options.flag(cornerLogoID, false) else { return nil }
+        return identity.logo == .none ? .circle : identity.logo
+    }
+
     static func since(_ date: Date) -> String { "Scrobbling since \(date.formatted(.dateTime.month(.abbreviated).year()))" }
 
     static func footnote(_ profile: ListeningProfile) -> String? {
         var notes: [String] = []
-        if profile.ranksByTime { notes.append("Artists, albums, the top song and countries are ranked by time listened, from the track lengths known; the rest counts plays.") }
+        if profile.ranksByTime { notes.append("Artists, albums, the top song, countries and new finds are ranked by time listened, from the track lengths known; the rest counts plays.") }
+        if profile.discovery != nil { notes.append("A first listen is the first time a track was ever played.") }
         if !profile.seasons.isEmpty || !profile.weather.isEmpty {
             notes.append("“× usual”: the album played furthest above its usual share in that season or weather (\(TrendsLeaningsEngine.minimumPlays)+ plays, \(TrendsLeaningsEngine.minimumInWeather)+ of them there, on \(TrendsLeaningsEngine.minimumDays)+ days).")
             if !profile.weather.isEmpty, profile.weatherAllowsForSeason { notes.append("Weather is compared with the same time of year.") }
@@ -189,6 +255,13 @@ enum ListeningProfileCard {
         if on(.decades) { lines.append("Decades: " + profile.decades.map { "\($0.label) \($0.percent)%" }.joined(separator: ", ")) }
         if on(.countries) { lines.append("\(countriesTitle(profile.countryCount)): " + profile.countries.map { "\($0.name) \($0.percent)%" }.joined(separator: ", ")) }
         if on(.hours), let hour = profile.busiestHour { lines.append("Busiest hour: \(QueryPlayFilter.hourLabel(hour))") }
+        if on(.discovery), let discovery = profile.discovery {
+            lines.append("Discoverer: " + discoveryLine(discovery))
+            if let peak = peakLine(discovery) { lines.append(peak) }
+            if !discovery.finds.isEmpty {
+                lines.append("\(newArtistsLine(discovery.newArtists)), most played: " + discovery.finds.map { "\($0.artist.name) (\(figure($0.artist)))" }.joined(separator: ", "))
+            }
+        }
         if on(.seasons) {
             lines += seasonPicks(profile, options).map { "\($0.row.season.label): \($0.pick.album) — \($0.pick.artist) (\(value($0.pick)))" }
         }
@@ -204,6 +277,7 @@ enum ListeningProfileCard {
         var urls: [String?] = []
         if shows(.artists, profile, options) { urls += profile.topArtists.map(\.imageURL) }
         if shows(.albums, profile, options) { urls += profile.topAlbums.map(\.imageURL) }
+        if shows(.discovery, profile, options) { urls += profile.discovery?.finds.map(\.artist.imageURL) ?? [] }
         if shows(.seasons, profile, options) { urls += seasonPicks(profile, options).map(\.pick.imageURL) }
         if shows(.weather, profile, options) { urls += weatherPicks(profile, options).map(\.pick.imageURL) }
         if shows(.song, profile, options) { urls.append(profile.topSong?.imageURL) }
@@ -213,6 +287,7 @@ enum ListeningProfileCard {
     /// Every picture any choice could draw, loaded before the card is shown.
     static func allImageURLs(_ profile: ListeningProfile) -> [String?] {
         var urls: [String?] = profile.topArtists.map(\.imageURL) + profile.topAlbums.map(\.imageURL) + [profile.topSong?.imageURL]
+        urls += profile.discovery?.finds.map(\.artist.imageURL) ?? []
         urls += profile.seasons.flatMap { [$0.usual?.imageURL, $0.most?.imageURL] }
         urls += profile.weather.flatMap { [$0.usual?.imageURL, $0.most?.imageURL] }
         return urls
@@ -271,6 +346,7 @@ struct ListeningProfileCardView: View {
             if shows(.albums) { topAlbums }
             pair(shows(.genres), { genres($0) }, shows(.decades), { decades($0) })
             pair(shows(.countries), { _ in countries }, shows(.hours), { hours($0) })
+            if shows(.discovery), let found = profile.discovery { discovery(found) }
             if shows(.seasons) { seasons }
             if shows(.weather) { weather }
             if shows(.song), let song = profile.topSong { topSong(song) }
@@ -317,29 +393,29 @@ struct ListeningProfileCardView: View {
 
     // MARK: Header
 
+    private var cornerLogo: LastfmLogoStyle? { ListeningProfileCard.cornerLogo(options, identity) }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("LISTENING PROFILE · \(profile.periodLabel.uppercased())")
-                    .font(.system(size: 24, weight: .bold)).tracking(4).foregroundStyle(gold).lineLimit(1).minimumScaleFactor(0.6)
-                Spacer(minLength: 16)
-                if options.showDate {
-                    Text(card.generatedAt.formatted(date: .abbreviated, time: .omitted)).font(.system(size: 24, weight: .medium)).foregroundStyle(dim)
-                }
-            }
-            HStack(spacing: 24) {
-                if name != nil { portrait }
-                VStack(alignment: .leading, spacing: 2) {
-                    let typed = options.customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                    Text(typed.isEmpty ? name ?? card.title : typed)
-                        .font(.system(size: 66, weight: .heavy, design: .rounded)).foregroundStyle(palette.ink).lineLimit(1).minimumScaleFactor(0.5)
-                    let subtitle = card.displaySubtitle(for: options)
-                    if !subtitle.isEmpty {
-                        Text(subtitle).font(.system(size: 27, weight: .medium)).foregroundStyle(dim).lineLimit(1).minimumScaleFactor(0.6)
+            HStack(alignment: .top, spacing: 28) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("LISTENING PROFILE · \(profile.periodLabel.uppercased())")
+                            .font(.system(size: 24, weight: .bold)).tracking(4).foregroundStyle(gold).lineLimit(1).minimumScaleFactor(0.6)
+                        Spacer(minLength: 16)
+                        if options.showDate, cornerLogo == nil { date }
                     }
+                    nameRow.padding(.top, 20)
+                }
+                // With a mark in the corner, the date moves under it.
+                if let style = cornerLogo {
+                    VStack(alignment: .trailing, spacing: 16) {
+                        LastfmMark(size: style == .wordmark ? 56 : 88, style: style)
+                        if options.showDate { date }
+                    }
+                    .fixedSize()
                 }
             }
-            .padding(.top, 20)
             if options.showsCaption, let sentence = card.native?.displayCaption(for: options), !sentence.isEmpty {
                 Text(sentence)
                     .font(.system(size: 33, weight: .semibold, design: .rounded)).foregroundStyle(palette.ink)
@@ -349,12 +425,32 @@ struct ListeningProfileCardView: View {
         }
     }
 
-    /// The profile picture when it is included, otherwise the Last.fm mark (or the name's first letter with the mark switched off).
+    private var date: some View {
+        Text(card.generatedAt.formatted(date: .abbreviated, time: .omitted)).font(.system(size: 24, weight: .medium)).foregroundStyle(dim)
+    }
+
+    private var nameRow: some View {
+        HStack(spacing: 24) {
+            if name != nil { portrait }
+            VStack(alignment: .leading, spacing: 2) {
+                let typed = options.customTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                Text(typed.isEmpty ? name ?? card.title : typed)
+                    .font(.system(size: 66, weight: .heavy, design: .rounded)).foregroundStyle(palette.ink).lineLimit(1).minimumScaleFactor(0.5)
+                let subtitle = card.displaySubtitle(for: options)
+                if !subtitle.isEmpty {
+                    Text(subtitle).font(.system(size: 27, weight: .medium)).foregroundStyle(dim).lineLimit(1).minimumScaleFactor(0.6)
+                }
+            }
+        }
+    }
+
+    /// The profile picture when it is included, otherwise the Last.fm mark, or the name's first letter when the mark is switched off or is
+    /// already in the corner.
     @ViewBuilder
     private var portrait: some View {
         if let avatar = identity.avatar {
             ShareAvatarView(data: avatar, size: 100)
-        } else if identity.logo != .none {
+        } else if identity.logo != .none, cornerLogo == nil {
             LastfmMark(size: 100, style: .circle)
         } else {
             Text(String((name ?? "").prefix(1)).uppercased())
@@ -408,12 +504,11 @@ struct ListeningProfileCardView: View {
     }
 
     private func tiles(_ figures: [ShareStat]) -> some View {
-        let perRow = 4
-        let side = (inner - 14 * CGFloat(perRow - 1)) / CGFloat(perRow)
-        return VStack(alignment: .leading, spacing: 14) {
-            ForEach(Array(stride(from: 0, to: figures.count, by: perRow)), id: \.self) { start in
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(ListeningProfileCard.tileRows(figures.count), id: \.lowerBound) { row in
+                let side = (inner - 14 * CGFloat(row.count - 1)) / CGFloat(row.count)
                 HStack(spacing: 14) {
-                    ForEach(Array(figures[start..<min(start + perRow, figures.count)].enumerated()), id: \.offset) { _, stat in
+                    ForEach(Array(figures[row].enumerated()), id: \.offset) { _, stat in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(stat.label.uppercased()).font(.system(size: 17, weight: .semibold)).tracking(1.4).foregroundStyle(dim).lineLimit(1).minimumScaleFactor(0.6)
                             Text(stat.value).font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(palette.ink).lineLimit(1).minimumScaleFactor(0.5)
@@ -534,10 +629,106 @@ struct ListeningProfileCardView: View {
         }
     }
 
+    // MARK: Discovery
+
+    private func discovery(_ found: ListeningProfile.Discovery) -> some View {
+        let ring: CGFloat = 196
+        let spacing: CGFloat = 36
+        return section("Discoverer") {
+            VStack(alignment: .leading, spacing: 26) {
+                HStack(spacing: spacing) {
+                    discoveryRing(found.newShare, side: ring)
+                    waveform(found, width: inner - ring - spacing, height: ring)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("First listens above the line, repeats below, each to its own scale · one bar per \(found.sliceSpan)").font(.system(size: 21)).foregroundStyle(dim)
+                    if let peak = ListeningProfileCard.peakLine(found) {
+                        Text(peak).font(.system(size: 23, weight: .semibold)).foregroundStyle(palette.ink)
+                    }
+                }
+                .lineLimit(1).minimumScaleFactor(0.7)
+                if !found.finds.isEmpty { newFinds(found).padding(.top, 8) }
+            }
+        }
+    }
+
+    private func discoveryRing(_ share: Double, side: CGFloat) -> some View {
+        let line: CGFloat = 22
+        return ZStack {
+            Circle().stroke(palette.fill(0.10), lineWidth: line)
+            Circle().trim(from: 0, to: max(0.004, min(1, share)))
+                .stroke(palette.accentFill, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            VStack(spacing: 0) {
+                Text(ListeningProfileCard.shareText(share)).font(.system(size: 50, weight: .heavy, design: .rounded).monospacedDigit()).foregroundStyle(palette.ink)
+                Text("NEW TO ME").font(.system(size: 15, weight: .bold)).tracking(2).foregroundStyle(dim)
+            }
+        }
+        .padding(line / 2)
+        .frame(width: side, height: side)
+    }
+
+    /// A sound wave of the period: each bar's first listens rise from the line and its repeats hang below it. Each half has its own scale,
+    /// because first listens are usually a small part of the plays and would barely show on the repeats' scale; the ring gives the share.
+    private func waveform(_ found: ListeningProfile.Discovery, width: CGFloat, height: CGFloat) -> some View {
+        let tallestNew = found.slices.map(\.new).max() ?? 0
+        let tallestRepeat = found.slices.map(\.repeats).max() ?? 0
+        let split: CGFloat = 4
+        let half = (height - split) / 2
+        let count = CGFloat(max(1, found.slices.count))
+        let gap: CGFloat = count > 40 ? 3 : 5
+        let bar = min(40, (width - gap * (count - 1)) / count)
+        let radius = min(5, bar / 2)
+        return HStack(alignment: .top, spacing: gap) {
+            ForEach(Array(found.slices.enumerated()), id: \.offset) { index, slice in
+                VStack(spacing: split) {
+                    UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius)
+                        .fill(index == found.peak ? AnyShapeStyle(palette.ink) : AnyShapeStyle(palette.accentFill))
+                        .frame(height: slice.new > 0 ? max(3, half * CGFloat(slice.new) / CGFloat(max(1, tallestNew))) : 0)
+                        .frame(height: half, alignment: .bottom)
+                    UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius)
+                        .fill(palette.text(0.24))
+                        .frame(height: slice.repeats > 0 ? max(3, half * CGFloat(slice.repeats) / CGFloat(max(1, tallestRepeat))) : 0)
+                        .frame(height: half, alignment: .top)
+                }
+                .frame(width: bar)
+                .background {
+                    // The bar with the most new music stands in a faint column of its own.
+                    if index == found.peak { RoundedRectangle(cornerRadius: radius + 2).fill(palette.fill(0.14)).padding(.horizontal, -2).padding(.vertical, -6) }
+                }
+            }
+        }
+        .frame(width: width, height: height)
+    }
+
+    private func newFinds(_ found: ListeningProfile.Discovery) -> some View {
+        let gap: CGFloat = 16
+        let side = (inner - gap * CGFloat(ListeningProfileEngine.topCount - 1)) / CGFloat(ListeningProfileEngine.topCount)
+        return VStack(alignment: .leading, spacing: 18) {
+            Text("\(ListeningProfileCard.newArtistsLine(found.newArtists))\(found.newArtists > found.finds.count ? ". The ones that stuck:" : ":")")
+                .font(.system(size: 24, weight: .medium)).foregroundStyle(palette.ink).lineLimit(1).minimumScaleFactor(0.7)
+            HStack(alignment: .top, spacing: gap) {
+                ForEach(Array(found.finds.enumerated()), id: \.offset) { _, find in
+                    VStack(spacing: 3) {
+                        artwork(find.artist.imageURL, width: 140, round: true, symbol: "music.mic")
+                            .overlay(Circle().strokeBorder(palette.accentFill, lineWidth: 3))
+                            .padding(.bottom, 8)
+                        Text(find.artist.name).font(.system(size: 21, weight: .semibold)).foregroundStyle(palette.ink).lineLimit(1)
+                        Text(find.artist.seconds.map(ListeningProfileCard.timeListened) ?? ListeningProfileCard.plays(find.artist.plays))
+                            .font(.system(size: 20, weight: .medium, design: .rounded).monospacedDigit()).foregroundStyle(dim).lineLimit(1)
+                        Text(ListeningProfileCard.firstHeard(find.firstHeard, spansYears: found.spansYears)).font(.system(size: 18)).foregroundStyle(dim).lineLimit(1)
+                    }
+                    .frame(width: side)
+                }
+            }
+            .frame(width: inner)
+        }
+    }
+
     private var seasons: some View {
         let gap: CGFloat = 18
         let side = (inner - gap * 3) / 4
-        return section("My seasons") {
+        return section("For every season") {
             HStack(alignment: .top, spacing: gap) {
                 ForEach(ListeningProfileCard.seasonPicks(profile, options), id: \.row.season) { entry in
                     VStack(alignment: .leading, spacing: 3) {
@@ -556,38 +747,38 @@ struct ListeningProfileCardView: View {
 
     private var weather: some View {
         let picks = ListeningProfileCard.weatherPicks(profile, options)
-        let gap: CGFloat = 16
-        let side = (inner - gap) / 2
-        return section("My weather") {
-            VStack(alignment: .leading, spacing: gap) {
-                ForEach(Array(stride(from: 0, to: picks.count, by: 2)), id: \.self) { start in
-                    HStack(spacing: gap) {
-                        ForEach(picks[start..<min(start + 2, picks.count)], id: \.row.choice) { entry in
-                            weatherTile(entry.row.choice, entry.pick).frame(width: side)
+        let gap: CGFloat = 18
+        let layout = ListeningProfileCard.weatherLayout(picks.count, width: inner, gap: gap)
+        return section("Come rain or shine") {
+            VStack(spacing: 24) {
+                ForEach(layout.rows, id: \.lowerBound) { row in
+                    HStack(alignment: .top, spacing: gap) {
+                        ForEach(picks[row], id: \.row.choice) { entry in
+                            weatherColumn(entry.row.choice, entry.pick, width: layout.side)
                         }
                     }
                 }
             }
+            .frame(width: inner)
         }
     }
 
-    private func weatherTile(_ choice: String, _ pick: ListeningProfile.AlbumPick) -> some View {
-        HStack(spacing: 20) {
-            artwork(pick.imageURL, width: 118)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    Image(systemName: ListeningProfileCard.weatherSymbol(choice)).font(.system(size: 20))
-                    Text(choice.uppercased()).font(.system(size: 18, weight: .bold)).tracking(2)
-                }
-                .foregroundStyle(gold)
-                Text(pick.album).font(.system(size: 22, weight: .semibold)).foregroundStyle(palette.ink).lineLimit(1)
-                Text(pick.artist).font(.system(size: 20)).foregroundStyle(dim).lineLimit(1)
-                Text(ListeningProfileCard.value(pick)).font(.system(size: 20, weight: .medium, design: .rounded).monospacedDigit()).foregroundStyle(dim)
+    private func weatherColumn(_ choice: String, _ pick: ListeningProfile.AlbumPick, width: CGFloat) -> some View {
+        // Five across leaves narrower columns, with the smaller text of the top albums; otherwise the text of the seasons.
+        let wide = width > 200
+        return VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Image(systemName: ListeningProfileCard.weatherSymbol(choice)).font(.system(size: 20)).foregroundStyle(gold)
+                Text(choice).font(.system(size: 26, weight: .bold, design: .rounded)).foregroundStyle(palette.ink).lineLimit(1)
             }
-            Spacer(minLength: 0)
+            // The symbols differ in height; the covers stay level.
+            .frame(height: 34).padding(.bottom, 8)
+            artwork(pick.imageURL, width: width).padding(.bottom, 6)
+            Text(pick.album).font(.system(size: wide ? 22 : 20, weight: .semibold)).foregroundStyle(palette.ink).lineLimit(1)
+            Text(pick.artist).font(.system(size: wide ? 20 : 19)).foregroundStyle(dim).lineLimit(1)
+            Text(ListeningProfileCard.value(pick)).font(.system(size: wide ? 20 : 19, weight: .medium, design: .rounded).monospacedDigit()).foregroundStyle(dim)
         }
-        .padding(16)
-        .background(tile, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .frame(width: width, alignment: .leading)
     }
 
     private func topSong(_ song: ListeningProfile.Item) -> some View {

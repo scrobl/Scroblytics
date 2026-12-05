@@ -5,8 +5,8 @@ import SwiftData
 /// comes from, when they listen and what the seasons and the weather bring out. Every figure comes from the engine that already shows it
 /// somewhere in the app; nothing is looked up online (only saved genres, release dates, origins, lengths and weather are read).
 ///
-/// Overview's Metric toggle decides how the artists, albums, top song and countries are ranked: by plays, or by time listened. Genres,
-/// decades, listening hours, seasons and weather count plays either way.
+/// Overview's Metric toggle decides how the artists, albums, top song, countries and new finds are ranked: by plays, or by time listened.
+/// Genres, decades, listening hours, first listens, seasons and weather count plays either way.
 struct ListeningProfile: Sendable, Equatable {
     struct Item: Sendable, Equatable {
         var name: String
@@ -60,6 +60,39 @@ struct ListeningProfile: Sendable, Equatable {
         var most: AlbumPick?
     }
 
+    /// First listens against repeats over the period, and the artists first heard in it.
+    struct Discovery: Sendable, Equatable {
+        /// One bar of the chart.
+        struct Slice: Sendable, Equatable {
+            var start: Date
+            /// Plays that were a track's first ever.
+            var new: Int
+            var repeats: Int
+            var total: Int { new + repeats }
+        }
+
+        /// An artist first played in the period.
+        struct Find: Sendable, Equatable {
+            var artist: Item
+            var firstHeard: Date
+        }
+
+        var slices: [Slice]
+        /// What one bar covers: "day", "week", "2 months"…
+        var sliceSpan: String
+        var new: Int
+        var repeats: Int
+        /// The bar with the highest share of first listens, among those with enough plays to say; the first year of a history, when
+        /// nearly everything is new, doesn't count.
+        var peak: Int?
+        /// Whether the chart covers more than a year, so a date needs its year.
+        var spansYears: Bool
+        /// The new artists played most, and how many new artists there are; none for all time, where every artist is new.
+        var finds: [Find]
+        var newArtists: Int
+        var newShare: Double { new + repeats == 0 ? 0 : Double(new) / Double(new + repeats) }
+    }
+
     var periodLabel: String
     /// Ranked by time listened rather than plays: what was asked for, as long as at least one track length is known.
     var ranksByTime: Bool
@@ -94,6 +127,7 @@ struct ListeningProfile: Sendable, Equatable {
     var countryCount: Int
     /// Plays by hour of the day, midnight first; empty when there are none.
     var hours: [Int]
+    var discovery: Discovery?
     var seasons: [SeasonRow]
     var weather: [WeatherRow]
     /// Whether the weather leanings allowed for the time of year.
@@ -107,6 +141,11 @@ enum ListeningProfileEngine {
     static let topCount = 5
     static let genreCount = 5
     static let countryRows = 3
+    /// The most bars the discovery chart draws; longer periods put several days, weeks or months in one.
+    static let discoveryBars = 60
+    /// The fewest plays a bar needs before it can be called the one with the most new music, and how far into a history it must be.
+    static let discoveryPeakPlays = 20
+    static let discoveryPeakAfterDays = 365.0
     /// The order the weather tiles stand in on the card.
     static let weatherChoices = ["Rain", "Clear", "Cloudy", "Cold", "Hot", "Snow"]
 
@@ -244,8 +283,61 @@ enum ListeningProfileEngine {
             topAlbums: albums.map { ListeningProfile.Item(name: $0.name, artist: $0.artist, plays: $0.playcount, imageURL: $0.imageURL, seconds: $0.timeListenedSeconds) },
             genres: genres, decades: decades,
             countries: Array(countries), countryCount: map.countries.count,
-            hours: hours, seasons: seasons, weather: weather, weatherAllowsForSeason: request.adjustWeatherForSeason,
+            hours: hours, discovery: discovery(plays: plays, inRange: inRange, request: request, metric: metric, lengths: lengths, imageLookup: library.imageLookup),
+            seasons: seasons, weather: weather, weatherAllowsForSeason: request.adjustWeatherForSeason,
             topSong: songs.first.map { topSong($0, inRange: inRange, lookup: library.imageLookup) }
+        )
+    }
+
+    /// First listens as Trends › Discovery counts them, in at most `discoveryBars` bars, and the new artists (those the Overview counts as
+    /// new) played most.
+    private static func discovery(
+        plays: [ScrobbleSnapshot], inRange: [ScrobbleSnapshot], request: Request, metric: TopChartsMetric, lengths: [String: Int],
+        imageLookup: [String: String]
+    ) -> ListeningProfile.Discovery? {
+        guard let began = plays.first?.playedAt, let latest = inRange.last?.playedAt else { return nil }
+        // The chart starts with the history and stops today, so that no stretch is drawn that couldn't have had plays.
+        let from = max(request.range.from, began)
+        let to = max(latest, min(request.range.to, request.now))
+        let trend = TrendsDiscoveryEngine.compute(scrobbles: plays, range: DateRange(from: from, to: to), compareRange: nil)
+        guard trend.newTotal + trend.repeatTotal > 0 else { return nil }
+
+        let size = max(1, (trend.points.count + discoveryBars - 1) / discoveryBars)
+        let slices = stride(from: 0, to: trend.points.count, by: size).map { start in
+            let run = trend.points[start..<min(start + size, trend.points.count)]
+            return ListeningProfile.Discovery.Slice(
+                start: run[run.startIndex].from, new: run.reduce(0) { $0 + $1.newCount }, repeats: run.reduce(0) { $0 + $1.repeatCount }
+            )
+        }
+        let unit = switch trend.granularity {
+        case .day: "day"
+        case .week: "week"
+        case .month: "month"
+        }
+        let settled = began.addingTimeInterval(discoveryPeakAfterDays * 86400)
+        func share(_ index: Int) -> Double { Double(slices[index].new) / Double(max(1, slices[index].total)) }
+        let peak = slices.indices
+            .filter { slices[$0].total >= discoveryPeakPlays && slices[$0].new > 0 && slices[$0].start >= settled }
+            .max { share($0) < share($1) }
+
+        var firstHeard: [String: Date] = [:]
+        for play in plays where firstHeard[play.artistName] == nil { firstHeard[play.artistName] = play.playedAt }
+        let fromNew = request.isAllTime ? [] : inRange.filter { (firstHeard[$0.artistName] ?? .distantPast) >= request.range.from }
+        let found = TopChartsEngine.fetchRankings(
+            scrobbles: fromNew, entity: .artist, range: request.range, limit: topCount, includePeak: false, metric: metric,
+            durationLookup: metric == .timeListened ? lengths : [:], imageLookup: imageLookup
+        )
+        let finds = found.compactMap { entry in
+            firstHeard[entry.name].map {
+                ListeningProfile.Discovery.Find(
+                    artist: ListeningProfile.Item(name: entry.name, artist: nil, plays: entry.playcount, imageURL: entry.imageURL, seconds: entry.timeListenedSeconds),
+                    firstHeard: $0
+                )
+            }
+        }
+        return ListeningProfile.Discovery(
+            slices: slices, sliceSpan: size == 1 ? unit : "\(size) \(unit)s", new: trend.newTotal, repeats: trend.repeatTotal, peak: peak,
+            spansYears: to.timeIntervalSince(from) > 367 * 86400, finds: finds, newArtists: Set(fromNew.map(\.artistName)).count
         )
     }
 

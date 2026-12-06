@@ -14,6 +14,13 @@ them in plain English, and tidy up the details that Last.fm itself can't. It has
 
   <img width="60%" alt="Overview dashboard" src="https://github.com/user-attachments/assets/bc87c310-76a1-4685-ad8d-0ca0e22e028e" />
 
+- **Share cards.** **Share** on Overview makes a listening profile for any period: totals, top artists and albums, genres, release
+  decades, countries, the hours you listen, how much of it was new to you, an album for each season and kind of weather, and your most
+  played song. Switch sections on and off, choose a dark or light card and your own accent colour, then copy or save the image. Charts and
+  goals have Share buttons too. Cards are made on your Mac and nothing is sent anywhere unless you post the image yourself.
+
+  <img width="40%" alt="A listening profile share card" src="docs/images/profile-card.png" />
+
 - **Trends, Timeline and Milestones.** Listening over time, streaks, heatmaps, "on this day", round-number milestones, and how your taste
   has shifted.
 

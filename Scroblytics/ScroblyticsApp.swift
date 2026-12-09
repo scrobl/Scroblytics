@@ -456,6 +456,7 @@ private struct HelpCommands: Commands {
             Button("Privacy Policy") { openURL(AppIdentity.privacyPolicyURL) }
             Divider()
             Button("Report a Problem…") { openWindow(id: "report-problem") }
+            Button("Send Feedback…") { FeedbackMailer.compose() }
         }
     }
 }

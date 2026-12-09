@@ -53,6 +53,48 @@ enum ReportMailer {
     }
 }
 
+/// Help › Send Feedback…: a Mail draft to the project address for ideas, questions and praise. Unlike Report a Problem it gathers
+/// nothing: the draft holds only room to write and, below it, the Scroblytics and macOS versions, which the person can delete.
+/// Nothing is sent by the app; the person presses Send in Mail.
+enum FeedbackMailer {
+    static func subject(version: String, build: String) -> String { "Scroblytics \(version) (\(build)) feedback" }
+
+    /// The draft's text: blank lines to write in, then one line with the versions.
+    static func body(version: String, build: String, macOS: String) -> String {
+        "\n\n\n--\nScroblytics \(version) (\(build)), macOS \(macOS)"
+    }
+
+    /// Opens the draft in Mail; when Mail's compose sheet isn't available, a plain `mailto:` with the same subject and text.
+    @MainActor
+    @discardableResult
+    static func compose() -> ReportMailer.Outcome {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        let macOS = ProcessInfo.processInfo.operatingSystemVersionString
+        let subject = subject(version: version, build: build)
+        let text = body(version: version, build: build, macOS: macOS)
+        if let service = NSSharingService(named: .composeEmail) {
+            service.recipients = [AppIdentity.supportEmail]
+            service.subject = subject
+            if service.canPerform(withItems: [text]) {
+                service.perform(withItems: [text])
+                return .draftOpened
+            }
+        }
+        if let url = mailtoURL(subject: subject, body: text) { NSWorkspace.shared.open(url) }
+        return .copiedAndOpenedMail
+    }
+
+    static func mailtoURL(subject: String, body: String) -> URL? {
+        var parts = URLComponents()
+        parts.scheme = "mailto"
+        parts.path = AppIdentity.supportEmail
+        parts.queryItems = [URLQueryItem(name: "subject", value: subject), URLQueryItem(name: "body", value: body)]
+        return parts.url
+    }
+}
+
 /// Help › Report a Problem…: the crash reports macOS has kept, a summary of what the app knows, and ways to send it, every one a
 /// button the person presses. Nothing is sent or uploaded by the app.
 struct ReportProblemView: View {
@@ -221,11 +263,13 @@ struct SupportSettingsSection: View {
 
     var body: some View {
         Section("Support") {
-            Text("If something goes wrong, Scroblytics can gather a summary and the latest crash report for you to send. It sends nothing by itself.")
+            Text("If something goes wrong, Scroblytics can gather a summary and the latest crash report for you to send. For ideas and questions, Send Feedback opens an email to the project. It sends nothing by itself.")
                 .font(AppTypography.supporting)
                 .foregroundStyle(.secondary)
             HStack {
                 Button("Report a Problem…") { openWindow(id: "report-problem") }
+                Button("Send Feedback…") { FeedbackMailer.compose() }
+                    .help("Opens a Mail draft to the project. Nothing is sent unless you press Send.")
                 HelpLinkButton(articleID: "report-a-problem", title: "How reporting works")
             }
         }

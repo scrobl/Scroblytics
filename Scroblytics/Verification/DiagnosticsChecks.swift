@@ -53,6 +53,18 @@ enum DiagnosticsChecks {
             check("a long line is cut to the limit", DiagnosticRedactor.clean(String(repeating: "word ", count: 200)).count <= DiagnosticRedactor.maxLineLength)
             check("a message with line breaks becomes one line", !DiagnosticRedactor.clean("one\ntwo\r\nthree").contains("\n"))
             check("ordinary text is left alone", DiagnosticRedactor.clean("Sync started (the first import)") == "Sync started (the first import)")
+            // Send Feedback: a draft with versions only, to the project address, the subject unlike a problem report's.
+            let fbBody = FeedbackMailer.body(version: "1.2.3", build: "45", macOS: "Version 15.7 (Build 24G720)")
+            check("the feedback draft holds only room to write and the versions",
+                  fbBody == "\n\n\n--\nScroblytics 1.2.3 (45), macOS Version 15.7 (Build 24G720)", fbBody)
+            check("the feedback subject says feedback, not problem report",
+                  FeedbackMailer.subject(version: "1.2.3", build: "45") == "Scroblytics 1.2.3 (45) feedback")
+            let fbURL = FeedbackMailer.mailtoURL(subject: FeedbackMailer.subject(version: "1.2.3", build: "45"), body: fbBody)
+            let fbParts = fbURL.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+            check("the feedback mail link goes to the project address with the subject and text intact",
+                  fbURL?.scheme == "mailto" && fbParts?.path == AppIdentity.supportEmail
+                  && fbParts?.queryItems?.first(where: { $0.name == "subject" })?.value == "Scroblytics 1.2.3 (45) feedback"
+                  && fbParts?.queryItems?.first(where: { $0.name == "body" })?.value == fbBody, fbURL?.absoluteString ?? "nil")
 
             // MARK: The log
             let logDir = scratch.appending(path: "log")

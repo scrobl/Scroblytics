@@ -242,7 +242,7 @@ extension HelpContent {
         HelpArticle(
             id: "report-a-problem",
             title: "Reporting a problem",
-            summary: "Gather a summary and the latest crash report to send, without anything leaving your Mac by itself.",
+            summary: "Gather a summary and the latest crash report to send, or send feedback, without anything leaving your Mac by itself.",
             blocks: [
                 .paragraph("If Scroblytics misbehaves, **Help › Report a Problem…** (or **Settings › General › Support**) opens a window that gathers what is useful to send. It shows everything first, and **nothing is sent until you press a button**: Scroblytics has no crash reporter and no analytics."),
                 .heading("What the window offers"),
@@ -255,6 +255,8 @@ extension HelpContent {
                 .heading("The activity log"),
                 .paragraph("To make sync problems easy to explain, Scroblytics keeps a small log of what it did and what went wrong, in plain words: that the app launched, that a sync started, finished, stopped or failed and why, that Last.fm asked it to slow down and for how long, that Offline mode changed, and that a database could not be opened. It never records artist, album, track, tag or question text, your Last.fm name or your keys. It keeps only the newest few hundred lines in `~/Library/Application Support/Scroblytics/activity.log`, it is not part of backups, and nothing reads it except you, through this window. **Clear Activity Log** deletes it."),
                 .callout(.tip, "When you write to ask for help, say what you were doing and what you expected. The summary shows what the app saw; you know what you were trying to do."),
+                .heading("Sending feedback"),
+                .paragraph("For an idea, a question or anything you liked or didn't, **Help › Send Feedback…** (also in **Settings › General › Support**) opens a Mail draft to the project address. It gathers nothing: the draft has room for your message and, at the bottom, the Scroblytics and macOS versions, which you can delete. You decide whether to press Send. Without a Mail compose window, your mail app opens with the address, subject and that line filled in."),
                 .paragraph("See also [What leaves your Mac](help://what-leaves-your-mac) and [Sync messages and what to do](help://sync-messages)."),
             ]
         ),

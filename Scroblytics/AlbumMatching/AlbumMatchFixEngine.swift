@@ -77,7 +77,7 @@ enum AlbumMatchFixEngine {
             album.canonicalAlbum = canonicalAlbum
             album.manualTracklist = manualTracklist
         }
-        try context.save()
+        try saveDecision(context)
     }
 
     // MARK: - Counting an edition on its own
@@ -100,7 +100,7 @@ enum AlbumMatchFixEngine {
             context.insert(AlbumEditionMatch(editionKey: key, artist: artist, title: album))
         }
         try dropCompletionCache(context: context)
-        try context.save()
+        try saveDecision(context)
         return key
     }
 
@@ -109,7 +109,7 @@ enum AlbumMatchFixEngine {
     static func rejoinEdition(context: ModelContext, key: String) throws {
         if let edition = try findEdition(context: context, key: key) { markKeptMerged(edition) }
         try dropCompletionCache(context: context)
-        try context.save()
+        try saveDecision(context)
     }
 
     /// "Keep merged": records that the person reviewed this edition name and wants it counted with the others.
@@ -122,7 +122,12 @@ enum AlbumMatchFixEngine {
         }()
         markKeptMerged(edition)
         try dropCompletionCache(context: context)
+        try saveDecision(context)
+    }
+
+    private static func saveDecision(_ context: ModelContext) throws {
         try context.save()
+        NotificationCenter.default.post(name: .albumTracklistsDidChange, object: nil)
     }
 
     private static func markKeptMerged(_ edition: AlbumEditionMatch) {
@@ -157,6 +162,6 @@ enum AlbumMatchFixEngine {
             album.canonicalAlbum = nil
             album.manualTracklist = nil
         }
-        try context.save()
+        try saveDecision(context)
     }
 }

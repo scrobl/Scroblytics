@@ -114,6 +114,7 @@ struct EntityContextMenuModifier: ViewModifier {
     @State private var wasRevealed = false
     @State private var hideTask: Task<Void, Never>?
     @State private var correctingSubject: NameCorrectionSubject?
+    @State private var taggingSubject: ItemTagsSubject?
     @FocusState private var badgeHasFocus: Bool
 
     /// The items, built once for right-click and for the "…" badge or button, so the two can never differ.
@@ -131,7 +132,8 @@ struct EntityContextMenuModifier: ViewModifier {
             isResyncing: $isResyncing,
             imageRefreshMessage: $imageRefreshMessage,
             isRefreshingImage: $isRefreshingImage,
-            correctingSubject: $correctingSubject
+            correctingSubject: $correctingSubject,
+            taggingSubject: $taggingSubject
         )
         .onAppear(perform: refreshState)
     }
@@ -228,6 +230,7 @@ struct EntityContextMenuModifier: ViewModifier {
     func body(content: Content) -> some View {
         presented(content)
             .sheet(item: $correctingSubject) { subject in NameCorrectionSheet(subject: subject) }
+            .sheet(item: $taggingSubject) { subject in ItemTagsSheet(subject: subject) }
             .alert("Error", isPresented: Binding(
                 get: { errorMessage != nil },
                 set: { if !$0 { errorMessage = nil } }
@@ -311,6 +314,7 @@ private struct EntityContextMenuItems: View {
     @Binding var imageRefreshMessage: String?
     @Binding var isRefreshingImage: Bool
     @Binding var correctingSubject: NameCorrectionSubject?
+    @Binding var taggingSubject: ItemTagsSubject?
 
     /// What "Correct Name…" is about, or nil where it doesn't apply (an album credited to "Various Artists" has no single artist to file it under).
     private var correctionSubject: NameCorrectionSubject? {
@@ -351,6 +355,18 @@ private struct EntityContextMenuItems: View {
             Button(isFlagged(track: track) ? "Unflag Track" : "Flag Track") {
                 toggleFlag(track: track)
             }
+            if LastfmCredentialsStore.load()?.sessionKey != nil {
+                Button("Tags…") { taggingSubject = ItemTagsSubject(kind: .track, artist: target.artist, album: target.album, track: track) }
+                    .disabled(Connectivity.shared.isOffline)
+            }
+            Divider()
+        }
+
+        if target.kind != .track,
+           let subject = ItemTagsSubject(kind: target.kind == .album ? .album : .artist, artist: target.artist, album: target.album, track: nil),
+           LastfmCredentialsStore.load()?.sessionKey != nil {
+            Button("Tags…") { taggingSubject = subject }
+                .disabled(Connectivity.shared.isOffline)
             Divider()
         }
 

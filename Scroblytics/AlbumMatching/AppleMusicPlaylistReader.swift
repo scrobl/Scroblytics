@@ -71,6 +71,8 @@ enum AppleMusicPlaylistReader {
         set us to (ASCII character 31)
         tell application "Music"
             set p to (first user playlist whose persistent ID is pid)
+            -- Music refuses to list the track names of an empty playlist.
+            if (count of tracks of p) is 0 then return us & us & us
             set n to name of every track of p
             set a to artist of every track of p
             set b to album of every track of p

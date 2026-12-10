@@ -87,6 +87,7 @@ struct ContentView: View {
     @State private var trendsSettings = TrendsSettings()
     @State private var lovedTracksStore = LovedTracksStore()
     @State private var flaggedTracksStore = FlaggedTracksStore()
+    @State private var customIconStore = CustomIconStore()
     @State private var libraryGapBadgeStore = LibraryGapBadgeStore()
     @State private var tagWriteRunner = TagWriteRunner()
     @State private var popularityStore = PopularityStore()
@@ -323,15 +324,18 @@ struct ContentView: View {
             playsQuery: playsQueryRouter, onShowPlaysQuery: { showPlaysQuery() }
         )
         .environment(popularityStore)
+        .environment(customIconStore)
         .environment(tagStore)
         .environment(pendingSyncEvents)
         .task {
             nowPlayingStore.setWindow(windowID, isActive: scenePhase == .active)
             await lovedTracksStore.load(container: modelContainer)
             await flaggedTracksStore.load(container: modelContainer)
+            customIconStore.start(container: modelContainer, popularity: { [popularityStore] in popularityStore.snapshot })
             await libraryGapBadgeStore.load(container: modelContainer)
             ScrobblerWatchStore.shared.start(container: modelContainer)
             AppleMusicDetailsStore.shared.start(container: modelContainer)
+            ApplePlaylistStore.shared.start()
             await popularityStore.start(container: modelContainer, work: backgroundWork, warm: !DebugFlags.offline && !ConnectivityGate.isOffline)
             await tagStore.start(container: modelContainer, work: backgroundWork, warm: (!DebugFlags.offline || DebugFlags.tagSweep) && !ConnectivityGate.isOffline)
             await ArtistOriginStore.shared.start(container: modelContainer, work: backgroundWork, warm: (!DebugFlags.offline || DebugFlags.originSweep) && !ConnectivityGate.isOffline)
@@ -391,6 +395,7 @@ struct ContentView: View {
                     .environment(flaggedTracksStore)
                     .environment(libraryGapBadgeStore)
                     .environment(popularityStore)
+                    .environment(customIconStore)
                     .environment(artistMapRouter)
             }
         }

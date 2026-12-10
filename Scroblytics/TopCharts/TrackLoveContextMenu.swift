@@ -34,6 +34,7 @@ final class LovedTracksStore {
         } else {
             keys.remove(key)
         }
+        NotificationCenter.default.post(name: .markedTracksDidChange, object: nil)
     }
 }
 
@@ -69,8 +70,11 @@ struct TrackLovedIndicator: View {
             }
             if enabled {
                 TrackLibraryGapBadge(artist: artist, track: track, font: font)
+                CustomTrackIcons(artist: artist, track: track, font: font)
             }
         }
+        // So that in a narrow row the icons give way before the name does (see `CustomTrackIcons`).
+        .layoutPriority(CustomTrackIcons.layoutPriority)
     }
 }
 
@@ -93,6 +97,7 @@ struct TrackLibraryGapBadge: View {
     }
 }
 
+/// For rows that draw no heart of their own: the flag, and the person's icons.
 struct TrackFlaggedIndicator: View {
     @Environment(FlaggedTracksStore.self) private var flaggedTracksStore
 
@@ -107,6 +112,7 @@ struct TrackFlaggedIndicator: View {
                 .foregroundStyle(.orange)
                 .help("Flagged")
         }
+        CustomTrackIcons(artist: artist, track: track, font: font)
     }
 }
 

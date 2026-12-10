@@ -100,6 +100,7 @@ enum AppSchema {
         TrackReleaseDateCacheEntry.self, PopularityCacheEntry.self, SavedConditionSet.self, AlbumImageOverride.self, LibraryPresenceEntry.self,
         LibraryPresenceCheck.self, LibraryGapDismissal.self, LovedAuditDecision.self, ReleaseYearDecision.self, AlbumEditionMatch.self,
         TagPlaylistRule.self, AutoPlaylist.self, ArtistOriginEntry.self, ArtistOriginEdit.self, OriginAreaCacheEntry.self, NameCorrection.self,
+        CustomIcon.self,
     ]
 }
 
@@ -137,6 +138,8 @@ enum NativeBackupFormat {
         var artistOrigins: [ArtistOriginRecord]?
         /// Your own capitalization and spacing corrections to artist, album and track names (and the "looks right" marks). Optional for the same reason as above.
         var nameCorrections: [NameCorrectionRecord]?
+        /// The icons you defined (not which songs match them, which is worked out again). Optional for the same reason as above.
+        var customIcons: [CustomIconRecord]?
         /// The Apple Music playlists kept up to date (what each is made from, not its tracks). Optional for the same reason as above.
         var autoPlaylists: [AutoPlaylistRecord]?
         /// The weather home place and the trips (where you were, for the weather). Optional for the same reason as above: restoring an
@@ -200,6 +203,10 @@ enum NativeBackupFormat {
         let recipeKind: String; let recipeData: Data; let sourceSummary: String
         let isEnabled: Bool; let createdAt: Date
     }
+    struct CustomIconRecord: Codable {
+        let id: UUID; let name: String; let symbol: String; let colorHex: String; let ruleData: Data
+        let isEnabled: Bool; let sortOrder: Int; let createdAt: Date; let updatedAt: Date
+    }
     struct AlbumEditionMatchRecord: Codable {
         let artist: String; let title: String
         let matchMode: String?; let canonicalArtist: String?; let canonicalAlbum: String?; let manualTracklist: [String]?
@@ -256,11 +263,13 @@ enum NativeBackupEngine {
         var autoPlaylists = 0
         var artistOrigins = 0
         var nameCorrections = 0
+        var customIcons = 0
 
         /// Everything counted, so "is there anything to save" is one comparison.
         var total: Int {
             albums + tracks + customImages + flaggedTracks + savedQueries + dismissedLibraryGaps + lovedAuditDecisions + releaseYearDecisions
                 + tagRules + albumEditionMatches + weatherTrips + autoPlaylists + artistOrigins + nameCorrections
+                + customIcons
         }
 
         var description: String {
@@ -274,6 +283,7 @@ enum NativeBackupEngine {
             if autoPlaylists > 0 { text += " · \(autoPlaylists) automatic playlists" }
             if artistOrigins > 0 { text += " · \(artistOrigins) artist origin edits" }
             if nameCorrections > 0 { text += " · \(nameCorrections) name corrections" }
+            if customIcons > 0 { text += " · \(customIcons) custom icons" }
             return text
         }
     }
@@ -416,6 +426,7 @@ enum NativeBackupEngine {
         try restoreAutoPlaylists(archive.autoPlaylists, context: context, save: false)
         try restoreArtistOrigins(archive.artistOrigins, context: context, save: false)
         try restoreNameCorrections(archive.nameCorrections, context: context, save: false)
+        try restoreCustomIcons(archive.customIcons, context: context, save: false)
         restoreWeatherLocations(archive.weatherLocations)
         restoreOverviewLayout(archive.overviewLayout)
 
@@ -425,6 +436,32 @@ enum NativeBackupEngine {
         try restoreImages(archive.images)
         try context.save()
         reloadNameCorrections(context: context)
+        NotificationCenter.default.post(name: .customIconsDidChange, object: nil)
+        NotificationCenter.default.post(name: .markedTracksDidChange, object: nil)
+    }
+
+    /// Replaces the custom icons with the archive's; `nil` (an older archive) leaves the current ones alone.
+    static func restoreCustomIcons(_ records: [NativeBackupFormat.CustomIconRecord]?, context: ModelContext, save: Bool = true) throws {
+        guard let records else { return }
+        for item in try context.fetch(FetchDescriptor<CustomIcon>()) { context.delete(item) }
+        var seen = Set<UUID>()
+        for record in records {
+            guard seen.insert(record.id).inserted else { continue }
+            context.insert(CustomIcon(
+                id: record.id, name: record.name, symbol: record.symbol, colorHex: record.colorHex, ruleData: record.ruleData,
+                isEnabled: record.isEnabled, sortOrder: record.sortOrder, createdAt: record.createdAt, updatedAt: record.updatedAt
+            ))
+        }
+        if save { try context.save() }
+    }
+
+    static func customIconRecords(context: ModelContext) throws -> [NativeBackupFormat.CustomIconRecord] {
+        try context.fetch(FetchDescriptor<CustomIcon>(sortBy: [SortDescriptor(\.sortOrder), SortDescriptor(\.createdAt)])).map {
+            NativeBackupFormat.CustomIconRecord(
+                id: $0.id, name: $0.name, symbol: $0.symbol, colorHex: $0.colorHex, ruleData: $0.ruleData, isEnabled: $0.isEnabled,
+                sortOrder: $0.sortOrder, createdAt: $0.createdAt, updatedAt: $0.updatedAt
+            )
+        }
     }
 
     /// Puts back the weather home place and trips. `nil` (an archive from before they were backed up) leaves the current ones alone. The
@@ -653,7 +690,7 @@ enum NativeBackupEngine {
         let username = try context.fetch(FetchDescriptor<SyncState>()).first?.username
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
         let theme = UserDefaults.standard.string(forKey: AppearancePreference.storageKey) ?? AppearancePreference.dark.rawValue
-        return .init(format: "Scroblytics Native Backup", formatVersion: NativeBackupFormat.currentVersion, createdAt: Date(), appVersion: appVersion, username: username, albums: albums, tracks: tracks, artistImages: artistImages, albumImages: albumImages, flaggedTracks: flagged, savedConditionSets: conditions, legacySavedQueries: savedQueries, linerNotes: linerNotes, toolFilters: filters, dismissedLibraryGaps: dismissed, lovedAuditDecisions: auditDecisions, releaseYearDecisions: yearDecisions, tagRules: tagRules, albumEditionMatches: editionMatches, artistOrigins: originEdits, nameCorrections: nameCorrections, autoPlaylists: autoPlaylists, weatherLocations: weatherBook, overviewLayout: OverviewLayoutStore.saved(), theme: theme, images: images)
+        return .init(format: "Scroblytics Native Backup", formatVersion: NativeBackupFormat.currentVersion, createdAt: Date(), appVersion: appVersion, username: username, albums: albums, tracks: tracks, artistImages: artistImages, albumImages: albumImages, flaggedTracks: flagged, savedConditionSets: conditions, legacySavedQueries: savedQueries, linerNotes: linerNotes, toolFilters: filters, dismissedLibraryGaps: dismissed, lovedAuditDecisions: auditDecisions, releaseYearDecisions: yearDecisions, tagRules: tagRules, albumEditionMatches: editionMatches, artistOrigins: originEdits, nameCorrections: nameCorrections, customIcons: try customIconRecords(context: context), autoPlaylists: autoPlaylists, weatherLocations: weatherBook, overviewLayout: OverviewLayoutStore.saved(), theme: theme, images: images)
     }
 
     nonisolated private static func decode(_ data: Data) throws -> NativeBackupFormat.Archive {
@@ -670,7 +707,7 @@ enum NativeBackupEngine {
     }
 
     nonisolated private static func summary(for archive: NativeBackupFormat.Archive) -> Summary {
-        Summary(albums: archive.albums.count, tracks: archive.tracks.count, customImages: archive.images.count, flaggedTracks: archive.flaggedTracks.count, savedQueries: archive.savedConditionSets.count, dismissedLibraryGaps: archive.dismissedLibraryGaps?.count ?? 0, lovedAuditDecisions: archive.lovedAuditDecisions?.count ?? 0, releaseYearDecisions: archive.releaseYearDecisions?.count ?? 0, tagRules: archive.tagRules?.count ?? 0, albumEditionMatches: archive.albumEditionMatches?.filter { $0.countsSeparately != false }.count ?? 0, weatherTrips: archive.weatherLocations?.trips.count ?? 0, autoPlaylists: archive.autoPlaylists?.count ?? 0, artistOrigins: archive.artistOrigins?.count ?? 0, nameCorrections: archive.nameCorrections?.count ?? 0)
+        Summary(albums: archive.albums.count, tracks: archive.tracks.count, customImages: archive.images.count, flaggedTracks: archive.flaggedTracks.count, savedQueries: archive.savedConditionSets.count, dismissedLibraryGaps: archive.dismissedLibraryGaps?.count ?? 0, lovedAuditDecisions: archive.lovedAuditDecisions?.count ?? 0, releaseYearDecisions: archive.releaseYearDecisions?.count ?? 0, tagRules: archive.tagRules?.count ?? 0, albumEditionMatches: archive.albumEditionMatches?.filter { $0.countsSeparately != false }.count ?? 0, weatherTrips: archive.weatherLocations?.trips.count ?? 0, autoPlaylists: archive.autoPlaylists?.count ?? 0, artistOrigins: archive.artistOrigins?.count ?? 0, nameCorrections: archive.nameCorrections?.count ?? 0, customIcons: archive.customIcons?.count ?? 0)
     }
 
     private static func findOrCreateArtist(named name: String, context: ModelContext) throws -> Artist {

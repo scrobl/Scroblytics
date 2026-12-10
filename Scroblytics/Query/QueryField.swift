@@ -105,6 +105,8 @@ struct QueryFieldParameter: Sendable {
     var showsDefaultInTitle = true
     /// What changing this knob does — shown as its tooltip (falls back to the field's own help).
     var help = ""
+    /// The value is a name the person's own library supplies (a playlist), so any text is valid and `options` is empty.
+    var acceptsAnyText = false
 
     func display(_ value: QueryValue) -> String {
         switch value {
@@ -347,7 +349,7 @@ struct QueryFieldRegistry: Sendable {
             guard let parameter = field.parameters.first(where: { $0.id == key }) else {
                 throw QueryError.unknownParameter(field: field.id, parameter: key)
             }
-            guard parameter.options.contains(value) else {
+            guard parameter.options.contains(value) || (parameter.acceptsAnyText && value.type == .text) else {
                 throw QueryError.invalidParameterValue(field: field.id, parameter: key)
             }
         }

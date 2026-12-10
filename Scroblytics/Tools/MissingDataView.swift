@@ -575,6 +575,7 @@ private struct Row: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Text(row.name).font(AppTypography.contentTitle).lineLimit(1)
+                        CustomItemIcons(entity: thumbnailEntity(for: row.target), name: row.name, artist: row.artist, font: AppTypography.metadata)
                         if row.target == .track {
                             TrackFlaggedIndicator(
                                 artist: row.artist,

@@ -178,6 +178,9 @@ struct QueryView: View {
         .onReceive(NotificationCenter.default.publisher(for: .weatherDidUpdate)) { _ in
             if isActive { model.refreshSnapshots() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .applePlaylistsDidChange)) { _ in
+            if isActive { model.refreshSnapshots() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: BPMEngine.progressNotification)) { _ in
             if isActive { model.refreshSnapshotsForBackgroundProgress() }
         }
@@ -1363,7 +1366,18 @@ struct QueryConditionRow: View {
         .help(field?.help ?? "")
     }
 
-    private func parameterPicker(_ parameter: QueryFieldParameter, field: QueryField) -> some View {
+    @ViewBuilder private func parameterPicker(_ parameter: QueryFieldParameter, field: QueryField) -> some View {
+        if parameter.acceptsAnyText {
+            QueryPlaylistMenu(selection: Binding(
+                get: { condition.field.parameters[parameter.id] ?? parameter.defaultValue },
+                set: { condition.field.parameters[parameter.id] = $0 }
+            ))
+        } else {
+            optionPicker(parameter, field: field)
+        }
+    }
+
+    private func optionPicker(_ parameter: QueryFieldParameter, field: QueryField) -> some View {
         Picker("", selection: Binding(
             get: { condition.field.parameters[parameter.id] ?? parameter.defaultValue },
             set: { condition.field.parameters[parameter.id] = $0 }

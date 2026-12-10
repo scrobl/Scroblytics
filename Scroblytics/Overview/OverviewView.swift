@@ -1289,6 +1289,7 @@ private struct MilestonesCard: View {
                                 VStack(alignment: .leading, spacing: 1) {
                                     HStack(spacing: 4) {
                                         Text(entry.name).font(AppTypography.contentTitle).lineLimit(1)
+                                        CustomItemIcons(entity: entry.entity, name: entry.name, artist: entry.artist, font: AppTypography.metadata)
                                         if entry.entity == .track {
                                             TrackFlaggedIndicator(
                                                 artist: entry.artist ?? "",
@@ -1436,7 +1437,10 @@ private struct AlbumTurnoverCard: View {
                             OverviewThumbnail(url: entry.imageURL)
                                 .frame(width: 48, height: 48)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(entry.album).font(AppTypography.contentTitle).lineLimit(1)
+                                HStack(spacing: 4) {
+                                    Text(entry.album).font(AppTypography.contentTitle).lineLimit(1)
+                                    CustomItemIcons(album: entry.album, artist: entry.artist, font: AppTypography.metadata)
+                                }
                                 Text(entry.artist).font(AppTypography.metadata).foregroundStyle(.secondary).lineLimit(1)
                             }
                             Spacer()
@@ -1627,7 +1631,7 @@ private struct TopPicksSection: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 1), count: columnCount), alignment: .leading, spacing: 1) {
                     if let topArtist {
                         NavigationLink(value: ArtistIdentity(name: topArtist.name, imageURL: topArtist.imageURL)) {
-                            TopPickTile(role: "Top artist", entry: topArtist, trend: artistTrend, metric: metric, showsLovedStatus: false)
+                            TopPickTile(role: "Top artist", entity: .artist, entry: topArtist, trend: artistTrend, metric: metric)
                         }
                         .drillDownHighlight()
                         .entityContextMenu(
@@ -1638,7 +1642,7 @@ private struct TopPicksSection: View {
                     }
                     if let topAlbum, let artist = topAlbum.artist {
                         NavigationLink(value: AlbumIdentity(artist: artist, name: topAlbum.name, imageURL: topAlbum.imageURL)) {
-                            TopPickTile(role: "Top album", entry: topAlbum, trend: albumTrend, metric: metric, showsLovedStatus: false)
+                            TopPickTile(role: "Top album", entity: .album, entry: topAlbum, trend: albumTrend, metric: metric)
                         }
                         .drillDownHighlight()
                         .entityContextMenu(
@@ -1649,7 +1653,7 @@ private struct TopPicksSection: View {
                     }
                     if let topTrack, let artist = topTrack.artist {
                         NavigationLink(value: TrackIdentity(artist: artist, name: topTrack.name, album: topTrack.album, imageURL: topTrack.imageURL)) {
-                            TopPickTile(role: "Top track", entry: topTrack, trend: trackTrend, metric: metric, showsLovedStatus: true)
+                            TopPickTile(role: "Top track", entity: .track, entry: topTrack, trend: trackTrend, metric: metric)
                         }
                         .drillDownHighlight()
                         .entityContextMenu(
@@ -1676,10 +1680,10 @@ private struct TileHeightKey: PreferenceKey {
 
 struct TopPickTile: View {
     let role: String
+    let entity: TopChartsEntity
     let entry: OverviewTopEntry
     let trend: [TrendBucket]
     let metric: TopChartsMetric
-    let showsLovedStatus: Bool
     @State private var contentHeight: CGFloat = 72
 
     private var metricLabel: String {
@@ -1707,8 +1711,9 @@ struct TopPickTile: View {
                     TrackLovedIndicator(
                         artist: entry.artist ?? "", track: entry.name,
                         initialValue: entry.loved, font: AppTypography.metadata,
-                        enabled: showsLovedStatus
+                        enabled: entity == .track
                     )
+                    CustomItemIcons(entity: entity, name: entry.name, artist: entry.artist, font: AppTypography.metadata)
                 }
                 // Always reserve this line's height, even when there's no
                 // artist to show (Top artist itself), so all three tiles
@@ -2091,7 +2096,14 @@ private struct SimilarSoundsCard: View {
                 .foregroundStyle(.tertiary)
                 .frame(width: 48, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {
-                Text(row.name).font(AppTypography.contentTitle).lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(row.name).font(AppTypography.contentTitle).lineLimit(1)
+                    switch row.type {
+                    case .artist: CustomItemIcons(artist: row.name, font: AppTypography.metadata)
+                    case .album: CustomItemIcons(album: row.name, artist: row.artist, font: AppTypography.metadata)
+                    case .track: CustomTrackIcons(artist: row.artist, track: row.name, font: AppTypography.metadata)
+                    }
+                }
                 if row.artist != row.name {
                     Text(row.artist).font(AppTypography.metadata).foregroundStyle(.secondary).lineLimit(1)
                 }

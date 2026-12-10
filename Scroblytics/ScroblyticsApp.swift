@@ -231,6 +231,7 @@ struct ScroblyticsApp: App {
         DetailSnapshots.runHeadlessIfRequested(container: modelContainer)
         DetailDump.runHeadlessIfRequested(container: modelContainer)
         PerfChecks.runHeadlessIfRequested(container: modelContainer)
+        CustomIconChecks.runHeadlessIfRequested(container: modelContainer)
         RabbitHoleChecks.runHeadlessIfRequested(container: modelContainer)
         NewMusicChecks.runHeadlessIfRequested(container: modelContainer)
         GoalsChecks.runHeadlessIfRequested(container: modelContainer)

@@ -462,6 +462,7 @@ private struct AlbumTurnoverRow: View {
                 Text(turnover.album)
                     .font(AppTypography.contentTitle)
                     .lineLimit(1)
+                CustomItemIcons(album: turnover.album, artist: turnover.artist, font: AppTypography.metadata)
                 PopularityMarker(entity: .album, name: turnover.album, artist: turnover.artist, font: AppTypography.metadata)
                 if turnover.ambiguous {
                     matchBadge("Uncertain")
@@ -550,7 +551,7 @@ private struct AlbumTurnoverTrackList: View {
                         artist: turnover.artist,
                         font: AppTypography.supportingDense
                     )
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 0).layoutPriority(-2)
                 }
                 .contentShape(Rectangle())
                 .entityContextMenu(

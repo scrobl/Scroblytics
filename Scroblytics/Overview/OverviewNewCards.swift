@@ -131,7 +131,10 @@ struct ReleaseAnniversariesCard: View {
                                 OverviewThumbnail(url: entry.imageURL)
                                     .frame(width: 48, height: 48)
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text(entry.album).font(AppTypography.contentTitle).lineLimit(1)
+                                    HStack(spacing: 4) {
+                                        Text(entry.album).font(AppTypography.contentTitle).lineLimit(1)
+                                        CustomItemIcons(album: entry.album, artist: entry.artist, font: AppTypography.metadata)
+                                    }
                                     Text(entry.artist).font(AppTypography.metadata).foregroundStyle(.secondary).lineLimit(1)
                                     Text(entry.isToday ? "Today" : entry.day.formatted(.dateTime.weekday(.wide)))
                                         .font(AppTypography.metadata).foregroundStyle(.tertiary)
@@ -217,7 +220,10 @@ struct NewInLibraryCard: View {
             OverviewThumbnail(url: entry.imageURL)
                 .frame(width: 48, height: 48)
             VStack(alignment: .leading, spacing: 1) {
-                Text(entry.album).font(AppTypography.contentTitle).lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(entry.album).font(AppTypography.contentTitle).lineLimit(1)
+                    CustomItemIcons(album: entry.album, artist: entry.artist, font: AppTypography.metadata)
+                }
                 Text(entry.artist).font(AppTypography.metadata).foregroundStyle(.secondary).lineLimit(1)
                 Text("Added \(entry.added.formatted(date: .abbreviated, time: .omitted))")
                     .font(AppTypography.metadata).foregroundStyle(.tertiary).lineLimit(1)

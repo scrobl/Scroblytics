@@ -156,7 +156,7 @@ enum HelpFieldDefinitions {
         "fadingDecay": "Recent plays ÷ peak plays. 0 means gone silent; 1 means still at its peak. Shown as a percentage, but you type it as a fraction: 0.25 means 25%.",
         "rediscoveryScore": "Peak plays × (1 − fade ratio), shown to one decimal. A big past favorite that has gone quiet scores highest.",
         "artistLovedRatio": "Loved distinct tracks ÷ distinct tracks by the artist, over your whole scrobble library (not the period). Shown as a percentage, typed as a fraction (0.5 is 50%). No value if the artist has no tracks.",
-        "albumLovedRatio": "The same ratio for one album: loved distinct tracks ÷ distinct tracks on it. Typed as a fraction.",
+        "albumLovedRatio": "Loved songs ÷ all the songs on the album’s matched tracklist, played or not, over your whole library. Typed as a fraction (0.8 is 80%). No value if the album has no real tracklist; pending until it has been looked up.",
     ]
 
     // MARK: Flags
@@ -169,6 +169,7 @@ enum HelpFieldDefinitions {
         "inAppleLibrary": "Result of the last “Check library” in Library Gaps. Yes if the track is in your Music library — a near match under a different spelling counts. No if it is confirmed absent. No value if never checked.",
         "removedFromAppleLibrary": "The date the track was last seen in your Music library, for tracks that were there at an earlier check and are now gone with no near match. No value otherwise.",
         "flagged": "Yes if the track is in your Flagged Tracks list. Matches by artist and title regardless of album.",
+        "inPlaylist": "Yes if the song is in the Apple Music playlist you choose in the condition; smart playlists work too. The playlist is read from Music when you first choose it, and again after a sync while Music is open, and kept on your Mac, so it answers while Music is closed. Songs are matched the same cautious way as other Apple Music details, so a spelling the library holds several versions of may not match. No value until the playlist has been read, or when Music has none of that name.",
         "missingImage": "Yes when no artwork resolves for it: no custom or downloaded image, nothing inherited from its album, and no usable art on its scrobbles (Last.fm’s grey placeholder doesn’t count). Artists never fall back to scrobble art. Reflects the last time artwork was refreshed.",
         "customImage": "Yes when you picked its image yourself. Artwork it merely shows because its album has one doesn’t count.",
         "needsMatchReview": "Yes when the album’s Last.fm match is uncertain or not found and you haven’t fixed it — the albums worth opening “Fix album match…” on. Pending until the album’s tracklist has been looked up.",

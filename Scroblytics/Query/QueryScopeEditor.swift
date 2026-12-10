@@ -205,7 +205,11 @@ struct QueryParameterMenu: View {
     @Binding var selection: QueryValue
     var fieldHelp: String = ""
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if parameter.acceptsAnyText { QueryPlaylistMenu(selection: $selection).controlSize(.small) } else { options }
+    }
+
+    private var options: some View {
         Menu {
             ForEach(parameter.options, id: \.self) { option in
                 Button {

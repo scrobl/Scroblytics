@@ -420,6 +420,7 @@ private struct MilestoneCardTitle: View {
                     artist: artist ?? "", track: name, initialValue: false,
                     font: AppTypography.supporting, enabled: entity == .track
                 )
+                CustomItemIcons(entity: entity, name: name, artist: artist, font: AppTypography.supporting)
             }
             if let artist, entity != .artist {
                 Text(artist).font(AppTypography.supporting).foregroundStyle(.secondary).lineLimit(1)

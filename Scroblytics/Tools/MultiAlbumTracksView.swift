@@ -346,7 +346,7 @@ private struct MultiAlbumGroupLabel: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) {
                 title
-                Spacer(minLength: 8)
+                Spacer(minLength: 8).layoutPriority(-2)
                 MultiAlbumTrackMarkers(group: group, occurrence: nil)
                 stats
             }
@@ -411,7 +411,7 @@ private struct MultiAlbumOccurrenceRow: View {
                     }
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 8).layoutPriority(-2)
                 MultiAlbumTrackMarkers(group: group, occurrence: occurrence)
                 Text("\(occurrence.playCount.formatted()) plays")
                     .font(AppTypography.tablePreviousValue)
@@ -474,7 +474,9 @@ private struct MultiAlbumTrackMarkers: View {
                     .foregroundStyle(.orange)
                     .accessibilityLabel("Flagged")
             }
+            CustomTrackIcons(artist: group.artist, titles: titles, font: AppTypography.supporting)
         }
         .font(AppTypography.supporting)
+        .layoutPriority(CustomTrackIcons.layoutPriority)
     }
 }

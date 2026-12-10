@@ -25,6 +25,7 @@ extension HelpContent {
                     ["[Multi-Album Tracks](help://tool-multi-album)", "Songs appearing on several albums", "Nothing"],
                     ["[Missing Data](help://tool-missing-data)", "Items lacking dates, images, lengths or a match", "Optional: Music app"],
                     ["[Flagged Tracks](help://tool-flagged)", "Your hand-picked list", "Nothing"],
+                    ["[Custom Icons](help://tool-custom-icons)", "Your own marks beside songs, albums and artists, by tag or any other rule", "Nothing; Music app permission for a rule that uses a playlist"],
                     ["[Name Corrections](help://tool-name-corrections)", "Names Last.fm spells oddly, to show your way (capitalization and spacing)", "Nothing"],
                     ["[Duplicate Scrobbles](help://tool-duplicate-scrobbles)", "Plays of a song closer together than Last.fm allows, to delete on Last.fm", "Nothing; Music app permission for the Apple Music comparison; a Last.fm account to open the song there"],
                     ["[Loved Status Audit](help://tool-loved-audit)", "Last.fm loves vs Apple Music favorites", "Music app permission"],
@@ -247,6 +248,34 @@ extension HelpContent {
             summary: "A hand-picked list of tracks.",
             blocks: [
                 .paragraph("Right-click a track anywhere and choose **Flag Track**. This tool lists them with a filter, Sort (Recently Flagged, Most Played, Recently Played, Artist, Track), a “Loved only” toggle, **Remove Flag** per row, **Clear All** (asks first, cannot be undone) and export to an Apple Music playlist (turn on **Keep this playlist updated after each sync** in its dialog and it follows the list as you flag and unflag: [Auto-Updating Playlists](help://tool-auto-playlists)). Flags live only on your Mac and are included in [backups](help://data-backup). The Query field **Flagged** matches by artist and title regardless of album."),
+            ]
+        ),
+        HelpArticle(
+            id: "tool-custom-icons",
+            title: "Custom Icons",
+            summary: "Your own marks beside songs, albums and artists, for any rule you can build.",
+            blocks: [
+                .paragraph("An icon is a symbol, a colour and a rule, for **songs**, **albums** or **artists**. Everything the rule matches shows the icon beside its name: a song’s wherever the heart and flag show (Top Charts, Library, Overview, Search, song pages, Query results and the tools’ lists), an album’s or an artist’s wherever it is listed as the item itself and at the top of its page. An album’s icon is not repeated beside its songs, nor an artist’s beside their albums and songs. An item shows all of its icons, in the order they are listed here. Where a row is too narrow, icons are cut from the right, with “…” standing for the rest, before the name is shortened. Point at an icon (or use VoiceOver) for its name, or at “…” for all of the item’s icon names. Icons are not drawn on share cards."),
+                .heading("Making one"),
+                .bullets([
+                    "Choose **New Icon…**, give it a name, and pick a symbol and a colour. The symbols are Apple’s SF Symbols. Pick one of the common ones, or **search** for any other by a word (“run”, “sleep”, “christmas”) or its exact name; naming the icon first brings up symbols that suit the name. Apple limits what some symbols may be used for, such as the iPhone or FaceTime ones: choose one and its note is shown underneath. The heart, flag and diamond can be chosen too; Scroblytics uses them itself (loved, flagged and popularity), so give yours a different colour.",
+                    "Under **Applies to**, choose **Songs**, **Albums** or **Artists**. Some conditions exist only for one kind (playlists and **Loved** are for songs); if you switch, those that don’t apply are left out, and come back if you switch back.",
+                    "Under **Show it when**, add conditions. They are the same as in [Query](help://query-basics): every condition in a group must be true, and any one group is enough. The sheet says how many items match as you build it.",
+                    "Examples: **My tags** is any of “live”; **Loved** is yes and **Plays** at least 20; **In Apple Music playlist** · a playlist of yours is yes.",
+                ]),
+                .callout(.note, "**My tags** also counts your tags on a song’s album and artist, and on an album’s artist: tagging an artist can mark all of their albums and songs. **Tags** includes community tags, and a song or album without any of its own borrows its artist’s, so it can mark far more than you expect."),
+                .paragraph("Rules are worked out as Query works them out, one artist’s album at a time. A row that Top Charts gathers from several artists (a **Various Artists** compilation) shows no album icon."),
+                .heading("Tags"),
+                .paragraph("With Track Actions connected, right-click any song, album or artist and choose **Tags…** to add or remove your tags there. This **writes to Last.fm**, where tags are public, and needs you to be online. Icons that use tags follow within a moment."),
+                .heading("Apple Music playlists"),
+                .paragraph("A rule can ask whether a song is in one of your playlists, smart playlists included. Scroblytics reads a playlist when you first choose it (Music must be open, and the first read asks for permission to control it), keeps what it read on this Mac, and reads it again after a sync while Music is open. It never opens Music and never changes anything there. **Read Playlists Again** on this page reads them now. If a playlist is renamed or deleted, the icon says so: edit it and choose the playlist again."),
+                .heading("The list"),
+                .bullets([
+                    "The tick box switches an icon off without losing its rule.",
+                    "The arrows, or dragging a row, change the order, which is the order icons appear in.",
+                    "**Edit…** changes it. The **…** menu opens what it marks in Query (where you can make a playlist of songs), duplicates it or deletes it. Deleting an icon changes no music, tag or play.",
+                ]),
+                .paragraph("Icons are worked out in the background after a page has drawn, so lists never wait for them. They are kept on this Mac and included in [backups](help://data-backup)."),
             ]
         ),
         HelpArticle(

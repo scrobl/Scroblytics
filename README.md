@@ -42,6 +42,9 @@ them in plain English, and tidy up the details that Last.fm itself can't. It has
 
   <img width="60%" alt="Rabbit Hole, one of the Tools" src="https://github.com/user-attachments/assets/a1792dc3-99a1-45fd-894d-3288731ef92e" />
 
+- **Custom icons.** Make your own marks to sit beside songs, albums and artists: search for a symbol, pick a colour, and say when it shows,
+  for example by one of your tags, by how often you have played it, or by whether a song is in an Apple Music playlist.
+
 - **Your own corrections.** Fix spellings, release dates, tempos and artwork on your Mac. Back them up and restore them.
 
   <img width="60%" alt="Editing a release date" src="https://github.com/user-attachments/assets/22d49660-357e-4875-a2a9-fe0ade79443f" />

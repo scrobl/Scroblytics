@@ -208,19 +208,55 @@ struct AppleMusicDetailsIndex: Sendable {
         let candidates: [String]
     }
 
+    /// The listening history's side of the matching. Working it out reads every play and normalizes every song's name, so it is done
+    /// once and shared by every index built from the same plays (a Query or icon rule per playlist would otherwise repeat it each time).
+    final class History: @unchecked Sendable {
+        /// `exactKey` → the song and its plays.
+        let titles: [String: (artist: String, track: String, plays: Int)]
+        /// `exactKey` → the albums a song is scrobbled under, most played first (plain names).
+        let albums: [String: [String]]
+        private let lock = NSLock()
+        private var loose: [String: String] = [:]
+
+        nonisolated init(_ scrobbles: [ScrobbleSnapshot]) {
+            var titles: [String: (artist: String, track: String, plays: Int)] = [:]
+            var albumCounts: [String: [String: Int]] = [:]
+            // Distinct songs first (a long history repeats the same few thousand), so a name is normalized once per song, not once per play.
+            for song in AppleMusicDetailsIndex.distinctSongs(scrobbles) {
+                let key = UnscrobbledPlaysEngine.exactKey(artist: song.artist, track: song.track)
+                if let existing = titles[key] { titles[key] = (existing.artist, existing.track, existing.plays + song.plays) } else { titles[key] = (song.artist, song.track, song.plays) }
+                for (name, count) in song.albums where !name.isEmpty { albumCounts[key, default: [:]][AppleMusicDetailsIndex.plain(name), default: 0] += count }
+            }
+            self.titles = titles
+            albums = albumCounts.mapValues(AppleMusicDetailsIndex.ranked)
+        }
+
+        /// `LibraryGapsEngine.key`, remembered for each spelling.
+        nonisolated func looseKey(artist: String, track: String) -> String {
+            let spelling = artist + "\u{0}" + track
+            if let known = lock.withLock({ loose[spelling] }) { return known }
+            let key = LibraryGapsEngine.key(artist: artist, track: track)
+            lock.withLock { loose[spelling] = key }
+            return key
+        }
+    }
+
     let rows: [AppleMusicDetailRow]
     private let byExact: [String: [Int]]
     private let libraryKeysByFuzzy: [String: [String]]
     private let scrobbledKeysByFuzzy: [String: Set<String>]
     private let libraryDisplay: [String: String]
-    private let scrobbledTitles: [String: (artist: String, track: String, plays: Int)]
     private let byAlbum: [String: [Int]]
     private let byArtist: [String: [Int]]
-    /// `exactKey` → the albums a song is scrobbled under, most played first (plain names).
-    private let albumsByKey: [String: [String]]
+    private let history: History
 
     nonisolated init(rows: [AppleMusicDetailRow], scrobbles: [ScrobbleSnapshot]) {
+        self.init(rows: rows, history: History(scrobbles))
+    }
+
+    nonisolated init(rows: [AppleMusicDetailRow], history: History) {
         self.rows = rows
+        self.history = history
         var exact: [String: [Int]] = [:]
         var fuzzy: [String: Set<String>] = [:]
         var display: [String: String] = [:]
@@ -240,27 +276,18 @@ struct AppleMusicDetailsIndex: Sendable {
                 artist[owner, default: []].append(index)
             }
         }
-        var titles: [String: (artist: String, track: String, plays: Int)] = [:]
-        var albumCounts: [String: [String: Int]] = [:]
-        // Distinct songs first (a long history repeats the same few thousand), so a name is normalized once per song, not once per play.
-        for song in Self.distinctSongs(scrobbles) {
-            let key = UnscrobbledPlaysEngine.exactKey(artist: song.artist, track: song.track)
-            if let existing = titles[key] { titles[key] = (existing.artist, existing.track, existing.plays + song.plays) } else { titles[key] = (song.artist, song.track, song.plays) }
-            for (name, count) in song.albums where !name.isEmpty { albumCounts[key, default: [:]][Self.plain(name), default: 0] += count }
-        }
         var scrobbledFuzzy: [String: Set<String>] = [:]
-        for (key, title) in titles where exact[key] == nil {
-            // Only titles with no identical library title can need a fuzzy partner, so only they are keyed.
-            scrobbledFuzzy[LibraryGapsEngine.key(artist: title.artist, track: title.track), default: []].insert(key)
+        for (key, title) in history.titles where exact[key] == nil {
+            // Only titles with no identical library title can need a fuzzy partner, and only where the library has a near title.
+            let loose = history.looseKey(artist: title.artist, track: title.track)
+            if fuzzy[loose] != nil { scrobbledFuzzy[loose, default: []].insert(key) }
         }
         byExact = exact
         libraryKeysByFuzzy = fuzzy.mapValues { $0.sorted() }
         scrobbledKeysByFuzzy = scrobbledFuzzy
         libraryDisplay = display
-        scrobbledTitles = titles
         byAlbum = album.mapValues { Array(Set($0)).sorted() }
         byArtist = artist.mapValues { Array(Set($0)).sorted() }
-        albumsByKey = albumCounts.mapValues(Self.ranked)
     }
 
     /// Case-insensitive, whitespace-collapsed: the same rule as `UnscrobbledPlaysEngine.exactKey` applies to each half.
@@ -273,12 +300,12 @@ struct AppleMusicDetailsIndex: Sendable {
     nonisolated func match(artist: String, track: String) -> TrackMatch {
         let exact = UnscrobbledPlaysEngine.exactKey(artist: artist, track: track)
         if let indexes = byExact[exact] { return .matched(rows: indexes, viaSpelling: false) }
-        let fuzzy = LibraryGapsEngine.key(artist: artist, track: track)
+        let fuzzy = history.looseKey(artist: artist, track: track)
         guard let libraryKeys = libraryKeysByFuzzy[fuzzy] else { return .none }
         // Library titles with no identical Last.fm title, and Last.fm titles with no identical library title, are the two sides left to pair up.
         // `scrobbledKeysByFuzzy` holds only Last.fm titles with no identical library title, so it already is the Last.fm side.
         let leftoverScrobbled = (scrobbledKeysByFuzzy[fuzzy] ?? []).union([exact])
-        let leftoverLibrary = libraryKeys.filter { scrobbledTitles[$0] == nil }
+        let leftoverLibrary = libraryKeys.filter { history.titles[$0] == nil }
         if leftoverLibrary.isEmpty { return .none }
         if leftoverLibrary.count == 1, leftoverScrobbled.count == 1, let indexes = byExact[leftoverLibrary[0]] {
             return .matched(rows: indexes, viaSpelling: true)
@@ -291,7 +318,7 @@ struct AppleMusicDetailsIndex: Sendable {
     nonisolated func rows(artist: String, track: String) -> [AppleMusicDetailRow] {
         guard case .matched(let indexes, _) = match(artist: artist, track: track) else { return [] }
         let copies = indexes.map { rows[$0] }
-        let albums = albumsByKey[UnscrobbledPlaysEngine.exactKey(artist: artist, track: track)] ?? []
+        let albums = history.albums[UnscrobbledPlaysEngine.exactKey(artist: artist, track: track)] ?? []
         return Self.pickVersion(copies, albums: albums)
     }
 
@@ -375,7 +402,7 @@ struct AppleMusicDetailsIndex: Sendable {
     /// Last.fm songs the library has several possible partners for, most played first: what was skipped because it was unclear.
     nonisolated func unmatched() -> [Unmatched] {
         var out: [Unmatched] = []
-        for (key, title) in scrobbledTitles where byExact[key] == nil {
+        for (key, title) in history.titles where byExact[key] == nil {
             if case .ambiguous(let candidates) = match(artist: title.artist, track: title.track) {
                 out.append(Unmatched(artist: title.artist, track: title.track, plays: title.plays, candidates: candidates))
             }

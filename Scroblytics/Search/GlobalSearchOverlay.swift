@@ -190,9 +190,15 @@ struct GlobalSearchOverlay: View {
             EntityThumbnail(url: result.imageURL, entity: result.kind.entity)
                 .frame(width: 32, height: 32)
             VStack(alignment: .leading, spacing: 2) {
-                Text(result.title)
-                    .font(AppTypography.contentTitle)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(result.title)
+                        .font(AppTypography.contentTitle)
+                        .lineLimit(1)
+                    CustomItemIcons(
+                        entity: result.kind.entity, name: result.title, artist: result.album?.artist,
+                        font: AppTypography.metadata
+                    )
+                }
                 if let subtitle = result.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(AppTypography.compactMetadata)
@@ -200,7 +206,7 @@ struct GlobalSearchOverlay: View {
                         .lineLimit(1)
                 }
             }
-            Spacer(minLength: 12)
+            Spacer(minLength: 12).layoutPriority(-2)
             Text("\(result.playCount.formatted()) plays")
                 .font(AppTypography.compactMetadata.monospacedDigit())
                 .foregroundStyle(.secondary)

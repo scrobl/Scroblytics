@@ -385,7 +385,7 @@ private struct ChartTopperWinnerRow: View {
 
             ChartTopperEntryTitle(entry: entry, entity: entity, prominent: true)
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 8).layoutPriority(-2)
 
             ChartTopperTrackMarkers(entry: entry, entity: entity)
             Text(ChartToppersFormatting.stat(entry.metricValue, metric: metric))
@@ -423,7 +423,7 @@ private struct ChartTopperEntryRow: View {
 
                 ChartTopperEntryTitle(entry: entry, entity: entity, prominent: false)
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 8).layoutPriority(-2)
 
                 ChartTopperTrackMarkers(entry: entry, entity: entity)
                 Text(ChartToppersFormatting.stat(entry.metricValue, metric: metric))
@@ -452,9 +452,12 @@ private struct ChartTopperEntryTitle: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(entry.name)
-                .font(prominent ? AppTypography.contentTitle : AppTypography.metadata)
-                .lineLimit(1)
+            HStack(spacing: 4) {
+                Text(entry.name)
+                    .font(prominent ? AppTypography.contentTitle : AppTypography.metadata)
+                    .lineLimit(1)
+                CustomItemIcons(entity: entity, name: entry.name, artist: entry.artist, font: AppTypography.metadata)
+            }
             if entity != .artist {
                 Text(entry.artist)
                     .font(AppTypography.supporting)

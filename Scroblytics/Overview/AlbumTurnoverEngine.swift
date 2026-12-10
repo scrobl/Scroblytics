@@ -399,6 +399,7 @@ enum AlbumTurnoverEngine {
                 ))
             }
             try context.save()
+            NotificationCenter.default.post(name: .albumTracklistsDidChange, object: nil)
             try? await Task.sleep(nanoseconds: 120_000_000)
             return fetched
         } catch {
@@ -437,6 +438,7 @@ enum AlbumTurnoverEngine {
             }
             entry.cachedAt = now
             try context.save()
+            NotificationCenter.default.post(name: .albumTracklistsDidChange, object: nil)
             try? await Task.sleep(nanoseconds: 120_000_000)
             return fetched
         } catch {
@@ -855,7 +857,14 @@ enum AlbumTurnoverEngine {
             case titles(Set<String>)
         }
 
-        nonisolated func canonicalTitles(for group: AlbumGroup) -> Titles {
+        /// The same tracklist as it is written, in order.
+        enum Tracklist: Sendable {
+            case pending
+            case none
+            case titles([String])
+        }
+
+        nonisolated func tracklist(for group: AlbumGroup) -> Tracklist {
             let resolution = resolution(for: group)
             var found: AlbumTracklistResult?
             if let request = AlbumTurnoverEngine.tracklistRequest(group: group, resolution: resolution) {
@@ -864,7 +873,15 @@ enum AlbumTurnoverEngine {
             }
             let match = AlbumTurnoverEngine.matchResult(group: group, resolution: resolution, lookup: found)
             guard match.basis == .canonical else { return .none }
-            return .titles(Set(match.denominatorTitles.map(TextNormalization.normalizeTrackTitleFolded).filter { !$0.isEmpty }))
+            return .titles(match.denominatorTitles)
+        }
+
+        nonisolated func canonicalTitles(for group: AlbumGroup) -> Titles {
+            switch tracklist(for: group) {
+            case .pending: .pending
+            case .none: .none
+            case .titles(let listed): .titles(Set(listed.map(TextNormalization.normalizeTrackTitleFolded).filter { !$0.isEmpty }))
+            }
         }
 
         /// The album's match status, or nil while the tracklist it needs isn't cached yet. Unlike

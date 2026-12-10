@@ -144,6 +144,7 @@ final class QueryBuilderModel {
     private var images = ImageStatusSnapshot.empty
     private var libraryPresence = LibraryPresenceSnapshot.empty
     private var appleMusic = AppleMusicDetailsSnapshot.empty
+    private var playlists = ApplePlaylistsSnapshot.empty
     private var origins = QueryOriginSnapshot.empty
     private var weather = WeatherSnapshot.empty
     private var snapshotsRefreshTask: Task<Void, Never>?
@@ -242,6 +243,7 @@ final class QueryBuilderModel {
         images = loaded.images
         libraryPresence = loaded.libraryPresence
         appleMusic = loaded.appleMusic
+        playlists = loaded.playlists
         origins = loaded.origins
         weather = loaded.weather
         entityTags = loaded.entityTags
@@ -324,7 +326,7 @@ final class QueryBuilderModel {
         let snapshots = QuerySnapshots(
             popularity: popularity?.snapshot ?? .empty, durations: durations, bpm: bpm, releaseDates: releaseDates,
             turnover: turnover, lovedKeys: lovedKeys, flaggedKeys: flaggedKeys,
-            entityTags: entityTags, libraryPresence: libraryPresence, appleMusic: appleMusic, origins: origins, weather: weather, images: images, turnoverGroups: turnoverGroups
+            entityTags: entityTags, libraryPresence: libraryPresence, appleMusic: appleMusic, playlists: playlists, origins: origins, weather: weather, images: images, turnoverGroups: turnoverGroups
         )
         runTask = Task { [weak self] in
             if !immediately { try? await Task.sleep(for: .milliseconds(250)) }
@@ -631,6 +633,7 @@ actor QuerySnapshotReader {
         let entityTags: EntityTagsSnapshot
         let libraryPresence: LibraryPresenceSnapshot
         let appleMusic: AppleMusicDetailsSnapshot
+        let playlists: ApplePlaylistsSnapshot
         let origins: QueryOriginSnapshot
         let weather: WeatherSnapshot
     }
@@ -642,6 +645,36 @@ actor QuerySnapshotReader {
         await offMain { await QuerySnapshotReader(modelContainer: container).loadAll() }
     }
 
+    /// Only the parts asked for (popularity, which lives in its own store, is the caller's to add). For custom icons, which run often
+    /// and usually need little more than tags.
+    static func load(_ inputs: CustomIconInputs, container: ModelContainer) async -> QuerySnapshots {
+        await offMain { await QuerySnapshotReader(modelContainer: container).load(inputs) }
+    }
+
+    func load(_ inputs: CustomIconInputs) -> QuerySnapshots {
+        var snapshots = QuerySnapshots()
+        if inputs.contains(.durations) { snapshots.durations = DurationEngine.loadSnapshot(context: modelContext) }
+        if inputs.contains(.bpm) { snapshots.bpm = BPMEngine.loadSnapshot(context: modelContext) }
+        if inputs.contains(.releaseDates) { snapshots.releaseDates = ReleaseDateEngine.loadSnapshot(context: modelContext) }
+        if inputs.contains(.turnover) { snapshots.turnover = AlbumTurnoverEngine.loadSnapshot(context: modelContext) }
+        if inputs.contains(.loved) { snapshots.lovedKeys = LovedTracksEngine.lovedSet(context: modelContext) }
+        if inputs.contains(.flags) { snapshots.flaggedKeys = flaggedKeys() }
+        if inputs.contains(.images) { snapshots.images = ImageStatusSnapshot.load(context: modelContext) }
+        if inputs.contains(.tags) { snapshots.entityTags = EntityTagsEngine.loadSnapshot(context: modelContext) }
+        if inputs.contains(.libraryPresence) { snapshots.libraryPresence = LibraryPresenceSnapshot.load(context: modelContext) }
+        if inputs.contains(.appleMusic) { snapshots.appleMusic = AppleMusicDetailsSnapshot.load() }
+        if inputs.contains(.playlists) { snapshots.playlists = ApplePlaylistsSnapshot.load() }
+        if inputs.contains(.origins) { snapshots.origins = QueryOriginSnapshot.load(context: modelContext) }
+        if inputs.contains(.weather) { snapshots.weather = WeatherSnapshot.load() }
+        return snapshots
+    }
+
+    private func flaggedKeys() -> Set<String> {
+        Set(((try? modelContext.fetch(FetchDescriptor<FlaggedTrack>())) ?? []).map {
+            TextNormalization.lovedKey(artist: $0.artist, track: $0.track)
+        })
+    }
+
     func loadAll() -> Loaded {
         Loaded(
             durations: DurationEngine.loadSnapshot(context: modelContext),
@@ -649,13 +682,12 @@ actor QuerySnapshotReader {
             releaseDates: ReleaseDateEngine.loadSnapshot(context: modelContext),
             turnover: AlbumTurnoverEngine.loadSnapshot(context: modelContext),
             lovedKeys: LovedTracksEngine.lovedSet(context: modelContext),
-            flaggedKeys: Set(((try? modelContext.fetch(FetchDescriptor<FlaggedTrack>())) ?? []).map {
-                TextNormalization.lovedKey(artist: $0.artist, track: $0.track)
-            }),
+            flaggedKeys: flaggedKeys(),
             images: ImageStatusSnapshot.load(context: modelContext),
             entityTags: EntityTagsEngine.loadSnapshot(context: modelContext),
             libraryPresence: LibraryPresenceSnapshot.load(context: modelContext),
             appleMusic: AppleMusicDetailsSnapshot.load(),
+            playlists: ApplePlaylistsSnapshot.load(),
             origins: QueryOriginSnapshot.load(context: modelContext),
             weather: WeatherSnapshot.load()
         )

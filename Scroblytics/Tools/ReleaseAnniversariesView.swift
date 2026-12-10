@@ -158,7 +158,10 @@ struct ReleaseAnniversariesView: View {
                 EntityThumbnail(url: entry.imageURL, entity: .album)
                     .frame(width: AppArtworkSizing.thumbnail, height: AppArtworkSizing.thumbnail)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.album).font(AppTypography.contentTitle).lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(entry.album).font(AppTypography.contentTitle).lineLimit(1)
+                        CustomItemIcons(album: entry.album, artist: entry.artist, font: AppTypography.metadata)
+                    }
                     Text(entry.artist).font(AppTypography.metadata).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)

@@ -135,6 +135,11 @@ struct QueryResultsTable: View {
                         font: AppTypography.compactMetadata,
                         enabled: row.entity.target == .track || row.entity.target == .scrobble
                     )
+                    if row.entity.target == .artist {
+                        CustomItemIcons(artist: row.entity.name, font: AppTypography.compactMetadata)
+                    } else if row.entity.target == .album {
+                        CustomItemIcons(album: row.entity.name, artist: row.entity.artist, font: AppTypography.compactMetadata)
+                    }
                     if row.isNewMusic { NewMusicBadge() }
                 }
                 if let subtitle = row.subtitle, !subtitle.isEmpty {

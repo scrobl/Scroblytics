@@ -46,30 +46,14 @@ enum QueryEngine {
     static func evaluate(_ query: ValidatedQuery, run: QueryRun) -> QueryResult {
         if query.spec.breakdown != nil { return evaluateByYear(query, run: run) }
         let universe = run.evaluationEntities
-        var matched = universe
         var cellsByField: [String: [QueryEntityID: QueryCell]] = [:]
         let matcher = QueryMatcher(calendar: run.calendar, now: run.asOf)
-
-        if !query.groups.isEmpty {
+        let matched = filtered(universe, by: query, run: run, matcher: matcher) { field in
             // Compute each referenced field once, over the whole universe.
-            for group in query.groups {
-                for condition in group where cellsByField[condition.field.cacheKey] == nil {
-                    cellsByField[condition.field.cacheKey] = run.cells(for: condition.field, entities: universe)
-                }
-            }
-            matched = universe.filter { entity in
-                query.groups.contains { group in
-                    group.allSatisfy { condition in
-                        let cell = cellsByField[condition.field.cacheKey]?[entity.id] ?? .missing
-                        return matcher.matches(
-                            cell,
-                            op: condition.op,
-                            operands: condition.operands,
-                            calendar: comparisonCalendar(for: condition.field)
-                        )
-                    }
-                }
-            }
+            if let cells = cellsByField[field.cacheKey] { return cells }
+            let cells = run.cells(for: field, entities: universe)
+            cellsByField[field.cacheKey] = cells
+            return cells
         }
 
         let ordered = sorted(matched, by: query.sorts, run: run)
@@ -100,6 +84,43 @@ enum QueryEngine {
             rows: rows, columns: query.columns, matchedCount: matched.count, universeCount: universe.count,
             pending: report.summary, pendingEntities: report.entities, entityInfo: info
         )
+    }
+
+    /// Only which items the conditions match, in no particular order: what a custom icon needs. No sorting, columns or rows are made,
+    /// and a field several rules use is worked out once for the run. Periods, limits and breakdowns are ignored (an icon has none).
+    static func matching(_ query: ValidatedQuery, run: QueryRun) -> [QueryEntity] {
+        let universe = run.evaluationEntities
+        let matcher = QueryMatcher(calendar: run.calendar, now: run.asOf)
+        return filtered(universe, by: query, run: run, matcher: matcher) { field in
+            run.memoized("matching.\(field.cacheKey)") { run.cells(for: field, entities: universe) }
+        }
+    }
+
+    /// The conditions: any group, all of its conditions. The one reading both of the above share.
+    private static func filtered(
+        _ universe: [QueryEntity], by query: ValidatedQuery, run: QueryRun, matcher: QueryMatcher,
+        cells: (ResolvedField) -> [QueryEntityID: QueryCell]
+    ) -> [QueryEntity] {
+        guard !query.groups.isEmpty else { return universe }
+        var cellsByField: [String: [QueryEntityID: QueryCell]] = [:]
+        for group in query.groups {
+            for condition in group where cellsByField[condition.field.cacheKey] == nil {
+                cellsByField[condition.field.cacheKey] = cells(condition.field)
+            }
+        }
+        return universe.filter { entity in
+            query.groups.contains { group in
+                group.allSatisfy { condition in
+                    let cell = cellsByField[condition.field.cacheKey]?[entity.id] ?? .missing
+                    return matcher.matches(
+                        cell,
+                        op: condition.op,
+                        operands: condition.operands,
+                        calendar: comparisonCalendar(for: condition.field)
+                    )
+                }
+            }
+        }
     }
 
     // MARK: - Break down by calendar year

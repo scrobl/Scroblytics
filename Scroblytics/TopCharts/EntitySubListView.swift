@@ -328,6 +328,7 @@ struct EntitySubListView: View {
                     initialValue: entry.loved, font: AppTypography.compactMetadata,
                     enabled: entity == .track
                 )
+                CustomItemIcons(entity: entity, name: entry.name, artist: entry.artist, font: AppTypography.compactMetadata)
                 PopularityMarker(entity: entity, entry: entry)
             }
 
@@ -410,6 +411,7 @@ struct EntitySubListView: View {
                         initialValue: entry.loved, font: AppTypography.metadata,
                         enabled: entity == .track
                     )
+                    CustomItemIcons(entity: entity, name: entry.name, artist: entry.artist, font: AppTypography.metadata)
                     PopularityMarker(entity: entity, entry: entry)
                 }
                 // An artist's own Tracks tab spans every album — show which

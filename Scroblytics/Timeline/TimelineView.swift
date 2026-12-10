@@ -535,6 +535,7 @@ private struct TimelineTile: View {
                             initialValue: item.loved, font: AppTypography.metadata,
                             enabled: item.entity == .track
                         )
+                        CustomItemIcons(entity: item.entity, name: item.name, artist: item.artist, font: AppTypography.metadata)
                     }
                     if let artist = item.artist {
                         Text(artist).font(AppTypography.metadata).foregroundStyle(.secondary).lineLimit(1)

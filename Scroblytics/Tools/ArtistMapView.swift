@@ -1114,7 +1114,10 @@ private struct ArtistMapPanel: View {
 
     private func header(_ s: ArtistMapModel.Selection) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(s.node.name).font(AppTypography.sectionTitle).lineLimit(2)
+            HStack(spacing: 5) {
+                Text(s.node.name).font(AppTypography.sectionTitle).lineLimit(2)
+                CustomItemIcons(artist: s.node.name, font: AppTypography.supporting)
+            }
             if s.node.isGhost {
                 Text("You haven't played this artist.").font(AppTypography.compactMetadata).foregroundStyle(.secondary)
             } else {
@@ -1156,6 +1159,7 @@ private struct ArtistMapPanel: View {
                                 Circle().fill(model.color(forKey: link.key, group: link.group)).frame(width: 8, height: 8)
                             }
                             Text(link.name).font(AppTypography.supporting).lineLimit(1)
+                            CustomItemIcons(artist: link.name, font: AppTypography.compactMetadata)
                             Spacer(minLength: 4)
                             Text("\(Int((link.weight * 100).rounded()))%").font(AppTypography.compactMetadata).monospacedDigit().foregroundStyle(.secondary)
                         }

@@ -178,6 +178,7 @@ enum EntityTagsEngine {
         let key = EntityTagKey.make(kind: kind, artist: artist, name: name)
         let normalized = LastfmTagNormalization.normalizeList(tags)
         let existing = userTagRow(context: context, key: key)
+        let changed = Set(existing?.tags ?? []) != Set(normalized)
         if normalized.isEmpty {
             if let existing { context.delete(existing) }
         } else if let existing {
@@ -187,6 +188,8 @@ enum EntityTagsEngine {
             context.insert(UserEntityTagCacheEntry(cacheKey: key, tags: normalized, cachedAt: Date()))
         }
         try? context.save()
+        // Reading a song's page caches its tags again; only a real difference is news.
+        if changed { NotificationCenter.default.post(name: .personalTagsDidChange, object: nil) }
     }
 
     /// Applies a tag add/remove the user just made to the cache, on top of what's cached.

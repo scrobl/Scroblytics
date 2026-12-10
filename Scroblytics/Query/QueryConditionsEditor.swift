@@ -11,11 +11,14 @@ struct QueryConditionsEditor: View {
     var asOf: Date = Date()
     /// What an empty condition list means, e.g. "matches every track".
     var emptyText: String?
+    /// Open from the start, where the conditions are the point of the page.
+    var startsExpanded = false
+    @State private var expanded: Bool?
 
     private var conditionCount: Int { groups.reduce(0) { $0 + $1.count } }
 
     var body: some View {
-        DisclosureGroup("Conditions (\(conditionCount))") {
+        DisclosureGroup("Conditions (\(conditionCount))", isExpanded: Binding(get: { expanded ?? startsExpanded }, set: { expanded = $0 })) {
             VStack(alignment: .leading, spacing: 10) {
                 if groups.isEmpty {
                     Text(emptyText ?? "No conditions — matches every \(target.rawValue).")

@@ -442,6 +442,7 @@ private struct LibraryRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(entry.name).font(AppTypography.contentTitle).lineLimit(1)
+                    CustomItemIcons(entity: entity, name: entry.name, artist: entry.artist, font: AppTypography.metadata)
                     PopularityMarker(entity: entity, entry: entry)
                     if entity == .track {
                         TrackFlaggedIndicator(
@@ -472,6 +473,7 @@ private struct LibraryGridCell: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             HStack(spacing: 4) {
                 Text(entry.name).font(AppTypography.compactTitle).lineLimit(1)
+                CustomItemIcons(entity: entity, name: entry.name, artist: entry.artist, font: AppTypography.compactMetadata)
                 PopularityMarker(entity: entity, entry: entry)
                 if entity == .track {
                     TrackFlaggedIndicator(

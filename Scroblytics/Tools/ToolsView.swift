@@ -228,6 +228,8 @@ struct ToolsView: View {
             FlaggedTracksView(modelContainer: modelContainer, navigation: navigation)
         case .duplicateScrobbles:
             DuplicateScrobblesView(modelContainer: modelContainer, navigation: navigation, openQuery: openQuery)
+        case .customIcons:
+            CustomIconsView(modelContainer: modelContainer, openQuery: openQuery)
         case .nameCorrections:
             NameCorrectionsView(modelContainer: modelContainer, navigation: navigation)
         case .rabbitHole:
@@ -262,7 +264,7 @@ struct ToolsView: View {
 
 /// One card on the landing grid.
 struct ToolDescriptor: Identifiable, Hashable {
-    enum Kind: Hashable { case mostRecentMostOften, theClimb, fadingFavorites, missingData, lovedStatusAudit, releaseYearAudit, libraryGaps, songsWithoutAlbums, unscrobbledPlays, tagManagement, similarSounds, flaggedTracks, duplicateScrobbles, rabbitHole, artistMap, albumTurnovers, collageGenerator, chartToppers, multiAlbumTracks, timeMachine, trips, goals, autoPlaylists, nameCorrections, releaseAnniversaries, newInLibrary, query }
+    enum Kind: Hashable { case customIcons, mostRecentMostOften, theClimb, fadingFavorites, missingData, lovedStatusAudit, releaseYearAudit, libraryGaps, songsWithoutAlbums, unscrobbledPlays, tagManagement, similarSounds, flaggedTracks, duplicateScrobbles, rabbitHole, artistMap, albumTurnovers, collageGenerator, chartToppers, multiAlbumTracks, timeMachine, trips, goals, autoPlaylists, nameCorrections, releaseAnniversaries, newInLibrary, query }
     let id: Kind
     let name: String
     let summary: String
@@ -336,6 +338,11 @@ struct ToolDescriptor: Identifiable, Hashable {
             id: .flaggedTracks, name: "Flagged Tracks",
             summary: "Keep a hand-picked collection of tracks to filter, sort, and export.",
             systemImage: "flag.fill", category: "Organize"
+        ),
+        ToolDescriptor(
+            id: .customIcons, name: "Custom Icons",
+            summary: "Your own marks beside songs, by tag or any other rule, shown everywhere the heart and flag are.",
+            systemImage: "star.circle", category: "Organize"
         ),
         ToolDescriptor(
             id: .nameCorrections, name: "Name Corrections",

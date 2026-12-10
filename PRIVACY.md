@@ -21,6 +21,8 @@ comfortable with that. The same information is available inside the app under **
   Scroblytics belong to the app, are the same for everyone who uses it, and are not stored on your Mac separately.
 - **Your Music library.** With your permission the app reads your Music app through macOS's scripting interface for features
   such as matching albums, auditing loved tracks, finding gaps and exporting playlists. That information is not sent anywhere.
+  If a custom icon or a query asks about an Apple Music playlist, the app reads your playlists' names and the songs in the ones
+  you choose, and keeps them in a file in the same folder (`Scroblytics/MusicLibrary/`), never in backups.
   If you turn on *Apple Music library details* in Settings, the app keeps a copy of when each song was added to your library, its
   genre and its tempo tag in a file beside the database (`Scroblytics/MusicLibrary/`), never in backups, which you can delete in Settings.
   The app changes Music only when you ask it to: *Create Apple Music Playlist* (which creates a playlist, or adds tracks to one

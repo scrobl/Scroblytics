@@ -145,6 +145,7 @@ struct DetailHeaderCard<Tags: View>: View {
                 if let onToggleLoved, let stats {
                     lovedHeartButton(loved: stats.loved, action: onToggleLoved)
                 }
+                CustomItemIcons(entity: entity, name: name, artist: subtitle, font: AppTypography.entitySubtitle)
                 if entity == .track {
                     TrackFlaggedIndicator(artist: subtitle ?? "", track: name, font: AppTypography.entitySubtitle)
                     TrackLibraryGapBadge(artist: subtitle ?? "", track: name, font: AppTypography.entitySubtitle)

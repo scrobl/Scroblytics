@@ -122,7 +122,9 @@ actor FlaggedTracksDataReader {
 @Observable
 final class FlaggedTracksStore {
     private(set) var snapshots: [FlaggedTrackSnapshot] = []
-    private(set) var revision = 0
+    private(set) var revision = 0 {
+        didSet { NotificationCenter.default.post(name: .markedTracksDidChange, object: nil) }
+    }
     private(set) var hasLoaded = false
 
     func load(container: ModelContainer, force: Bool = false) async {

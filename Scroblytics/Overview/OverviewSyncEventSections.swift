@@ -83,6 +83,7 @@ struct AlmostMilestonesSection: View {
                     artist: item.artist ?? "", track: item.name, initialValue: false,
                     font: AppTypography.supporting, enabled: item.entity == .track
                 )
+                CustomItemIcons(entity: item.entity, name: item.name, artist: item.artist, font: AppTypography.supporting)
             }
             if let artist = item.artist, item.entity != .artist {
                 Text(artist).font(AppTypography.supporting).foregroundStyle(.secondary).lineLimit(1)

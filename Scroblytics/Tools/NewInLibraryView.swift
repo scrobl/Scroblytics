@@ -160,7 +160,10 @@ struct NewInLibraryView: View {
                     EntityThumbnail(url: album.imageURL, entity: .album)
                         .frame(width: AppArtworkSizing.thumbnail, height: AppArtworkSizing.thumbnail)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(album.album).font(AppTypography.contentTitle).lineLimit(1)
+                        HStack(spacing: 4) {
+                            Text(album.album).font(AppTypography.contentTitle).lineLimit(1)
+                            CustomItemIcons(album: album.album, artist: album.artist, font: AppTypography.metadata)
+                        }
                         Text(album.artist).font(AppTypography.metadata).foregroundStyle(.secondary).lineLimit(1)
                         if let listening {
                             Text(listening.text).font(AppTypography.compactMetadata.monospacedDigit()).foregroundStyle(.secondary).lineLimit(2)

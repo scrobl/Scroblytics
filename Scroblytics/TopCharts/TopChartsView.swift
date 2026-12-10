@@ -565,6 +565,7 @@ private struct TopChartRow: View {
                             initialValue: entry.loved, font: AppTypography.metadata,
                             enabled: entity == .track
                         )
+                        CustomItemIcons(entity: entity, name: entry.name, artist: entry.artist, font: AppTypography.metadata)
                         PopularityMarker(entity: entity, entry: entry)
                     }
                     if let subtitle = entry.artist {
@@ -667,6 +668,7 @@ struct TopChartGridCell: View {
                     initialValue: entry.loved, font: AppTypography.supportingDense,
                     enabled: entity == .track
                 )
+                CustomItemIcons(entity: entity, name: entry.name, artist: entry.artist, font: AppTypography.supportingDense)
                 PopularityMarker(entity: entity, entry: entry)
             }
             if let subtitle = entry.artist {

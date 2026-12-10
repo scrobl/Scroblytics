@@ -12,6 +12,10 @@ import SwiftUI
 enum LayoutSnapshots {
     @MainActor
     static func runHeadlessIfRequested(container: ModelContainer) {
+        if let folder = ProcessInfo.processInfo.environment["SCROBLYTICS_LAYOUT_SNAPSHOT_CUSTOMICONS"] {
+            snapshotCustomIcons(into: folder)
+            return
+        }
         if let folder = ProcessInfo.processInfo.environment["SCROBLYTICS_LAYOUT_SNAPSHOT_NAMECORRECTIONSTOOL"] {
             snapshotNameCorrectionsTool(into: folder)
             return
@@ -710,8 +714,8 @@ enum LayoutSnapshots {
                 // Overview's top picks: the artwork is on the left of a wide tile, and the badge is still in the tile's top-right corner.
                 let picks = VStack(spacing: 1) {
                     ForEach(["Short", "A Very Long Track Title That Goes On And On Past The End Of The Tile"], id: \.self) { title in
-                        TopPickTile(role: "Top track", entry: OverviewTopEntry(name: title, artist: "Artist A", album: "Album Name", playcount: 412, imageURL: nil, loved: true, timeListenedSeconds: nil),
-                                    trend: (0..<30).map { TrendBucket(start: Date().addingTimeInterval(Double($0 - 30) * 86400), count: [2, 1, 4, 3, 6][$0 % 5]) }, metric: .scrobbles, showsLovedStatus: true)
+                        TopPickTile(role: "Top track", entity: .track, entry: OverviewTopEntry(name: title, artist: "Artist A", album: "Album Name", playcount: 412, imageURL: nil, loved: true, timeListenedSeconds: nil),
+                                    trend: (0..<30).map { TrendBucket(start: Date().addingTimeInterval(Double($0 - 30) * 86400), count: [2, 1, 4, 3, 6][$0 % 5]) }, metric: .scrobbles)
                             .entityContextMenu(target: ImageTarget(kind: .track, artist: "Artist A", album: "Album Name", track: title), affordance: .corner(alwaysVisible: true))
                     }
                 }
@@ -1185,6 +1189,144 @@ enum LayoutSnapshots {
                 }
             }
             exit(0)
+        }
+    }
+
+    /// `SCROBLYTICS_LAYOUT_SNAPSHOT_CUSTOMICONS=<folder>`: the Custom Icons tool (empty and with icons), the editor and the marks on a row,
+    /// light and dark. Everything is invented, counts included; the icons live in a database held in memory.
+    @MainActor
+    private static func snapshotCustomIcons(into folder: String) {
+        Task { @MainActor in
+            do {
+                try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+                @MainActor func memory() throws -> ModelContainer {
+                    try ModelContainer(for: Schema(AppSchema.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                }
+                @MainActor func render<V: View>(_ view: V, size: NSSize, scheme: String, name: String) async {
+                    let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, scheme == "dark" ? .dark : .light))
+                    let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+                    window.appearance = NSAppearance(named: scheme == "dark" ? .darkAqua : .aqua)
+                    window.contentView = host
+                    window.setContentSize(size)
+                    for _ in 0..<8 { try? await Task.sleep(for: .milliseconds(150)); host.layoutSubtreeIfNeeded() }
+                    if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                        host.cacheDisplay(in: host.bounds, to: rep)
+                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "\(name)-\(scheme)-\(Int(size.width)).png"))
+                    }
+                }
+                func tag(_ name: String) -> QueryCondition { QueryCondition("myTags", .tagsIsAny, [.tags(normalizing: [name])]) }
+                func icon(_ name: String, _ symbol: String, _ color: String, _ groups: [[QueryCondition]], enabled: Bool = true, target: QueryTarget = .track) -> CustomIconDefinition {
+                    CustomIconDefinition(name: name, symbol: symbol, colorHex: color, rule: CustomIconDefinition.rule(target: target, groups: groups), isEnabled: enabled)
+                }
+                let loved = QueryCondition("loved", .isTrue)
+                let samples = [
+                    icon("Live", "mic.fill", "#8E5CF7", [[tag("live")]]),
+                    icon("Explicit", "e.square.fill", "#C92A2A", [[tag("explicit")]]),
+                    icon("Piano", "pianokeys", "#0F9AA8", [[tag("piano")]]),
+                    icon("Old favourites with a name long enough to need cutting off", "crown.fill", "#B8860B", [[loved, QueryCondition("plays", .greaterThanOrEqual, [.number(20)])], [tag("classic")]]),
+                    icon("Workout", "dumbbell.fill", "#2E9E49", [[tag("workout")]], enabled: false),
+                ]
+                var onTrip = QueryCondition("inPlaylist", .isTrue)
+                onTrip.field.parameters[QueryFieldRegistry.playlistParameterID] = .text("Road Trip")
+                let playlistSample = icon("Road trip", "car.fill", "#2F6FDB", [[onTrip]])
+                let itemSamples = [
+                    icon("On vinyl", "opticaldisc.fill", "#2F6FDB", [[tag("vinyl")]], target: .album),
+                    icon("Seen live", "ticket.fill", "#E8730C", [[tag("seen live")]], target: .artist),
+                ]
+                let invented = [12, 34, 5, 1, 0, 0]
+                let key = CustomIconKey.track(artist: "Artist A", title: "Song One")
+                let container = try memory()
+                for sample in samples + [playlistSample] + itemSamples { try CustomIconLibrary.save(sample, context: container.mainContext) }
+                let store = CustomIconStore(timing: CustomIconStore.Timing(prompt: .milliseconds(10), atLaunch: .milliseconds(10), backgroundInterval: 1))
+                store.start(container: container, compute: { definitions in
+                    var result = CustomIconEngine.Result()
+                    for (index, definition) in definitions.enumerated() where definition.isEnabled {
+                        let marked = switch definition.rule?.target {
+                        case .album: CustomIconKey.album(artist: "Artist A", album: "Album One")
+                        case .artist: CustomIconKey.artist("Artist A")
+                        default: key
+                        }
+                        result.marks.matches[definition.id] = Set((0..<invented[index % invented.count]).map { $0 == 0 ? marked : "\($0)" })
+                    }
+                    return result
+                }, cacheURL: nil)
+                try await Task.sleep(for: .milliseconds(300))
+
+                let emptyContainer = try memory()
+                let emptyStore = CustomIconStore()
+                emptyStore.start(container: emptyContainer, cacheURL: nil)
+                let loveStore = LovedTracksStore()
+                let flagStore = FlaggedTracksStore()
+                for scheme in ["light", "dark"] {
+                    for width in [900, 560] as [CGFloat] {
+                        await render(
+                            CustomIconsView(modelContainer: container, openQuery: { _, _, _ in }).environment(store).modelContainer(container),
+                            size: NSSize(width: width, height: 720), scheme: scheme, name: "tool"
+                        )
+                    }
+                    await render(
+                        CustomIconsView(modelContainer: emptyContainer, openQuery: { _, _, _ in }).environment(emptyStore).modelContainer(emptyContainer),
+                        size: NSSize(width: 700, height: 460), scheme: scheme, name: "tool-empty"
+                    )
+                    await render(
+                        CustomIconEditor(modelContainer: container, definition: icon("Live", "mic.fill", "#8E5CF7", [[tag("live")]]), isNew: false).modelContainer(container),
+                        size: NSSize(width: 700, height: 760), scheme: scheme, name: "editor"
+                    )
+                    await render(
+                        CustomIconEditor(modelContainer: container, definition: playlistSample, isNew: false).modelContainer(container),
+                        size: NSSize(width: 700, height: 820), scheme: scheme, name: "editor-playlist"
+                    )
+                    await render(
+                        CustomIconEditor(modelContainer: container, definition: icon("", "star.fill", "#E8730C", []), isNew: true).modelContainer(container),
+                        size: NSSize(width: 620, height: 640), scheme: scheme, name: "editor-new"
+                    )
+                    await render(
+                        CustomIconEditor(modelContainer: container, definition: itemSamples[0], isNew: false).modelContainer(container),
+                        size: NSSize(width: 700, height: 760), scheme: scheme, name: "editor-album"
+                    )
+                    await render(
+                        CustomIconEditor(modelContainer: container, definition: icon("Running", "heart.fill", "#2F6FDB", [[tag("live")]]), isNew: false, symbolSearch: "heart").modelContainer(container),
+                        size: NSSize(width: 700, height: 760), scheme: scheme, name: "editor-search"
+                    )
+                    await render(
+                        CustomIconEditor(modelContainer: container, definition: icon("Running", "iphone", "#2F6FDB", [[tag("live")]]), isNew: false).modelContainer(container),
+                        size: NSSize(width: 700, height: 760), scheme: scheme, name: "editor-suggested"
+                    )
+                    await render(
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 4) {
+                                Text("Album One").font(AppTypography.contentTitle)
+                                CustomItemIcons(album: "Album One", artist: "Artist A", font: AppTypography.metadata)
+                            }
+                            HStack(spacing: 4) {
+                                Text("Artist A").font(AppTypography.contentTitle)
+                                CustomItemIcons(artist: "Artist A", font: AppTypography.metadata)
+                            }
+                        }
+                        .environment(store).padding(16),
+                        size: NSSize(width: 320, height: 90), scheme: scheme, name: "item-rows"
+                    )
+                    // Wide, then too narrow for all of the icons, then narrower than the name.
+                    for width in [320, 150, 90] as [CGFloat] {
+                        await render(
+                            VStack(alignment: .leading, spacing: 10) {
+                                ForEach(["Song One", "Song Without Icons"], id: \.self) { title in
+                                    HStack(spacing: 4) {
+                                        Text(title).font(AppTypography.contentTitle).lineLimit(1)
+                                        TrackLovedIndicator(artist: "Artist A", track: title, initialValue: false, font: AppTypography.metadata)
+                                    }
+                                }
+                            }
+                            .environment(store).environment(loveStore).environment(flagStore).environment(LibraryGapBadgeStore()).padding(16),
+                            size: NSSize(width: width, height: 90), scheme: scheme, name: "row"
+                        )
+                    }
+                }
+                exit(0)
+            } catch {
+                print("FAIL \(error)")
+                exit(1)
+            }
         }
     }
 

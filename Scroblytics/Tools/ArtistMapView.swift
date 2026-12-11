@@ -32,10 +32,13 @@ final class ArtistMapModel {
         /// From a seed: the artist the map is drawn from, and how many steps out it reaches (1 or 2).
         var seedArtist: String?
         var reach = 1
+        /// From a seed: the seed is whoever is playing, and moves to the next artist when the track changes. Picking any other seed,
+        /// or leaving the seed map, ends it.
+        var followsNowPlaying = false
 
         init() {}
 
-        private enum CodingKeys: String, CodingKey { case mode, count, periodId, minMatchPercent, showGhosts, showArtwork, colorBy, seedArtist, reach }
+        private enum CodingKeys: String, CodingKey { case mode, count, periodId, minMatchPercent, showGhosts, showArtwork, colorBy, seedArtist, reach, followsNowPlaying }
 
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -49,6 +52,7 @@ final class ArtistMapModel {
             colorBy = try values.decodeIfPresent(ColorBy.self, forKey: .colorBy) ?? .group
             seedArtist = try values.decodeIfPresent(String.self, forKey: .seedArtist)
             reach = min(2, max(1, try values.decodeIfPresent(Int.self, forKey: .reach) ?? 1))
+            followsNowPlaying = try values.decodeIfPresent(Bool.self, forKey: .followsNowPlaying) ?? false
         }
     }
 
@@ -273,21 +277,53 @@ final class ArtistMapModel {
         updateAnswered()
     }
 
-    /// Picks `name` as the seed, switches to the seed map and, once it is drawn from what is saved, looks up what is missing (choosing a
-    /// seed is the request to ask Last.fm about it).
+    /// Picks `name` as the seed (the person's own choice, which ends following what is playing), switches to the seed map and, once it is
+    /// drawn from what is saved, looks up what is missing (choosing a seed is the request to ask Last.fm about it).
     func chooseSeed(_ name: String) {
+        options.followsNowPlaying = false
+        seed(name)
+    }
+
+    private func seed(_ name: String) {
         lookupAfterRescope = true
         let before = options
         options.mode = .seed
-        options.seedArtist = name
+        // As you have it spelled, when you have played them.
+        options.seedArtist = library[ArtistMapNames.key(name)]?.name ?? name
         if options == before { Task { await rescope() } }
     }
 
     /// Draws the map from an artist asked for elsewhere in the app. A period in which they weren't played would leave them alone in
     /// the middle, so it widens to All time then.
     func showFromElsewhere(_ name: String) {
+        options.followsNowPlaying = false
+        widenIfNotPlayed(name)
+        seed(name)
+    }
+
+    /// Seeds the map from `artist`, who is playing, and keeps doing so as the playing artist changes.
+    func followNowPlaying(_ artist: String) {
+        widenIfNotPlayed(artist)
+        options.followsNowPlaying = true
+        seed(artist)
+    }
+
+    func stopFollowingNowPlaying() { options.followsNowPlaying = false }
+
+    /// The track playing changed (or the map has just opened): while following, the map moves to the artist now playing. Nothing
+    /// playing leaves the map as it is. Returns whether the map moved.
+    @discardableResult
+    func nowPlayingChanged(artist: String?) -> Bool {
+        guard options.followsNowPlaying, options.mode == .seed, !isSnapshotSample,
+              let artist = artist?.trimmingCharacters(in: .whitespacesAndNewlines), !artist.isEmpty,
+              ArtistMapNames.key(artist) != seedKey else { return false }
+        widenIfNotPlayed(artist)
+        seed(artist)
+        return true
+    }
+
+    private func widenIfNotPlayed(_ name: String) {
         if !wasPlayedInPeriod(name) { options.periodId = "alltime" }
-        chooseSeed(name)
     }
 
     private func wasPlayedInPeriod(_ name: String) -> Bool {
@@ -302,6 +338,8 @@ final class ArtistMapModel {
     }
 
     func optionsChanged(from old: Options) {
+        // Following what is playing only means something on the seed map.
+        if old.mode == .seed, options.mode != .seed, options.followsNowPlaying { options.followsNowPlaying = false }
         if old.count != options.count || old.periodId != options.periodId || old.mode != options.mode
             || old.seedArtist != options.seedArtist || old.reach != options.reach {
             Task { await rescope() }
@@ -309,6 +347,7 @@ final class ArtistMapModel {
             // Only the colors changed: the layout stays as it is and the canvas just draws again.
             var recoloured = old
             recoloured.colorBy = options.colorBy
+            recoloured.followsNowPlaying = options.followsNowPlaying
             if recoloured == options { return }
             scheduleRebuild()
         }
@@ -624,6 +663,7 @@ struct ArtistMapView: View {
 
     @Environment(\.modelContext) private var modelContext
     @Environment(ArtistMapRouter.self) private var router: ArtistMapRouter?
+    @Environment(NowPlayingStore.self) private var nowPlayingStore: NowPlayingStore?
     @State private var model: ArtistMapModel
     @State private var showingSeedSearch = false
     /// True once the saved choices and the history are in, so an artist asked for elsewhere can be drawn over them.
@@ -672,6 +712,7 @@ struct ArtistMapView: View {
                         Text("The map puts that artist in the middle and draws the artists in your library that Last.fm says are most similar around it, the closest ones nearest.")
                     } actions: {
                         Button("Choose artist…") { showingSeedSearch = true }
+                        nowPlayingButton
                     }
                     .frame(maxWidth: .infinity, minHeight: 240)
                 } else {
@@ -712,12 +753,15 @@ struct ArtistMapView: View {
             await model.start()
             guard !Task.isCancelled else { return }
             isReady = true
-            showRequestedArtist()
+            // An artist asked for elsewhere comes first; otherwise, when following, whoever is playing now.
+            if !showRequestedArtist() { model.nowPlayingChanged(artist: playingArtist) }
             #if DEBUG
             if Tour.minutes != nil { await model.runTourScript() }
             #endif
         }
         .onChange(of: router?.request?.id) { if isReady { showRequestedArtist() } }
+        // The artist, not the track: a new song by the same artist leaves the map as it is.
+        .onChange(of: playingArtist.map(ArtistMapNames.key)) { if isReady { model.nowPlayingChanged(artist: playingArtist) } }
         .onDisappear { isReady = false }
         .onReceive(NotificationCenter.default.publisher(for: .artistOriginDidUpdate)) { _ in
             guard !model.isSnapshotSample else { return }
@@ -730,10 +774,42 @@ struct ArtistMapView: View {
         }
     }
 
-    private func showRequestedArtist() {
-        guard let artist = router?.take() else { return }
+    /// Whoever is playing now (the shelf's Now Playing, so it needs View › Show Now Playing), if anyone.
+    private var playingArtist: String? {
+        guard let artist = nowPlayingStore?.track?.artist.trimmingCharacters(in: .whitespacesAndNewlines), !artist.isEmpty else { return nil }
+        return artist
+    }
+
+    @discardableResult
+    private func showRequestedArtist() -> Bool {
+        guard let artist = router?.take() else { return false }
         showingSeedSearch = false
         model.showFromElsewhere(artist)
+        return true
+    }
+
+    /// "Now playing" beside "Choose artist…": the seed becomes the artist playing, and follows the music. Shown while something is
+    /// playing, and while following (so there is always a way to stop).
+    @ViewBuilder
+    private var nowPlayingButton: some View {
+        let following = model.options.followsNowPlaying
+        if let playing = playingArtist {
+            Button {
+                if following { model.stopFollowingNowPlaying() } else { model.followNowPlaying(playing) }
+            } label: {
+                Label(following ? "Following: \(playing)" : "Now playing: \(playing)", systemImage: following ? "play.circle.fill" : "play.circle").lineLimit(1).frame(maxWidth: 260)
+            }
+            .tint(following ? .accentColor : nil)
+            .help(following
+                  ? "The map moves to each artist as they play. Click to stop following, or choose an artist to keep that one."
+                  : "Draw the map from \(playing), who is playing now, and move it to each artist that plays next.")
+        } else if following {
+            Button { model.stopFollowingNowPlaying() } label: {
+                Label("Following what's playing", systemImage: "play.circle.fill").lineLimit(1).frame(maxWidth: 260)
+            }
+            .tint(.accentColor)
+            .help("Nothing is playing now. The map stays on the last artist and moves to the next one that plays. Click to stop following.")
+        }
     }
 
     /// "‹ Library › Artist Map": the way back to the tab or page the map was asked for from, as the Query page shows its way back.
@@ -781,6 +857,7 @@ struct ArtistMapView: View {
                     Label(model.options.seedArtist ?? "Choose artist…", systemImage: "person.crop.circle.badge.plus").lineLimit(1)
                 }
                 .help("Search your library for the artist to draw the map from.")
+                nowPlayingButton
                 Picker("Reach", selection: $model.options.reach) {
                     Text("1 step").tag(1)
                     Text("2 steps").tag(2)

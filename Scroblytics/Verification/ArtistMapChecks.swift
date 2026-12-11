@@ -688,6 +688,24 @@ enum ArtistMapChecks {
         r.check("an artist played in the map's period keeps it", model.options.mode == .seed && model.options.seedArtist == "Recent Artist" && model.options.periodId == "last30", model.options.periodId)
         model.showFromElsewhere("Old Artist")
         r.check("an artist not played in it widens the map to All time", model.options.seedArtist == "Old Artist" && model.options.periodId == "alltime", model.options.periodId)
+
+        // Following what is playing.
+        r.check("asking for an artist from elsewhere does not follow what is playing", !model.options.followsNowPlaying)
+        model.followNowPlaying("Recent Artist")
+        r.check("following starts from the artist playing", model.options.followsNowPlaying && model.options.mode == .seed && model.options.seedArtist == "Recent Artist", "\(model.options)")
+        r.check("the same artist playing another song changes nothing (whatever the case)", !model.nowPlayingChanged(artist: "recent artist") && model.options.seedArtist == "Recent Artist")
+        r.check("nothing playing leaves the map as it is", !model.nowPlayingChanged(artist: nil) && !model.nowPlayingChanged(artist: "  ") && model.options.seedArtist == "Recent Artist" && model.options.followsNowPlaying)
+        r.check("a different artist playing moves the map and keeps following", model.nowPlayingChanged(artist: "Old Artist") && model.options.seedArtist == "Old Artist" && model.options.followsNowPlaying)
+        model.chooseSeed("Recent Artist")
+        r.check("choosing an artist by hand stops following", !model.options.followsNowPlaying && !model.nowPlayingChanged(artist: "Old Artist") && model.options.seedArtist == "Recent Artist")
+        model.followNowPlaying("Old Artist")
+        let onSeedMap = model.options
+        model.options.mode = .top
+        model.optionsChanged(from: onSeedMap)
+        r.check("leaving the seed map stops following", !model.options.followsNowPlaying && !model.nowPlayingChanged(artist: "Recent Artist"))
+        let saved = try? JSONDecoder().decode(ArtistMapModel.Options.self, from: JSONEncoder().encode(onSeedMap))
+        let earlier = try? JSONDecoder().decode(ArtistMapModel.Options.self, from: Data(#"{"mode":"seed","seedArtist":"Artist A","reach":2}"#.utf8))
+        r.check("the choice is saved, and settings saved before it existed do not follow", saved?.followsNowPlaying == true && earlier?.followsNowPlaying == false && earlier?.seedArtist == "Artist A")
     }
 
     @MainActor
@@ -782,14 +800,25 @@ enum ArtistMapSnapshots {
                 ("waiting-light", 60, false, "light", 1100, wideArea), ("refresh-dark", 60, false, "dark", 1100, wideArea),
                 ("tall-light", 100, true, "light", 1700, CGSize(width: 1300, height: 900)),
                 ("country-light", 60, true, "light", 1100, wideArea), ("country-dark", 60, true, "dark", 1100, wideArea),
+                ("seed-offer-light", 90, true, "light", 1100, wideArea), ("seed-follow-dark", 90, true, "dark", 1100, wideArea),
+                ("seed-follow-narrow", 90, false, "light", 760, narrowArea),
             ]
             for variant in variants {
                 let model = variant.name.hasPrefix("seed")
                     ? ArtistMapModel.sampleSeed(container: container, steps: variant.name.contains("two") ? 2 : 1, showGhosts: variant.ghosts, canvas: variant.area)
                     : ArtistMapModel.sample(container: container, artists: variant.artists, showGhosts: variant.ghosts, canvas: variant.area)
+                // Someone else is playing (the button offers them), or the seed is (and the map follows).
+                let playing = NowPlayingStore()
+                if variant.name.hasPrefix("seed-offer") {
+                    playing.showTrackForSnapshot(NowPlayingTrack(artist: "Charlie Quartet", album: "Album", track: "Song", imageURL: nil))
+                } else if variant.name.hasPrefix("seed-follow") {
+                    model.options.followsNowPlaying = true
+                    playing.showTrackForSnapshot(NowPlayingTrack(artist: variant.name.contains("narrow") ? "Bravo 2 and a Much Longer Name Than Fits" : "Bravo 2", album: "Album", track: "Song", imageURL: nil))
+                }
                 let view = NavigationStack {
                     ArtistMapView(modelContainer: container, navigation: DetailNavigationCoordinator(origin: .tools), openQuery: { _, _, _ in }, sample: model)
                 }
+                .environment(playing)
                 .environment(LovedTracksStore())
                 .environment(FlaggedTracksStore())
                 .environment(PopularityStore())

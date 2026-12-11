@@ -34,6 +34,11 @@ final class NowPlayingStore {
         }
     }
 
+    #if DEBUG
+    /// For the offscreen snapshots: shows `track` as playing without asking Last.fm.
+    func showTrackForSnapshot(_ track: NowPlayingTrack?) { self.track = track }
+    #endif
+
     /// Offline mode switched on or off: stop (and clear) or resume.
     private func offlineModeChanged() {
         if ConnectivityGate.isOffline {

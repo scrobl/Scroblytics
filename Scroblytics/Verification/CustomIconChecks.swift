@@ -28,6 +28,7 @@ enum CustomIconChecks {
                 try library(check)
                 try await store(check)
                 try await editorCount(check)
+                try await tooltips(check)
                 try await realLibrary(container, check)
             } catch {
                 check("no errors", false, "\(error)")
@@ -418,6 +419,111 @@ enum CustomIconChecks {
     }
 
     // MARK: - Saved icons and backup
+
+    // MARK: - Tooltips
+
+    /// What SwiftUI would show as a tooltip at every point of `view`, found by asking the tooltip manager SwiftUI keeps for the window
+    /// (a private class, so a made-up tooltip is looked for first: `nil` means this macOS no longer answers and the result says nothing).
+    @MainActor
+    private static func tooltips<Content: View>(of view: Content, width: CGFloat, height: CGFloat) async -> Set<String> {
+        let host = NSHostingView(rootView: view.frame(width: width, height: height, alignment: .topLeading))
+        // SwiftUI sets its tooltips up only once the window is on screen: here it is, but fully transparent and deaf to the mouse.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        window.acceptsMouseMovedEvents = true
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.hasShadow = false
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        for _ in 0..<6 { try? await Task.sleep(for: .milliseconds(120)); host.layoutSubtreeIfNeeded() }
+        func move(_ point: NSPoint) {
+            if let event = NSEvent.mouseEvent(
+                with: .mouseMoved, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0
+            ) { window.sendEvent(event) }
+        }
+        for y in stride(from: 4.0, to: Double(height), by: 24) { for x in stride(from: 4.0, to: Double(width), by: 24) { move(NSPoint(x: x, y: y)) } }
+        try? await Task.sleep(for: .milliseconds(150))
+        let selector = NSSelectorFromString("dynamicToolTipStringAtPoint:trackingRect:")
+        typealias Lookup = @convention(c) (AnyObject, Selector, NSPoint, UnsafeMutablePointer<NSRect>) -> AnyObject?
+        var found: Set<String> = []
+        for area in host.trackingAreas {
+            guard let owner = area.owner as? NSObject, owner.responds(to: selector),
+                  let implementation = class_getMethodImplementation(type(of: owner), selector) else { continue }
+            let lookup = unsafeBitCast(implementation, to: Lookup.self)
+            for y in stride(from: 1.0, to: Double(height), by: 3) {
+                for x in stride(from: 1.0, to: Double(width), by: 3) {
+                    var rect = NSRect.zero
+                    if let text = lookup(owner, selector, NSPoint(x: x, y: y), &rect) { found.insert("\(text)") }
+                }
+            }
+        }
+        return found
+    }
+
+    /// Pointing at an icon names it, wherever icons are drawn.
+    @MainActor
+    private static func tooltips(_ check: Check) async throws {
+        check("the tooltip probe finds a tooltip it knows is there", await tooltips(of: Text("Hover").help("PROBE-TIP").padding(), width: 200, height: 80).contains("PROBE-TIP"), "")
+
+        let container = try memoryContainer()
+        let folder = FileManager.default.temporaryDirectory.appending(path: "customicons-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var songs: Set<String> = [
+            CustomIconKey.track(artist: "Artist A", title: "Track Title"),
+            CustomIconKey.track(artist: "Artist A", title: "A Song Title Long Enough To Make The Header Wrap Onto A Second Line Here"),
+        ]
+        for number in 1...12 { songs.insert(CustomIconKey.track(artist: "Artist A", title: "Song \(number)")) }
+        let marked = songs
+        let compute: CustomIconStore.Compute = { definitions in
+            var result = CustomIconEngine.Result()
+            for definition in definitions where definition.isEnabled {
+                switch definition.rule?.target {
+                case .album: result.marks.matches[definition.id] = [CustomIconKey.album(artist: "Artist A", album: "Album Name")]
+                case .artist: result.marks.matches[definition.id] = [CustomIconKey.artist("Artist A")]
+                default: result.marks.matches[definition.id] = marked
+                }
+            }
+            return result
+        }
+        try CustomIconLibrary.save(icon("Tip One", [[QueryCondition("loved", .isTrue)]], order: 0), context: container.mainContext)
+        try CustomIconLibrary.save(icon("Tip Two", [[QueryCondition("loved", .isTrue)]], order: 1), context: container.mainContext)
+        try CustomIconLibrary.save(icon("Tip Album", [[QueryCondition("loved", .isTrue)]], target: .album, order: 2), context: container.mainContext)
+        try CustomIconLibrary.save(icon("Tip Artist", [[QueryCondition("loved", .isTrue)]], target: .artist, order: 3), context: container.mainContext)
+        let store = CustomIconStore(timing: CustomIconStore.Timing(prompt: .milliseconds(60), atLaunch: .milliseconds(60), backgroundInterval: 1))
+        store.start(container: container, compute: compute, cacheURL: folder.appending(path: "CustomIcons.json"))
+        try? await Task.sleep(for: .milliseconds(500))
+        let expected: Set<String> = ["Tip One", "Tip Two"]
+
+        func inApp<Content: View>(_ content: Content) -> some View {
+            content
+                .modelContainer(container)
+                .environment(PopularityStore())
+                .environment(LovedTracksStore())
+                .environment(FlaggedTracksStore())
+                .environment(LibraryGapBadgeStore())
+                .environment(store)
+                .environment(\.colorScheme, .light)
+        }
+        let icons = store.icons(for: .track, artist: "Artist A", name: "Track Title")
+        check("the made-up icons are there", icons.map(\.name) == ["Tip One", "Tip Two"], "\(icons.map(\.name))")
+        let strip = await tooltips(of: inApp(CustomIconStrip(icons: icons, font: .system(size: 13)).padding(20)), width: 300, height: 80)
+        check("an icon strip on its own names each icon", expected.isSubset(of: strip), "\(strip.sorted())")
+        let header = await tooltips(of: inApp(DetailSnapshots.trackCard(stats: DetailSnapshots.sampleStats(), facts: []).padding(16)), width: 900, height: 520)
+        check("a song page's header names each icon", expected.isSubset(of: header), "\(header.sorted())")
+        for width in [900.0, 560.0, 420.0] {
+            let track = await tooltips(of: inApp(DetailSnapshots.trackCard(stats: DetailSnapshots.sampleStats(), facts: [], name: "A Song Title Long Enough To Make The Header Wrap Onto A Second Line Here").padding(16)), width: width, height: 560)
+            check("a song page's header with a long title names each icon at \(Int(width)) wide", expected.isSubset(of: track), "\(track.sorted())")
+            let album = await tooltips(of: inApp(DetailSnapshots.albumCard(stats: DetailSnapshots.sampleStats(), turnover: .ready(DetailSnapshots.sampleTurnover(total: 11, tracks: [.init(title: "Song 1", heardThisCycle: true)]))).padding(16)), width: width, height: 560)
+            check("an album page's header names its icon at \(Int(width)) wide", album.contains("Tip Album"), "\(album.sorted())")
+            let artist = await tooltips(of: inApp(DetailSnapshots.artistCard(stats: DetailSnapshots.sampleStats()).padding(16)), width: width, height: 560)
+            check("an artist page's header names its icon at \(Int(width)) wide", artist.contains("Tip Artist"), "\(artist.sorted())")
+        }
+        let table = await tooltips(of: inApp(DetailSnapshots.table().padding(16)), width: 900, height: 560)
+        check("an album's song table names each icon", expected.isSubset(of: table), "\(table.sorted())")
+    }
 
     @MainActor
     private static func memoryContainer() throws -> ModelContainer {

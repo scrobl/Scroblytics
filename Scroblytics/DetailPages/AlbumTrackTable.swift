@@ -242,7 +242,6 @@ struct AlbumTrackTable: View {
                 target: ImageTarget(kind: .track, artist: who.artist, album: row.entry?.album ?? album, track: who.name),
                 currentImageURL: row.entry?.imageURL
             )
-            .help(row.entry == nil ? "Not played in this period. Click to open the track (it shows this album's plays first)." : "")
     }
 
     private func rowContent(_ row: AlbumTrackRow, maxValue: Int) -> some View {
@@ -256,7 +255,9 @@ struct AlbumTrackTable: View {
             // The loved, flagged and "not in your library" marks belong to the track, not to its plays, so a dimmed row shows them too
             // (under the names its page opens with, which are the names a flag or love is saved under).
             HStack(spacing: 4) {
+                // On the name alone: a tooltip on the whole row would replace those of the icons beside it, even an empty one.
                 Text(row.title).font(AppTypography.contentTitle).lineLimit(1)
+                    .help(played ? "" : "Not played in this period. Click to open the track (it shows this album's plays first).")
                 TrackLovedIndicator(artist: who.artist, track: who.name, initialValue: row.entry?.loved ?? false, font: AppTypography.metadata, enabled: true)
                 if let entry = row.entry {
                     PopularityMarker(entity: .track, entry: entry)

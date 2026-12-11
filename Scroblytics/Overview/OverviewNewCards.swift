@@ -206,27 +206,28 @@ struct NewInLibraryCard: View {
                     currentImageURL: entry.imageURL
                 )
         } else {
-            Button { NewLibraryAlbumActions.openInMusic(entry) } label: { label(entry) }
+            Button { NewLibraryAlbumActions.openInMusic(entry) } label: { label(entry, help: NewLibraryAlbumActions.musicHelp) }
                 .buttonStyle(.plain)
                 .disabled(Connectivity.shared.isOffline)
-                .help(NewLibraryAlbumActions.musicHelp)
                 .drillDownHighlight()
                 .contextMenu { NewLibraryAlbumActions.musicButton(entry) }
         }
     }
 
-    private func label(_ entry: NewLibraryAlbum) -> some View {
+    /// `help` goes on the texts, not on the whole row: a tooltip on the row would replace those of the album's icons.
+    private func label(_ entry: NewLibraryAlbum, help: String = "") -> some View {
         HStack(spacing: 10) {
             OverviewThumbnail(url: entry.imageURL)
                 .frame(width: 48, height: 48)
+                .help(help)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 4) {
-                    Text(entry.album).font(AppTypography.contentTitle).lineLimit(1)
+                    Text(entry.album).font(AppTypography.contentTitle).lineLimit(1).help(help)
                     CustomItemIcons(album: entry.album, artist: entry.artist, font: AppTypography.metadata)
                 }
-                Text(entry.artist).font(AppTypography.metadata).foregroundStyle(.secondary).lineLimit(1)
+                Text(entry.artist).font(AppTypography.metadata).foregroundStyle(.secondary).lineLimit(1).help(help)
                 Text("Added \(entry.added.formatted(date: .abbreviated, time: .omitted))")
-                    .font(AppTypography.metadata).foregroundStyle(.tertiary).lineLimit(1)
+                    .font(AppTypography.metadata).foregroundStyle(.tertiary).lineLimit(1).help(help)
             }
             Spacer(minLength: 4)
             OverviewValueChip(text: entry.plays == 0 ? "Not played" : "\(entry.plays) \(entry.plays == 1 ? "play" : "plays")")

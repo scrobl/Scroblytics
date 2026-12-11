@@ -1072,7 +1072,7 @@ private struct ArtistMapCanvas: View {
             let r = displayRadius(node)
             let text = Self.shortName(node.name)
             let width = Self.estimatedWidth(text) + 6
-            let frame = CGRect(x: p.x - width / 2, y: p.y + r + 2, width: width, height: 14)
+            let frame = CGRect(x: p.x - width / 2, y: p.y + r + CGFloat(ArtistMapLayout.labelOffset), width: width, height: CGFloat(ArtistMapLayout.labelHeight))
             if item.priority > 1, placed.contains(where: { $0.intersects(frame) }) { continue }
             placed.append(frame)
             labelAt[item.index] = CGPoint(x: p.x, y: frame.midY)
@@ -1116,12 +1116,10 @@ private struct ArtistMapCanvas: View {
     }
 
     /// Long names are cut for the map; the side panel and the tooltip carry the whole name.
-    private static func shortName(_ name: String) -> String { name.count > 26 ? String(name.prefix(25)) + "…" : name }
+    private static func shortName(_ name: String) -> String { ArtistMapLayout.shortName(name) }
 
     /// About how wide a label is in 11-point type (characters in other scripts are wider).
-    private static func estimatedWidth(_ text: String) -> CGFloat {
-        text.unicodeScalars.reduce(0) { $0 + ($1.value > 0x2E80 ? 11.5 : 6.2) }
-    }
+    private static func estimatedWidth(_ text: String) -> CGFloat { CGFloat(ArtistMapLayout.estimatedLabelWidth(text)) }
 
     @ViewBuilder
     private func hitArea(index: Int, node: ArtistMapGraph.Node, size: CGSize) -> some View {

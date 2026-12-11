@@ -424,6 +424,34 @@ enum ArtistMapChecks {
         } }
         let inside = radial.allSatisfy { $0.x >= 0 && $0.x <= 1 && $0.y >= 0 && $0.y <= 1 }
         r.check("no dots overlap and all stay inside the canvas, and the same map lays out the same way", worst <= 0 && inside && radial == ArtistMapLayout.radial(graph: graph, seedKey: key("Seed"), canvas: canvas, radii: sizes), "worst overlap \(worst)")
+        // Names are written under their dots: no dot may sit on another's name, and a close match must not crowd the seed.
+        func labelClash(_ graph: ArtistMapGraph, _ points: [CGPoint], _ radii: [Double], canvas: CGSize, seed: String?) -> (clashes: Int, closest: Double) {
+            let widths = ArtistMapLayout.labelWidths(for: graph, seedKey: seed)
+            var clashes = 0
+            for i in graph.nodes.indices where widths[i] > 0 {
+                let cx = Double(points[i].x) * canvas.width, cy = Double(points[i].y) * canvas.height
+                let minX = cx - widths[i] / 2, maxX = cx + widths[i] / 2
+                let minY = cy + radii[i] + ArtistMapLayout.labelOffset, maxY = minY + ArtistMapLayout.labelHeight
+                for j in graph.nodes.indices where j != i {
+                    let px = Double(points[j].x) * canvas.width, py = Double(points[j].y) * canvas.height
+                    let nx = min(max(px, minX), maxX), ny = min(max(py, minY), maxY)
+                    if hypot(px - nx, py - ny) < radii[j] - 0.5 { clashes += 1 }
+                }
+            }
+            return (clashes, 0)
+        }
+        r.check("no dot sits on another's name on a seed map", labelClash(graph, radial, sizes, canvas: canvas, seed: key("Seed")).clashes == 0, "\(labelClash(graph, radial, sizes, canvas: canvas, seed: key("Seed")).clashes)")
+        // A seed with one very close neighbor and one further out (large dots, as on a real map): the neighbor still clears the seed's dot and name.
+        let fewScope = ["Seed", "Close", "Further"].map { ArtistMapEntry(name: $0, plays: 100) }
+        let fewAnswers: [String: [SimilarArtist]] = [key("Seed"): [sim("Close", 0.92), sim("Further", 0.45)], key("Close"): [sim("Seed", 0.9), sim("Further", 0.4)]]
+        let fewGraph = ArtistMapGraph.build(scope: fewScope, libraryKeys: Set(fewScope.map { key($0.name) }), neighbors: fewAnswers).filtered(minMatch: 0.3, showGhosts: false, alwaysKeep: key("Seed"))
+        let fewSizes = [Double](repeating: 24, count: fewGraph.nodes.count)
+        for size in [CGSize(width: 700, height: 450), CGSize(width: 420, height: 450), CGSize(width: 1300, height: 900)] {
+            let few = ArtistMapLayout.radial(graph: fewGraph, seedKey: key("Seed"), canvas: size, radii: fewSizes)
+            let seedPoint = few[fewGraph.index(ofKey: key("Seed")) ?? 0], closePoint = few[fewGraph.index(ofKey: key("Close")) ?? 0]
+            let apart = hypot(Double(closePoint.x - seedPoint.x) * size.width, Double(closePoint.y - seedPoint.y) * size.height)
+            r.check("a close neighbor clears the seed's dot and name (\(Int(size.width))×\(Int(size.height)))", labelClash(fewGraph, few, fewSizes, canvas: size, seed: key("Seed")).clashes == 0 && apart >= 24 + 24 + ArtistMapLayout.labelHeight, "apart \(apart)")
+        }
         let lost = ArtistMapLayout.radial(graph: graph, seedKey: key("Nobody"), canvas: canvas, radii: sizes)
         r.check("a seed that isn't on the map falls back to the ordinary layout instead of failing", lost.count == graph.nodes.count)
     }
@@ -467,6 +495,23 @@ enum ArtistMapChecks {
         r.check("in the Top artists map every artist stays, linked or not", Set(topMode) == Set(["Seed"] + names), "\(topMode)")
         let lonely = graph.filtered(minMatch: 0.95, showGhosts: false, alwaysKeep: key("Seed"), dropUnlinked: true).nodes.map(\.name)
         r.check("the seed stays even when nothing is linked to it", lonely == ["Seed"], "\(lonely)")
+        // Two artists linked only to each other, with their links back to the seed's group below the minimum, are not on a seed map.
+        var pairAnswers: [String: [SimilarArtist]] = [key("Seed"): [sim("Near", 0.8), sim("Far One", 0.35)], key("Near"): [sim("Seed", 0.7), sim("Far Two", 0.3)]]
+        pairAnswers[key("Far One")] = [sim("Far Two", 0.9)]
+        let pairScope = ["Seed", "Near", "Far One", "Far Two"].map { ArtistMapEntry(name: $0, plays: 50) }
+        let pairGraph = ArtistMapGraph.build(scope: pairScope, libraryKeys: Set(pairScope.map { key($0.name) }), neighbors: pairAnswers)
+        let pairShown = pairGraph.filtered(minMatch: 0.5, showGhosts: false, alwaysKeep: key("Seed"), dropUnlinked: true).nodes.map(\.name)
+        r.check("from a seed, two artists linked only to each other are left off while their links to the seed's group are hidden", Set(pairShown) == ["Seed", "Near"], "\(pairShown)")
+        let pairBack = pairGraph.filtered(minMatch: 0.3, showGhosts: false, alwaysKeep: key("Seed"), dropUnlinked: true).nodes.map(\.name)
+        r.check("…and they come back once the minimum match lets a link to the seed through", Set(pairBack) == ["Seed", "Near", "Far One", "Far Two"], "\(pairBack)")
+        let pairTop = pairGraph.filtered(minMatch: 0.5, showGhosts: false).nodes.map(\.name)
+        r.check("…while the Top artists map keeps every artist", Set(pairTop) == ["Seed", "Near", "Far One", "Far Two"], "\(pairTop)")
+        var bridged = pairAnswers
+        bridged[key("Far One")] = [sim("Ghost Only", 0.9)]
+        bridged[key("Far Two")] = [sim("Ghost Only", 0.9)]
+        let bridgedGraph = ArtistMapGraph.build(scope: pairScope, libraryKeys: Set(pairScope.map { key($0.name) }), neighbors: bridged)
+        let bridgedShown = bridgedGraph.filtered(minMatch: 0.5, showGhosts: true, alwaysKeep: key("Seed"), dropUnlinked: true).nodes.map(\.name)
+        r.check("a never-played dot joining two cut-off artists neither keeps them nor stays itself", Set(bridgedShown) == ["Seed", "Near"], "\(bridgedShown)")
         var ghostAnswers = answers
         ghostAnswers[key("Weak")] = [sim("Ghost Only", 0.9)]
         let withGhost = ArtistMapGraph.build(scope: scope, libraryKeys: Set(scope.map { key($0.name) }), neighbors: ghostAnswers)
@@ -495,23 +540,6 @@ enum ArtistMapChecks {
                 if selection.groupMembers.count > min(6, selection.groupSize - 1) || !leaderIsFirst { membersOK = false }
             } else if !selection.groupMembers.isEmpty { membersOK = false }
         }
-        // Two artists linked only to each other, with their links back to the seed's group below the minimum, are not on a seed map.
-        var pairAnswers: [String: [SimilarArtist]] = [key("Seed"): [sim("Near", 0.8), sim("Far One", 0.35)], key("Near"): [sim("Seed", 0.7), sim("Far Two", 0.3)]]
-        pairAnswers[key("Far One")] = [sim("Far Two", 0.9)]
-        let pairScope = ["Seed", "Near", "Far One", "Far Two"].map { ArtistMapEntry(name: $0, plays: 50) }
-        let pairGraph = ArtistMapGraph.build(scope: pairScope, libraryKeys: Set(pairScope.map { key($0.name) }), neighbors: pairAnswers)
-        let pairShown = pairGraph.filtered(minMatch: 0.5, showGhosts: false, alwaysKeep: key("Seed"), dropUnlinked: true).nodes.map(\.name)
-        r.check("from a seed, two artists linked only to each other are left off while their links to the seed's group are hidden", Set(pairShown) == ["Seed", "Near"], "\(pairShown)")
-        let pairBack = pairGraph.filtered(minMatch: 0.3, showGhosts: false, alwaysKeep: key("Seed"), dropUnlinked: true).nodes.map(\.name)
-        r.check("…and they come back once the minimum match lets a link to the seed through", Set(pairBack) == ["Seed", "Near", "Far One", "Far Two"], "\(pairBack)")
-        let pairTop = pairGraph.filtered(minMatch: 0.5, showGhosts: false).nodes.map(\.name)
-        r.check("…while the Top artists map keeps every artist", Set(pairTop) == ["Seed", "Near", "Far One", "Far Two"], "\(pairTop)")
-        var bridged = pairAnswers
-        bridged[key("Far One")] = [sim("Ghost Only", 0.9)]
-        bridged[key("Far Two")] = [sim("Ghost Only", 0.9)]
-        let bridgedGraph = ArtistMapGraph.build(scope: pairScope, libraryKeys: Set(pairScope.map { key($0.name) }), neighbors: bridged)
-        let bridgedShown = bridgedGraph.filtered(minMatch: 0.5, showGhosts: true, alwaysKeep: key("Seed"), dropUnlinked: true).nodes.map(\.name)
-        r.check("a never-played dot joining two cut-off artists neither keeps them nor stays itself", Set(bridgedShown) == ["Seed", "Near"], "\(bridgedShown)")
         r.check("every link in the panel carries its own artist's group", linkGroupsMatch)
         r.check("the sample map does have links into other groups, so the panel's colored dot has something to mark", anyOtherGroup)
         r.check("a group's member list leaves out the artist itself and never runs past six", membersOK)
@@ -819,10 +847,11 @@ enum ArtistMapSnapshots {
                 ("country-light", 60, true, "light", 1100, wideArea), ("country-dark", 60, true, "dark", 1100, wideArea),
                 ("seed-offer-light", 90, true, "light", 1100, wideArea), ("seed-follow-dark", 90, true, "dark", 1100, wideArea),
                 ("seed-follow-narrow", 90, false, "light", 760, narrowArea),
+                ("seed-few-dark", 90, false, "dark", 760, narrowArea), ("seed-few-light", 90, false, "light", 1100, wideArea),
             ]
             for variant in variants {
                 let model = variant.name.hasPrefix("seed")
-                    ? ArtistMapModel.sampleSeed(container: container, steps: variant.name.contains("two") ? 2 : 1, showGhosts: variant.ghosts, canvas: variant.area)
+                    ? ArtistMapModel.sampleSeed(container: container, steps: variant.name.contains("two") ? 2 : 1, showGhosts: variant.ghosts, minMatch: variant.name.contains("few") ? 85 : 30, canvas: variant.area)
                     : ArtistMapModel.sample(container: container, artists: variant.artists, showGhosts: variant.ghosts, canvas: variant.area)
                 // Someone else is playing (the button offers them), or the seed is (and the map follows).
                 let playing = NowPlayingStore()

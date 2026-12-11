@@ -355,6 +355,31 @@ enum ArtistMapLayout {
     /// A dot's radius, in points, when it isn't told one, and the clear space kept between two dots.
     static let defaultRadius = 8.0
     static let defaultGap = 6.0
+    /// A name is written under its dot: this much below the dot's edge, this tall (points). The layout keeps other dots off it.
+    static let labelOffset = 2.0
+    static let labelHeight = 14.0
+    /// The names always drawn: the seed's and those of the busiest artists. The rest appear only when they are selected or there is room,
+    /// so they don't claim space on the map.
+    static let alwaysLabelled = 14
+
+    /// What the drawing cuts a long name to, and about how wide the name is in 11-point type (characters in other scripts are wider).
+    static func shortName(_ name: String) -> String { name.count > 26 ? String(name.prefix(25)) + "…" : name }
+
+    static func estimatedLabelWidth(_ text: String) -> Double {
+        text.unicodeScalars.reduce(0) { $0 + ($1.value > 0x2E80 ? 11.5 : 6.2) }
+    }
+
+    /// The width, per node, of the name that is always drawn under it (with a little padding), and 0 for a node whose name only appears
+    /// on demand. Nodes are in play order, so the first ones are the busiest.
+    static func labelWidths(for graph: ArtistMapGraph, seedKey: String? = nil) -> [Double] {
+        var shownCount = 0
+        return graph.nodes.map { node in
+            guard !node.isGhost else { return 0 }
+            if node.key == seedKey { return estimatedLabelWidth(shortName(node.name)) + 6 }
+            shownCount += 1
+            return shownCount <= alwaysLabelled ? estimatedLabelWidth(shortName(node.name)) + 6 : 0
+        }
+    }
 
     /// Where the dots start when nothing says otherwise: a spread that depends only on the artist's name, so a map opens the same way
     /// every time. In the unit square.
@@ -400,7 +425,10 @@ enum ArtistMapLayout {
                     var vx = x[i] - x[j], vy = y[i] - y[j]
                     var d = (vx * vx + vy * vy).squareRoot()
                     if d < 1e-6 { vx = 1e-3 * Double(i - j); vy = 1e-3; d = (vx * vx + vy * vy).squareRoot() }
-                    let push = k * k / d
+                    // Big dots need more room: the push grows as their edges (not their centres) come together, so a tight cluster of
+                    // large dots spreads out instead of piling up.
+                    let room = (radius[i] + radius[j]) * 0.85
+                    let push = k * k / max(d - room, 0.25 * k)
                     dx[i] += vx / d * push; dy[i] += vy / d * push
                     dx[j] -= vx / d * push; dy[j] -= vy / d * push
                 }
@@ -434,7 +462,7 @@ enum ArtistMapLayout {
                 y[i] = height / 2 + (y[i] - (minY + maxY) / 2) * factorY
             }
         }
-        separate(&x, &y, radii: radius, gap: gap, within: CGSize(width: width, height: height))
+        separate(&x, &y, radii: radius, gap: gap, within: CGSize(width: width, height: height), labels: labelWidths(for: graph))
         return (0..<n).map { CGPoint(x: x[$0] / width, y: y[$0] / height) }
     }
 
@@ -470,8 +498,14 @@ enum ArtistMapLayout {
             let a = -Double.pi / 2 + 2 * Double.pi * Double(i) / Double(max(ring.count, 1))
             let t = min(0.9, max(0.3, 0.3 + (1 - (weightToSeed[node] ?? 0)) * 0.55))
             angle[node] = a
-            x[node] = cx + cos(a) * rx * t
-            y[node] = cy + sin(a) * ry * t
+            var px = cos(a) * rx * t, py = sin(a) * ry * t
+            // A close match would sit on the seed: keep it far enough out that its dot, the seed's dot and the name under whichever is
+            // above clear each other, with room for the line between them to show.
+            let wanted = radius[seed] + radius[node] + labelHeight + labelOffset + gap + 8
+            let reach = (px * px + py * py).squareRoot()
+            if reach < wanted { px = cos(a) * wanted; py = sin(a) * wanted }
+            x[node] = cx + px
+            y[node] = cy + py
         }
         var siblings: [Int: Int] = [:]
         for node in 0..<n where node != seed && angle[node] == nil {
@@ -489,17 +523,38 @@ enum ArtistMapLayout {
             x[node] = cx + cos(a) * rx * 0.97
             y[node] = cy + sin(a) * ry * 0.97
         }
-        separate(&x, &y, radii: radius, gap: gap, within: CGSize(width: width, height: height))
+        separate(&x, &y, radii: radius, gap: gap, within: CGSize(width: width, height: height), labels: labelWidths(for: graph, seedKey: seedKey))
         return (0..<n).map { CGPoint(x: x[$0] / width, y: y[$0] / height) }
     }
 
-    /// Pushes apart any two dots closer than their radii plus `gap`, keeping every dot inside the canvas.
-    static func separate(_ x: inout [Double], _ y: inout [Double], radii: [Double], gap: Double, within canvas: CGSize) {
+    /// Pushes apart any two dots closer than their radii plus `gap`, and any dot off the name written under another (`labels`: that
+    /// name's width per node, 0 for none), keeping every dot inside the canvas.
+    static func separate(_ x: inout [Double], _ y: inout [Double], radii: [Double], gap: Double, within canvas: CGSize, labels: [Double] = []) {
         let n = x.count
         let width = Double(canvas.width), height = Double(canvas.height)
         let wall = (radii.max() ?? defaultRadius) + gap / 2
+        let hasLabels = labels.count == n && labels.contains { $0 > 0 }
         for _ in 0..<150 {
             var moved = false
+            if hasLabels {
+                for i in 0..<n where labels[i] > 0 {
+                    let minX = x[i] - labels[i] / 2, maxX = x[i] + labels[i] / 2
+                    let minY = y[i] + radii[i] + labelOffset, maxY = minY + labelHeight
+                    for j in 0..<n where j != i {
+                        let nearX = min(max(x[j], minX), maxX), nearY = min(max(y[j], minY), maxY)
+                        var vx = x[j] - nearX, vy = y[j] - nearY
+                        var d = (vx * vx + vy * vy).squareRoot()
+                        let need = radii[j] + gap / 2
+                        if d >= need { continue }
+                        var overlap = need - d
+                        if d < 1e-9 { vx = 0; vy = 1; d = 1; overlap = need + (maxY - y[j]) }
+                        let shift = overlap / 2 + 0.05
+                        x[j] += vx / d * shift; y[j] += vy / d * shift
+                        x[i] -= vx / d * shift; y[i] -= vy / d * shift
+                        moved = true
+                    }
+                }
+            }
             for i in 0..<n {
                 for j in (i + 1)..<n {
                     var vx = x[i] - x[j], vy = y[i] - y[j]
@@ -513,7 +568,11 @@ enum ArtistMapLayout {
                     moved = true
                 }
             }
-            for i in 0..<n { x[i] = min(width - wall, max(wall, x[i])); y[i] = min(height - wall, max(wall, y[i])) }
+            // A dot with a name under it stops short of the bottom edge by the name's height.
+            for i in 0..<n {
+                x[i] = min(width - wall, max(wall, x[i]))
+                y[i] = min(height - wall - (hasLabels && labels[i] > 0 ? labelHeight + labelOffset : 0), max(wall, y[i]))
+            }
             if !moved { break }
         }
     }

@@ -159,7 +159,7 @@ struct ArtistMapGraph: Sendable, Equatable {
     }
 
     /// What the slider and the toggle leave on screen: lines at or above `minMatch`, and never-played dots only when asked for and
-    /// still joined to something. Artists you play always stay, joined or not.
+    /// still joined to something. Artists you play always stay, joined or not (except on a seed map, below).
     /// On screen every artist keeps its strongest links (and any link another artist counts among its strongest), so a crowded map
     /// stays readable. The panel lists at most six closest links, so none of those is ever lost.
     static let linksPerArtist = 8
@@ -189,17 +189,39 @@ struct ArtistMapGraph: Sendable, Equatable {
         var linkedGhosts = Set<Int>()
         for edge in keep where nodes[edge.b].isGhost { linkedGhosts.insert(edge.b) }
         // Artists with a line to something on screen. A map drawn from a seed passes `dropUnlinked`: everything on it is there because it is
-        // linked to the seed or to a neighbor, so one whose links all fall below the minimum match is left off rather than shown alone.
+        // linked to the seed or to a neighbor, so one that no line on screen connects to the seed (its links all fall below the minimum match,
+        // or only to another such artist) is left off rather than shown alone or in a pair.
         var linked = Set<Int>()
         for edge in keep where showGhosts || !nodes[edge.b].isGhost {
             linked.insert(edge.a)
             linked.insert(edge.b)
         }
+        // With a pinned seed, an artist stays only if a chain of lines on screen leads back to the seed (through artists you play: a
+        // never-played dot joining two of them doesn't relate either to the seed). Two artists linked only to each other don't count.
+        var survivors: Set<Int>?
+        if dropUnlinked, let start = pinnedIndex {
+            var adjacent: [Int: [Int]] = [:]
+            for edge in keep where !nodes[edge.a].isGhost && !nodes[edge.b].isGhost {
+                adjacent[edge.a, default: []].append(edge.b)
+                adjacent[edge.b, default: []].append(edge.a)
+            }
+            var reached: Set<Int> = [start]
+            var queue = [start]
+            while let next = queue.popLast() {
+                for other in adjacent[next] ?? [] where reached.insert(other).inserted { queue.append(other) }
+            }
+            survivors = reached
+            // A never-played dot stays only while an artist that stays is linked to it.
+            linkedGhosts = []
+            for edge in keep where nodes[edge.b].isGhost && reached.contains(edge.a) { linkedGhosts.insert(edge.b) }
+        }
         var remap: [Int: Int] = [:]
         var out = ArtistMapGraph()
         for (i, node) in nodes.enumerated() {
             if node.isGhost, !(showGhosts && linkedGhosts.contains(i)) { continue }
-            if dropUnlinked, !node.isGhost, !linked.contains(i), i != pinnedIndex { continue }
+            if dropUnlinked, !node.isGhost, i != pinnedIndex {
+                if let survivors { if !survivors.contains(i) { continue } } else if !linked.contains(i) { continue }
+            }
             remap[i] = out.nodes.count
             out.nodes.append(node)
         }

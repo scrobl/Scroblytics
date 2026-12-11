@@ -495,6 +495,23 @@ enum ArtistMapChecks {
                 if selection.groupMembers.count > min(6, selection.groupSize - 1) || !leaderIsFirst { membersOK = false }
             } else if !selection.groupMembers.isEmpty { membersOK = false }
         }
+        // Two artists linked only to each other, with their links back to the seed's group below the minimum, are not on a seed map.
+        var pairAnswers: [String: [SimilarArtist]] = [key("Seed"): [sim("Near", 0.8), sim("Far One", 0.35)], key("Near"): [sim("Seed", 0.7), sim("Far Two", 0.3)]]
+        pairAnswers[key("Far One")] = [sim("Far Two", 0.9)]
+        let pairScope = ["Seed", "Near", "Far One", "Far Two"].map { ArtistMapEntry(name: $0, plays: 50) }
+        let pairGraph = ArtistMapGraph.build(scope: pairScope, libraryKeys: Set(pairScope.map { key($0.name) }), neighbors: pairAnswers)
+        let pairShown = pairGraph.filtered(minMatch: 0.5, showGhosts: false, alwaysKeep: key("Seed"), dropUnlinked: true).nodes.map(\.name)
+        r.check("from a seed, two artists linked only to each other are left off while their links to the seed's group are hidden", Set(pairShown) == ["Seed", "Near"], "\(pairShown)")
+        let pairBack = pairGraph.filtered(minMatch: 0.3, showGhosts: false, alwaysKeep: key("Seed"), dropUnlinked: true).nodes.map(\.name)
+        r.check("…and they come back once the minimum match lets a link to the seed through", Set(pairBack) == ["Seed", "Near", "Far One", "Far Two"], "\(pairBack)")
+        let pairTop = pairGraph.filtered(minMatch: 0.5, showGhosts: false).nodes.map(\.name)
+        r.check("…while the Top artists map keeps every artist", Set(pairTop) == ["Seed", "Near", "Far One", "Far Two"], "\(pairTop)")
+        var bridged = pairAnswers
+        bridged[key("Far One")] = [sim("Ghost Only", 0.9)]
+        bridged[key("Far Two")] = [sim("Ghost Only", 0.9)]
+        let bridgedGraph = ArtistMapGraph.build(scope: pairScope, libraryKeys: Set(pairScope.map { key($0.name) }), neighbors: bridged)
+        let bridgedShown = bridgedGraph.filtered(minMatch: 0.5, showGhosts: true, alwaysKeep: key("Seed"), dropUnlinked: true).nodes.map(\.name)
+        r.check("a never-played dot joining two cut-off artists neither keeps them nor stays itself", Set(bridgedShown) == ["Seed", "Near"], "\(bridgedShown)")
         r.check("every link in the panel carries its own artist's group", linkGroupsMatch)
         r.check("the sample map does have links into other groups, so the panel's colored dot has something to mark", anyOtherGroup)
         r.check("a group's member list leaves out the artist itself and never runs past six", membersOK)

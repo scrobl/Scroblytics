@@ -19,9 +19,9 @@ enum DetailSnapshots {
     }
 
     @MainActor
-    static func trackCard(stats: EntityStats?, facts: [DetailFact]) -> some View {
+    static func trackCard(stats: EntityStats?, facts: [DetailFact], name: String = "Track Title") -> some View {
         DetailHeaderCard(
-            entity: .track, name: "Track Title", subtitle: "Artist A", tertiary: "Album Name", imageURL: nil, stats: stats,
+            entity: .track, name: name, subtitle: "Artist A", tertiary: "Album Name", imageURL: nil, stats: stats,
             errorMessage: nil, metric: .scrobbles, timeListenedSeconds: 142 * 224,
             yearlyTopRanks: [TopChartsEngine.YearlyRank(year: 2024, rank: 3), TopChartsEngine.YearlyRank(year: 2022, rank: 9)],
             onToggleLoved: {}, facts: facts, sharePeriodLabel: "Last 12 months"

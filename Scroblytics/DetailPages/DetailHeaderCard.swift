@@ -86,21 +86,23 @@ struct DetailHeaderCard<Tags: View>: View {
             // The title takes the width it needs (up to a cap, then it wraps) and the trend takes all the rest.
             DetailHeaderRowLayout {
                 artwork
-                identity
+                // No room kept for the corner buttons here: the trend line, never narrower than they are, is what lies under them.
+                identity(cornerReserve: 0)
                 sparkline
             }
             // Narrower: the trend goes under the title and takes the whole width left beside the artwork, however short the title is.
             HStack(alignment: .top, spacing: 14) {
                 artwork
                 VStack(alignment: .leading, spacing: 10) {
-                    identity
+                    identity(cornerReserve: Self.cornerButtonsReserve(sharing: sharePeriodLabel != nil))
                     sparkline.frame(height: 44)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             VStack(alignment: .leading, spacing: 12) {
                 artwork
-                identity
+                // Under the artwork, so well below the corner buttons: nothing to keep free.
+                identity(cornerReserve: 0)
                 sparkline.frame(height: 44)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -131,28 +133,19 @@ struct DetailHeaderCard<Tags: View>: View {
         }
     }
 
-    private var identity: some View {
+    /// `cornerReserve` is the width the title row leaves free on its right, for the layouts where it reaches the corner buttons.
+    private func identity(cornerReserve: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(name).font(AppTypography.entityTitle).lineLimit(3)
-                if let onCorrectName {
-                    Button(action: onCorrectName) { Image(systemName: "pencil").font(.system(size: 12)) }
-                        .buttonStyle(.borderless).foregroundStyle(.secondary)
-                        .help("Correct this name’s capitalization or spacing…")
-                        .accessibilityLabel("Correct name")
-                }
-                PopularityMarker(entity: entity, name: name, artist: subtitle, font: .system(size: 13))
-                if let onToggleLoved, let stats {
-                    lovedHeartButton(loved: stats.loved, action: onToggleLoved)
-                }
-                CustomItemIcons(entity: entity, name: name, artist: subtitle, font: AppTypography.entitySubtitle)
-                if entity == .track {
-                    TrackFlaggedIndicator(artist: subtitle ?? "", track: name, font: AppTypography.entitySubtitle)
-                    TrackLibraryGapBadge(artist: subtitle ?? "", track: name, font: AppTypography.entitySubtitle)
+            // The flag and the person's icons stand beside the name where all of it fits on one line with them; otherwise they get a
+            // line of their own under it, so a long name never leaves them only a "…".
+            ViewThatFits(in: .horizontal) {
+                titleRow(marksBeside: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    titleRow(marksBeside: false)
+                    HStack(spacing: 8) { marks }
                 }
             }
-            // Room for the Share and Actions buttons in the card's corner, so a long title never runs under them.
-            .padding(.trailing, Self.cornerButtonsReserve(sharing: sharePeriodLabel != nil))
+            .padding(.trailing, cornerReserve)
             if let subtitle {
                 Text(subtitle).font(AppTypography.entitySubtitle).foregroundStyle(.secondary).lineLimit(2)
             }
@@ -174,6 +167,32 @@ struct DetailHeaderCard<Tags: View>: View {
                 }
                 .padding(.top, 4)
             }
+        }
+    }
+
+    private func titleRow(marksBeside: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text(name).font(AppTypography.entityTitle).lineLimit(marksBeside ? 1 : 3)
+            if let onCorrectName {
+                Button(action: onCorrectName) { Image(systemName: "pencil").font(.system(size: 12)) }
+                    .buttonStyle(.borderless).foregroundStyle(.secondary)
+                    .help("Correct this name’s capitalization or spacing…")
+                    .accessibilityLabel("Correct name")
+            }
+            PopularityMarker(entity: entity, name: name, artist: subtitle, font: .system(size: 13))
+            if let onToggleLoved, let stats {
+                lovedHeartButton(loved: stats.loved, action: onToggleLoved)
+            }
+            if marksBeside { marks }
+        }
+    }
+
+    @ViewBuilder
+    private var marks: some View {
+        CustomItemIcons(entity: entity, name: name, artist: subtitle, font: AppTypography.entitySubtitle)
+        if entity == .track {
+            TrackFlaggedIndicator(artist: subtitle ?? "", track: name, font: AppTypography.entitySubtitle)
+            TrackLibraryGapBadge(artist: subtitle ?? "", track: name, font: AppTypography.entitySubtitle)
         }
     }
 

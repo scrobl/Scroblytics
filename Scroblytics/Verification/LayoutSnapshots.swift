@@ -1235,6 +1235,9 @@ enum LayoutSnapshots {
                 ]
                 let invented = [12, 34, 5, 1, 0, 0]
                 let key = CustomIconKey.track(artist: "Artist A", title: "Song One")
+                // A name long enough to need a second line on its page, and a short one, each with icons.
+                let headerTitles = ["A Rather Long Song Title for the Header (ft. Artist B)", "Song One"]
+                let headerKeys = headerTitles.map { CustomIconKey.track(artist: "Artist A", title: $0) }
                 let container = try memory()
                 for sample in samples + [playlistSample] + itemSamples { try CustomIconLibrary.save(sample, context: container.mainContext) }
                 let store = CustomIconStore(timing: CustomIconStore.Timing(prompt: .milliseconds(10), atLaunch: .milliseconds(10), backgroundInterval: 1))
@@ -1246,7 +1249,9 @@ enum LayoutSnapshots {
                         case .artist: CustomIconKey.artist("Artist A")
                         default: key
                         }
-                        result.marks.matches[definition.id] = Set((0..<invented[index % invented.count]).map { $0 == 0 ? marked : "\($0)" })
+                        let count = invented[index % invented.count]
+                        result.marks.matches[definition.id] = Set((0..<count).map { $0 == 0 ? marked : "\($0)" }
+                            + (count > 0 && definition.rule?.target == .track ? headerKeys : []))
                     }
                     return result
                 }, cacheURL: nil)
@@ -1306,6 +1311,17 @@ enum LayoutSnapshots {
                         .environment(store).padding(16),
                         size: NSSize(width: 320, height: 90), scheme: scheme, name: "item-rows"
                     )
+                    // A song's page: the icons beside a short name, and on a line of their own under a long one.
+                    for (index, title) in headerTitles.enumerated() {
+                        for width in [1100, 760, 520] as [CGFloat] {
+                            await render(
+                                DetailSnapshots.trackCard(stats: DetailSnapshots.sampleStats(), facts: [], name: title).padding(16)
+                                    .modelContainer(container).environment(store).environment(loveStore).environment(flagStore)
+                                    .environment(LibraryGapBadgeStore()).environment(PopularityStore()),
+                                size: NSSize(width: width, height: width < 700 ? 640 : 420), scheme: scheme, name: index == 0 ? "header-long" : "header-short"
+                            )
+                        }
+                    }
                     // Wide, then too narrow for all of the icons, then narrower than the name.
                     for width in [320, 150, 90] as [CGFloat] {
                         await render(

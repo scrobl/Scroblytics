@@ -623,6 +623,37 @@ enum AutoPlaylistChecks {
         )
         let tracks = AutoPlaylistSources.queryTracks(result)
         check("a track Query's rows are the playlist, in order, with their albums", tracks.map(\.track) == ["Song 2", "Song 1"] && tracks.map(\.album) == ["Album X", ""], "\(tracks)")
+
+        // An album or artist query runs end to end: the tracks played from each row, one row after another, most played first within it
+        let plays: [(String, String, String, Int)] = [
+            ("Artist A", "Album One", "Song 1", 3), ("Artist A", "Album One", "Song 2", 1), ("Artist B", "Album Two", "Song 3", 2),
+            ("Artist C", "Album Three", "Song 4", 1), ("Artist A", "Album Four", "Song 5", 1),
+        ]
+        let container = try ModelContainer(for: Schema(AppSchema.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        var second = 1_700_000_000.0
+        for (artist, album, song, count) in plays {
+            for _ in 0..<count {
+                container.mainContext.insert(Scrobble(artistName: artist, albumName: album, trackName: song, imageURL: nil, playedAt: Date(timeIntervalSince1970: second), lastConfirmedAt: Date(timeIntervalSince1970: second)))
+                second += 600
+            }
+        }
+        try container.mainContext.save()
+        await ScrobbleHistoryCache.shared.invalidate()
+        var albumSpec = QuerySpec(target: .album)
+        albumSpec.sorts = [QuerySort(key: .field(QueryFieldRef("plays")), direction: .descending)]
+        albumSpec.limit = 2
+        let albumTracks = try await AutoPlaylistSources.tracks(for: .query(albumSpec), container: container, popularity: nil)
+        check("an album query makes the tracks played from each album, in the album order and most played first", albumTracks.map(\.track) == ["Song 1", "Song 2", "Song 3"] && albumTracks.map(\.album) == ["Album One", "Album One", "Album Two"], "\(albumTracks)")
+        var artistSpec = QuerySpec(target: .artist)
+        artistSpec.sorts = [QuerySort(key: .field(QueryFieldRef("plays")), direction: .descending)]
+        artistSpec.limit = 2
+        let artistTracks = try await AutoPlaylistSources.tracks(for: .query(artistSpec), container: container, popularity: nil)
+        check("an artist query makes the tracks played from each artist, in the artist order", artistTracks.map(\.track) == ["Song 1", "Song 2", "Song 5", "Song 3"], "\(artistTracks.map(\.track))")
+        do {
+            _ = try await AutoPlaylistSources.tracks(for: .query(QuerySpec(target: .session)), container: container, popularity: nil)
+            check("a query of sessions is refused", false)
+        } catch { check("a query of sessions is refused", error.localizedDescription == "The query doesn't list tracks, albums or artists.", error.localizedDescription) }
+        await ScrobbleHistoryCache.shared.invalidate()
     }
 
     @MainActor
@@ -950,14 +981,14 @@ enum AutoPlaylistChecks {
         check("a Top Charts recipe describes itself", TopChartsPlaylistRecipe(entity: .track, rangeID: "year-2026", metric: .scrobbles, rowLimit: 100).summary(periodLabel: "2026") == "Top tracks · 2026 · by plays · 100 rows")
         check("…and one ranked by time listened says so", TopChartsPlaylistRecipe(entity: .album, rangeID: "last30", metric: .timeListened, rowLimit: 25).summary(periodLabel: "Last 30 days") == "Top albums · Last 30 days · by time listened · 25 rows")
 
-        // Saved queries an automatic playlist can be made from: tracks only, readable, by name
+        // Saved queries an automatic playlist can be made from: tracks, albums or artists, readable, by name
         func saved(_ name: String, target: QueryTarget) throws -> SavedConditionSet {
             var spec = QuerySpec(target: target)
             spec.sorts = [QuerySort(key: .field(QueryFieldRef("plays")), direction: .descending)]
             return SavedConditionSet(name: name, specJSON: try spec.encoded())
         }
-        let sets = [try saved("Zebra tracks", target: .track), try saved("Albums", target: .album), try saved("apple tracks", target: .track), SavedConditionSet(name: "Broken", specJSON: Data("x".utf8))]
-        check("only saved queries of tracks that can run are offered, by name", AutoPlaylistStore.eligibleQueries(sets).map(\.set.name) == ["apple tracks", "Zebra tracks"])
+        let sets = [try saved("Zebra tracks", target: .track), try saved("Albums", target: .album), try saved("apple tracks", target: .track), try saved("Sessions", target: .session), try saved("Plays", target: .scrobble), SavedConditionSet(name: "Broken", specJSON: Data("x".utf8))]
+        check("only saved queries of tracks, albums and artists that can run are offered, by name", AutoPlaylistStore.eligibleQueries(sets).map(\.set.name) == ["Albums", "apple tracks", "Zebra tracks"], "\(AutoPlaylistStore.eligibleQueries(sets).map(\.set.name))")
 
         // Stopping and making again
         let container = try ModelContainer(for: AutoPlaylist.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))

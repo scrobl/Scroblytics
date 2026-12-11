@@ -1019,6 +1019,21 @@ struct QueryView: View {
                 .controlSize(.small)
                 .help("Make a collage of these results, in this order, in the Collage Generator")
             }
+            if model.spec.target == .album || model.spec.target == .artist, model.validationError == nil, let result = model.result, !model.displayRows.isEmpty {
+                let target = model.spec.target
+                AppleMusicPlaylistExportButton(
+                    defaultPlaylistName: "Query Results (\(Date().formatted(date: .abbreviated, time: .omitted)))",
+                    tracks: {
+                        try await AutoPlaylistSources.queryPlaylistTracks(
+                            rows: model.displayRows.map(\.entity), target: target, result: result, container: modelContainer
+                        )
+                    },
+                    recipe: .query(model.spec),
+                    recipeSummary: "Query · \(resultsTitle)"
+                )
+                .controlSize(.small)
+                .help("Make a playlist of the tracks you've played from these \(target == .album ? "albums" : "artists"), in this order.")
+            }
             if model.spec.target == .track, !model.displayRows.isEmpty {
                 Button(allQueryTracksFlagged ? "All Flagged" : "Flag All", systemImage: "flag") {
                     flagAllQueryTracks()

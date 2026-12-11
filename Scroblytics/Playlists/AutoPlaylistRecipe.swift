@@ -208,7 +208,7 @@ enum AutoPlaylistSources {
             case .unreadableRecipe: "The list this playlist is made from can't be read (it was saved by a newer version of Scroblytics, or is damaged)."
             case .rangeGone: "The period this chart used is no longer available."
             case .invalidQuery(let reason): "The query can't run: \(reason)"
-            case .notTracks: "The query doesn't list tracks."
+            case .notTracks: "The query doesn't list tracks, albums or artists."
             case .unsupportedOrder: "This list is in an order a refresh can't reproduce."
             case .unknownField: "Missing Data no longer has the field this playlist was made from."
             }
@@ -234,11 +234,11 @@ enum AutoPlaylistSources {
                 entries: entries, entity: chart.entity, range: range, metric: chart.metric, container: container, context: container.mainContext
             )
         case .query(let spec):
-            guard spec.target == .track else { throw SourceError.notTracks }
+            guard AutoPlaylistStore.playlistTargets.contains(spec.target) else { throw SourceError.notTracks }
             let validated: ValidatedQuery
             do { validated = try spec.validate(against: QueryFieldRegistry.standard) } catch { throw SourceError.invalidQuery("\(error)") }
             let (result, _) = try await QueryHeadlessRunner.run(validated, container: container, popularity: popularity, history: history)
-            return queryTracks(result)
+            return try await queryPlaylistTracks(rows: result.rows.map(\.entity), target: spec.target, result: result, container: container)
         case .mostRecentMostOften(let tool):
             let all = try await ScrobbleHistoryCache.shared.canonicalSnapshots(container: container)
             let computed = await Task.detached(priority: .utility) {
@@ -292,6 +292,34 @@ enum AutoPlaylistSources {
         }
     }
 
+    /// What a query's rows make as a playlist, in the order the query lists them: a track query's own tracks; for an album or artist query,
+    /// the tracks you have played from each (up to 50 each, most played first, over all your history), one album or artist after another.
+    @MainActor
+    static func queryPlaylistTracks(
+        rows: [QueryEntity], target: QueryTarget, result: QueryResult, container: ModelContainer
+    ) async throws -> [AppleMusicPlaylistTrack] {
+        switch target {
+        case .track:
+            return queryTracks(result)
+        case .album, .artist:
+            let entity: TopChartsEntity = target == .album ? .album : .artist
+            let entries = rows.enumerated().compactMap { index, row -> TopChartEntry? in
+                guard row.target == target, !row.name.isEmpty, target == .artist || !row.artist.isEmpty else { return nil }
+                return TopChartEntry(
+                    rank: index + 1, name: row.name, artist: target == .album ? row.artist : nil, album: nil, playcount: 0,
+                    timeListenedSeconds: nil, imageURL: nil, hasCompareRange: false, previousRank: nil, peakRank: index + 1,
+                    lastPlayedAt: .distantPast, loved: false, releaseDateResolution: .unknown
+                )
+            }
+            return try await AppleMusicPlaylistBuilder.tracks(
+                for: entries, entity: entity, range: DateRange(from: .distantPast, to: Date()), metric: .scrobbles,
+                container: container, context: container.mainContext
+            )
+        default:
+            throw SourceError.notTracks
+        }
+    }
+
     /// The rows of a track query as playlist tracks, in the order the query lists them.
     static func queryTracks(_ result: QueryResult) -> [AppleMusicPlaylistTrack] {
         result.rows.compactMap { row in
@@ -316,10 +344,13 @@ enum AutoPlaylistStore {
         list.lastDetail = ""
     }
 
-    /// The saved queries an automatic playlist can be made from: those that list tracks and can run, by name.
+    /// What a query can list and still make a playlist: tracks, or albums and artists (the tracks played from them).
+    static let playlistTargets: [QueryTarget] = [.track, .album, .artist]
+
+    /// The saved queries an automatic playlist can be made from: those that list tracks, albums or artists and can run, by name.
     static func eligibleQueries(_ sets: [SavedConditionSet]) -> [(set: SavedConditionSet, spec: QuerySpec)] {
         sets.compactMap { set -> (SavedConditionSet, QuerySpec)? in
-            guard let spec = try? QuerySpec.decode(set.specJSON), spec.target == .track,
+            guard let spec = try? QuerySpec.decode(set.specJSON), playlistTargets.contains(spec.target),
                   (try? spec.validate(against: QueryFieldRegistry.standard)) != nil else { return nil }
             return (set, spec)
         }

@@ -346,12 +346,16 @@ private struct AddAutoPlaylistSheet: View {
                 }
             case .query:
                 if eligible.isEmpty {
-                    Text("There are no saved queries that list tracks yet. In Query, build one that lists Tracks and save it from the Sets menu.")
+                    Text("There are no saved queries that list tracks, albums or artists yet. In Query, build one and save it from the Sets menu.")
                         .font(AppTypography.metadata).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Picker("Saved query", selection: $savedID) {
                         Text("Choose…").tag(UUID?.none)
                         ForEach(eligible, id: \.set.id) { Text($0.set.name).tag(UUID?.some($0.set.id)) }
+                    }
+                    if let chosen = eligible.first(where: { $0.set.id == savedID }), chosen.spec.target != .track {
+                        Text("An \(chosen.spec.target == .album ? "album" : "artist") query makes a playlist of the tracks you've played from each \(chosen.spec.target == .album ? "album" : "artist") on it, in the query's order.")
+                            .font(AppTypography.metadata).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }

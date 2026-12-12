@@ -1242,12 +1242,9 @@ private struct ArtistMapPanel: View {
                     }
                 }
                 .buttonStyle(.plain)
+                // The explanation of the dot is in the tooltip: a line of its own was cut off in the panel.
                 .help(Self.directionText(selected: s.node.name, link: link) + (!link.isGhost && link.group != s.group
-                      ? (link.group >= 0 ? " It is in another group (the colored dot)." : " It is not in a group (the gray dot).") : ""))
-            }
-            if s.links.prefix(6).contains(where: { !$0.isGhost && $0.group != s.group }) {
-                Text("A colored dot marks a link that is in a different group from \(s.node.name).")
-                    .font(AppTypography.compactMetadata).foregroundStyle(.secondary)
+                      ? (link.group >= 0 ? " The colored dot marks a link in a different group from \(s.node.name)." : " The gray dot marks a link that is not in any group.") : ""))
             }
             if let top = s.links.first, top.outgoing > 0, top.incoming > 0, abs(top.outgoing - top.incoming) >= 0.05 {
                 Text("The line uses the higher of the two directions. \(Self.directionText(selected: s.node.name, link: top))")

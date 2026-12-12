@@ -49,6 +49,8 @@ final class ShareNativeChart: @unchecked Sendable, Equatable {
     /// How much larger than on screen the chart is drawn on a card of each shape.
     let zoomForShape: @Sendable (ShareSize) -> CGFloat
     let make: @MainActor @Sendable (ShareNativeLayout, ShareOptions, [String: NSImage]) -> AnyView
+    /// Drawn in the panel behind the chart, over the panel's tint and clipped to its corners (a wash of color), when the chart has one.
+    let panelBackground: (@MainActor @Sendable (ShareOptions, CGSize) -> AnyView)?
     /// A card that draws the whole card itself (its own header, figures and chart) instead of the common frame around `make`'s chart. It
     /// still has the caption, controls and text of any chart card; it is handed the card, the options, who is on it and the pictures.
     let fullCard: (@MainActor @Sendable (ShareCard, ShareOptions, ShareIdentity, [String: NSImage]) -> AnyView)?
@@ -71,9 +73,11 @@ final class ShareNativeChart: @unchecked Sendable, Equatable {
         defaultFlags: [String: Bool] = [:], contentWidth: CGFloat? = nil, captionName: String = "Caption", keepsSubtitle: Bool = false,
         linesForOptions: (@Sendable (ShareOptions) -> [String])? = nil, drawnImageURLs: (@Sendable (ShareOptions) -> [String?])? = nil,
         fullCard: (@MainActor @Sendable (ShareCard, ShareOptions, ShareIdentity, [String: NSImage]) -> AnyView)? = nil,
+        panelBackground: (@MainActor @Sendable (ShareOptions, CGSize) -> AnyView)? = nil,
         make: @escaping @MainActor @Sendable (ShareNativeLayout, ShareOptions, [String: NSImage]) -> AnyView
     ) {
         self.fullCard = fullCard
+        self.panelBackground = panelBackground
         self.defaultFlags = defaultFlags
         self.contentWidth = contentWidth
         self.captionName = captionName
@@ -166,6 +170,11 @@ struct ShareNativeChartCardView: View {
                     let logical = CGSize(width: inner.width / zoom, height: inner.height / zoom)
                     ZStack(alignment: .topLeading) {
                         RoundedRectangle(cornerRadius: 24, style: .continuous).fill(palette.fill(0.06))
+                        if let background = native.panelBackground {
+                            background(options, geometry.size)
+                                .frame(width: geometry.size.width, height: geometry.size.height)
+                                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        }
                         RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(palette.fill(0.10), lineWidth: 1)
                         native.make(ShareNativeLayout(logical: logical, zoom: zoom, shape: options.size), options, images)
                             .frame(width: logical.width, height: logical.height, alignment: .topLeading)

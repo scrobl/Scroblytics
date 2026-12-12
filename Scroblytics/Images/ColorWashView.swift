@@ -4,7 +4,7 @@ import Foundation
 import ImageIO
 import SwiftUI
 
-private struct ColorWashRGB: Hashable, Sendable {
+struct ColorWashRGB: Hashable, Sendable {
     let red: Double
     let green: Double
     let blue: Double
@@ -46,12 +46,22 @@ private struct ColorWashRGB: Hashable, Sendable {
     }
 }
 
-private struct ColorWashPalette: Sendable {
-    let colors: [ColorWashRGB]
-    let isMonochrome: Bool
+struct ColorWashPalette: Sendable {
+    fileprivate let colors: [ColorWashRGB]
+    fileprivate let isMonochrome: Bool
+
+    /// The palette of pictures already in memory, worked out at once (up to eight are sampled), for a card that is drawn in one frame and
+    /// cannot wait for `ColorWashView` to find its colors. Nil when no picture gives a color.
+    static func make(from images: [NSImage]) -> ColorWashPalette? {
+        var colors: [ColorWashRGB] = []
+        for image in images.prefix(8) {
+            if let data = image.tiffRepresentation, let sampled = ColorWashPaletteCache.sample(data: data) { colors.append(contentsOf: sampled) }
+        }
+        return ColorWashPaletteCache.makePalette(from: colors)
+    }
 }
 
-private actor ColorWashPaletteCache {
+actor ColorWashPaletteCache {
     static let shared = ColorWashPaletteCache()
 
     private var palettes: [String: ColorWashPalette] = [:]
@@ -100,7 +110,7 @@ private actor ColorWashPaletteCache {
         return data
     }
 
-    nonisolated private static func sample(data: Data) -> [ColorWashRGB]? {
+    nonisolated fileprivate static func sample(data: Data) -> [ColorWashRGB]? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -133,7 +143,7 @@ private actor ColorWashPaletteCache {
         }
     }
 
-    nonisolated private static func makePalette(from samples: [ColorWashRGB]) -> ColorWashPalette? {
+    nonisolated fileprivate static func makePalette(from samples: [ColorWashRGB]) -> ColorWashPalette? {
         guard !samples.isEmpty else { return nil }
 
         let colorful = samples
@@ -196,7 +206,6 @@ struct ColorWashView: View {
     /// Fade the wash in when its colors are ready, and swap them smoothly when the pictures change, rather than clearing first.
     var fadesIn = false
 
-    @Environment(\.colorScheme) private var colorScheme
     @State private var palette: ColorWashPalette?
 
     private var identity: String {
@@ -205,17 +214,9 @@ struct ColorWashView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            if palette != nil {
-                ZStack {
-                    wash(color(at: 0), size: geometry.size, x: -0.28, y: -0.34)
-                    wash(color(at: 1), size: geometry.size, x: 0.34, y: -0.18)
-                    wash(color(at: 2), size: geometry.size, x: -0.12, y: 0.34)
-                    wash(color(at: 3), size: geometry.size, x: 0.42, y: 0.38)
-                }
-                .blur(radius: 42)
-                .scaleEffect(1.12)
-                .clipped()
-                .transition(.opacity)
+            if let palette {
+                ColorWashLayers(palette: palette, strength: strength, size: geometry.size)
+                    .transition(.opacity)
             }
         }
         .animation(fadesIn ? .easeInOut(duration: 0.9) : nil, value: palette != nil)
@@ -232,9 +233,37 @@ struct ColorWashView: View {
             }
         }
     }
+}
+
+/// The blurred patches of color themselves, drawn from a palette that is already known (so a card drawn in one frame can use them).
+struct ColorWashLayers: View {
+    fileprivate let palette: ColorWashPalette
+    var strength: Double = 1
+    let size: CGSize
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    init(palette: ColorWashPalette, strength: Double = 1, size: CGSize) {
+        self.palette = palette
+        self.strength = strength
+        self.size = size
+    }
+
+    var body: some View {
+        ZStack {
+            wash(color(at: 0), size: size, x: -0.28, y: -0.34)
+            wash(color(at: 1), size: size, x: 0.34, y: -0.18)
+            wash(color(at: 2), size: size, x: -0.12, y: 0.34)
+            wash(color(at: 3), size: size, x: 0.42, y: 0.38)
+        }
+        .frame(width: size.width, height: size.height)
+        .blur(radius: 42)
+        .scaleEffect(1.12)
+        .clipped()
+    }
 
     private func color(at index: Int) -> Color {
-        guard let palette, !palette.colors.isEmpty else { return .clear }
+        guard !palette.colors.isEmpty else { return .clear }
         let source = palette.colors[index % palette.colors.count]
         let color = palette.isMonochrome ? themeAdjustedMonochrome(source) : source.color
         let opacity = palette.isMonochrome ? 0.34 : 0.52
@@ -242,7 +271,7 @@ struct ColorWashView: View {
     }
 
     private func themeAdjustedMonochrome(_ source: ColorWashRGB) -> Color {
-        let tones = palette?.colors.map(\.luminance) ?? [source.luminance]
+        let tones = palette.colors.map(\.luminance)
         let minimum = tones.min() ?? 0
         let maximum = tones.max() ?? 1
         let normalized = maximum > minimum

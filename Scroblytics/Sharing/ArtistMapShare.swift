@@ -35,6 +35,11 @@ enum ArtistMapShare {
         if !model.artwork.isEmpty {
             controls.append(ShareNativeControl(id: "artwork", label: "Show the artists’ pictures", kind: .toggle(defaultValue: model.options.showArtwork)))
         }
+        // The colors behind the map, taken from the artists' pictures as on the screen (worked out now: a card is drawn in one frame).
+        let wash = ColorWashPalette.make(from: model.washSource.images)
+        if wash != nil {
+            controls.append(ShareNativeControl(id: "wash", label: "Color wash behind the map", kind: .toggle(defaultValue: model.options.colorWash)))
+        }
         if let selection {
             controls.append(ShareNativeControl(id: "highlight", label: "Pick out \(selection.node.name) and its closest links", kind: .toggle(defaultValue: true)))
         }
@@ -48,7 +53,11 @@ enum ArtistMapShare {
             footnote: "Dot size is plays in the period; line thickness is how strongly Last.fm says two artists are similar; color is \(colorsMean)."
                 + (model.shown.nodes.contains { $0.isGhost } ? " Dashed dots are artists I haven’t played." : ""),
             preferredSize: .wide, controls: controls, textLines: textLines(model: model, selection: selection),
-            zoomForShape: { $0 == .wide ? 1.7 : 1.9 }
+            zoomForShape: { $0 == .wide ? 1.7 : 1.9 },
+            panelBackground: { options, size in
+                guard let wash, options.flag("wash", model.options.colorWash) else { return AnyView(EmptyView()) }
+                return AnyView(ColorWashLayers(palette: wash, strength: 0.85, size: size))
+            }
         ) { _, options, _ in
             AnyView(ArtistMapShareChart(snapshot: snapshot, showsArtwork: options.flag("artwork", model.options.showArtwork), picksOut: options.flag("highlight", true)))
         }

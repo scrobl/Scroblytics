@@ -603,6 +603,18 @@ enum ArtistMapChecks {
         cardOptions.flags = ["artwork": false]
         let drawnNoArt = plainCard.flatMap { ShareRenderer.png(card: $0, options: cardOptions, identity: .anonymous, images: [:], scale: 1) }
         r.check("the card draws, and switching the pictures off changes the image", drawn != nil && drawnNoArt != nil && drawn != drawnNoArt)
+        // The color wash on the card.
+        let washControl = plainCard?.native?.controls.first { $0.id == "wash" }
+        r.check("the wash switch is offered exactly when there are pictures to take colors from", (washControl != nil) == !shownMap.washSource.images.isEmpty)
+        if let washControl, case .toggle(let startsOn) = washControl.kind {
+            r.check("the wash switch starts as the map's own wash setting", startsOn == shownMap.options.colorWash)
+            var washOn = ShareOptions(), washOff = ShareOptions()
+            washOn.size = .wide; washOff.size = .wide
+            washOn.flags = ["wash": true]; washOff.flags = ["wash": false]
+            let withWash = plainCard.flatMap { ShareRenderer.png(card: $0, options: washOn, identity: .anonymous, images: [:], scale: 1) }
+            let withoutWash = plainCard.flatMap { ShareRenderer.png(card: $0, options: washOff, identity: .anonymous, images: [:], scale: 1) }
+            r.check("switching the wash on or off changes the card", withWash != nil && withoutWash != nil && withWash != withoutWash)
+        }
 
         // Dragging a dot: the physics.
         do {
@@ -1188,6 +1200,12 @@ enum ArtistMapSnapshots {
                     if let png = ShareRenderer.png(card: card, options: options, identity: .anonymous, images: [:], scale: 1) {
                         try? png.write(to: URL(fileURLWithPath: folder).appending(path: "artistmap-share-\(name).png"))
                     }
+                }
+                var noWash = ShareOptions()
+                noWash.size = .wide
+                noWash.flags = ["wash": false]
+                if let png = ShareRenderer.png(card: card, options: noWash, identity: .anonymous, images: [:], scale: 1) {
+                    try? png.write(to: URL(fileURLWithPath: folder).appending(path: "artistmap-share-wide-nowash.png"))
                 }
                 var plain = ShareOptions()
                 plain.size = .wide

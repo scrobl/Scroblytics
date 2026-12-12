@@ -74,6 +74,21 @@ private actor ColorWashPaletteCache {
         return palette
     }
 
+    /// The palette of pictures already in memory (`identity` names the set, so the answer is kept for it). Up to eight are sampled, which
+    /// gives a map of many artists more colors to choose from than the three a header uses.
+    func palette(forImageData images: [Data], identity: String) -> ColorWashPalette? {
+        guard !images.isEmpty else { return nil }
+        let key = "data:" + identity
+        if let cached = palettes[key] { return cached }
+        var colors: [ColorWashRGB] = []
+        for data in images.prefix(8) {
+            if let sampled = Self.sample(data: data) { colors.append(contentsOf: sampled) }
+        }
+        guard let palette = Self.makePalette(from: colors) else { return nil }
+        palettes[key] = palette
+        return palette
+    }
+
     private func imageData(from url: URL) async throws -> Data {
         if url.isFileURL { return try Data(contentsOf: url) }
         try ConnectivityGate.check(host: url.host)
@@ -175,12 +190,17 @@ private actor ColorWashPaletteCache {
 struct ColorWashView: View {
     let imageURLs: [String]
     var strength: Double = 1
+    /// Pictures already in memory to take the colors from instead of fetching `imageURLs` (`imagesIdentity` names the set).
+    var images: [NSImage] = []
+    var imagesIdentity = ""
+    /// Fade the wash in when its colors are ready, and swap them smoothly when the pictures change, rather than clearing first.
+    var fadesIn = false
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var palette: ColorWashPalette?
 
     private var identity: String {
-        imageURLs.filter { !$0.isEmpty }.prefix(3).joined(separator: "|")
+        images.isEmpty ? imageURLs.filter { !$0.isEmpty }.prefix(3).joined(separator: "|") : "images:" + imagesIdentity
     }
 
     var body: some View {
@@ -195,14 +215,21 @@ struct ColorWashView: View {
                 .blur(radius: 42)
                 .scaleEffect(1.12)
                 .clipped()
+                .transition(.opacity)
             }
         }
+        .animation(fadesIn ? .easeInOut(duration: 0.9) : nil, value: palette != nil)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .task(id: identity) {
-            palette = nil
-            let urls = imageURLs.filter { !$0.isEmpty }
-            palette = await ColorWashPaletteCache.shared.palette(for: urls)
+            if !fadesIn { palette = nil }
+            if images.isEmpty {
+                let urls = imageURLs.filter { !$0.isEmpty }
+                palette = await ColorWashPaletteCache.shared.palette(for: urls)
+            } else {
+                let data = images.compactMap { $0.tiffRepresentation }
+                palette = await ColorWashPaletteCache.shared.palette(forImageData: data, identity: imagesIdentity)
+            }
         }
     }
 

@@ -478,7 +478,9 @@ enum ArtistMapChecks {
         let old = Data(#"{"mode":"top","count":25,"period":"allTime","minMatchPercent":50,"showGhosts":true}"#.utf8)
         let decoded = try? JSONDecoder().decode(ArtistMapModel.Options.self, from: old)
         r.check("settings saved before the period change still open (period back to the default, the rest kept, artwork on)", decoded?.periodId == "last30" && decoded?.count == 25 && decoded?.minMatchPercent == 50 && decoded?.showGhosts == true && decoded?.showArtwork == true)
+        r.check("the panel is shown by default, and settings saved before it existed keep it shown", ArtistMapModel.Options().showPanel && decoded?.showPanel == true)
         var chosen = ArtistMapModel.Options()
+        chosen.showPanel = false
         chosen.periodId = "year-2020"; chosen.showArtwork = false; chosen.mode = .seed; chosen.seedArtist = "Artist A"; chosen.reach = 2
         let round = (try? JSONEncoder().encode(chosen)).flatMap { try? JSONDecoder().decode(ArtistMapModel.Options.self, from: $0) }
         r.check("a chosen period, artwork setting and seed survive saving", round == chosen)
@@ -543,6 +545,64 @@ enum ArtistMapChecks {
         r.check("every link in the panel carries its own artist's group", linkGroupsMatch)
         r.check("the sample map does have links into other groups, so the panel's colored dot has something to mark", anyOtherGroup)
         r.check("a group's member list leaves out the artist itself and never runs past six", membersOK)
+
+        // The wash behind the map takes its colors from the busiest artists' pictures.
+        let source = shownMap.washSource
+        let expectedKeys = shownMap.shown.nodes.filter { !$0.isGhost && shownMap.artwork[$0.key] != nil }.prefix(8).map(\.key)
+        r.check("the wash is drawn from the busiest played artists that have a picture, at most eight", source.images.count == expectedKeys.count && source.identity == expectedKeys.joined(separator: "|") && source.images.count <= 8 && !source.images.isEmpty, "\(source.images.count)")
+        r.check("the wash is on by default, and settings saved before it existed keep it on", ArtistMapModel.Options().colorWash && decoded?.colorWash == true)
+        r.check("a sample map is already fully open", shownMap.expansion == 1)
+
+        // The tooltip over a dot.
+        var tipsOK = true, tipsWithLinks = 0, ghostTipsOK = true, ghostSeen = false, linkOrderOK = true
+        for (index, node) in shownMap.shown.nodes.enumerated() {
+            let tip = shownMap.tooltip(atIndex: index)
+            let lines = tip.split(separator: "\n").map(String.init)
+            if lines.first != node.name { tipsOK = false }
+            if node.isGhost {
+                ghostSeen = true
+                if !tip.contains("haven't played") || tip.contains(" plays in this period") { ghostTipsOK = false }
+            } else if !tip.contains("\(node.plays.formatted()) plays in this period") { tipsOK = false }
+            shownMap.selectedKey = node.key
+            if let top = shownMap.selection?.links.first {
+                tipsWithLinks += 1
+                if !tip.contains("Closest: \(top.name) \(Int((top.weight * 100).rounded()))%") { linkOrderOK = false }
+            } else if tip.contains("Closest:") { tipsOK = false }
+        }
+        r.check("every dot's tooltip starts with the artist's whole name and says its plays", tipsOK)
+        r.check("a never-played dot says so and gives no plays", ghostSeen && ghostTipsOK)
+        r.check("a tooltip names the closest link first, as the panel's list does", tipsWithLinks > 0 && linkOrderOK, "\(tipsWithLinks)")
+
+        // The shared card.
+        shownMap.selectedKey = nil
+        let plainCard = ArtistMapShare.card(model: shownMap)
+        r.check("a map with artists offers a card: titled, native, not a list", plainCard?.title == "Artist Map" && plainCard?.kindID == "artistmap" && plainCard?.native != nil && plainCard?.rows.isEmpty == true)
+        r.check("with nobody selected the card has no highlight switch; the picture switch follows the artwork", plainCard?.native?.controls.contains { $0.id == "highlight" } == false && (plainCard?.native?.controls.contains { $0.id == "artwork" } == !shownMap.artwork.isEmpty))
+        r.check("the card's text lists the biggest groups, each with its size and leader", (plainCard?.native?.textLines.count ?? 0) > 0 && plainCard?.native?.textLines.allSatisfy { $0.hasPrefix("Group of ") } == true)
+        if let picked = shownMap.shown.nodes.first(where: { !$0.isGhost }) {
+            shownMap.selectedKey = picked.key
+            let pickedCard = ArtistMapShare.card(model: shownMap)
+            let firstLink = shownMap.selection?.links.first
+            r.check("with an artist selected the card offers to pick it out and lists its closest links first", pickedCard?.native?.controls.contains { $0.id == "highlight" } == true
+                    && pickedCard?.native?.textLines.first?.hasPrefix(picked.name + ":") == true
+                    && firstLink.map { link in pickedCard?.native?.textLines.contains { $0.hasPrefix("\(link.name): ") } == true } ?? true)
+            shownMap.selectedKey = nil
+        }
+        let emptyModel = ArtistMapModel(container: container)
+        r.check("an empty map offers no card", ArtistMapShare.card(model: emptyModel) == nil)
+        let fitted = ArtistMapShare.fit(aspect: CGSize(width: 200, height: 100), in: CGSize(width: 1000, height: 1000))
+        r.check("the map is fitted to the card in its own proportions, centered", abs(fitted.width - 1000) < 0.001 && abs(fitted.height - 500) < 0.001 && abs(fitted.minY - 250) < 0.001)
+        let tight = ArtistMapShare.tightened(
+            plain: ArtistMapPicture(nodes: [], edges: [], positions: [CGPoint(x: 0.3, y: 0.4), CGPoint(x: 0.5, y: 0.6)], colors: [], radii: [], neighbors: [], topLinked: [], artwork: [:], padding: 36),
+            picked: nil, maxPlays: 1, canvas: CGSize(width: 900, height: 600)
+        )
+        r.check("the shared map is stretched so its dots touch the edges of the drawing area", tight.plain.positions == [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 1)] && abs(tight.aspect.width - (0.2 * 900 + ArtistMapShare.margin * 2)) < 0.001 && abs(tight.aspect.height - (0.2 * 600 + ArtistMapShare.margin * 2)) < 0.001)
+        var cardOptions = ShareOptions()
+        cardOptions.size = .wide
+        let drawn = plainCard.flatMap { ShareRenderer.png(card: $0, options: cardOptions, identity: .anonymous, images: [:], scale: 1) }
+        cardOptions.flags = ["artwork": false]
+        let drawnNoArt = plainCard.flatMap { ShareRenderer.png(card: $0, options: cardOptions, identity: .anonymous, images: [:], scale: 1) }
+        r.check("the card draws, and switching the pictures off changes the image", drawn != nil && drawnNoArt != nil && drawn != drawnNoArt)
 
         // Artwork thumbnails.
         let wide = NSImage(size: NSSize(width: 200, height: 100))
@@ -848,6 +908,11 @@ enum ArtistMapSnapshots {
                 ("seed-offer-light", 90, true, "light", 1100, wideArea), ("seed-follow-dark", 90, true, "dark", 1100, wideArea),
                 ("seed-follow-narrow", 90, false, "light", 760, narrowArea),
                 ("seed-few-dark", 90, false, "dark", 760, narrowArea), ("seed-few-light", 90, false, "light", 1100, wideArea),
+                ("panel-hidden-light", 60, true, "light", 1100, wideArea), ("panel-hidden-dark", 60, false, "dark", 760, narrowArea),
+                ("fullscreen-dark", 60, true, "dark", 1500, CGSize(width: 1100, height: 760)), ("fullscreen-country-light", 60, true, "light", 1500, CGSize(width: 1100, height: 760)),
+                ("fullscreen-hidden-light", 60, true, "light", 1500, CGSize(width: 1400, height: 760)),
+                ("opening-half-dark", 60, true, "dark", 1100, wideArea), ("opening-start-light", 60, true, "light", 1100, wideArea),
+                ("nowash-dark", 60, true, "dark", 1100, wideArea),
             ]
             for variant in variants {
                 let model = variant.name.hasPrefix("seed")
@@ -862,7 +927,7 @@ enum ArtistMapSnapshots {
                     playing.showTrackForSnapshot(NowPlayingTrack(artist: variant.name.contains("narrow") ? "Bravo 2 and a Much Longer Name Than Fits" : "Bravo 2", album: "Album", track: "Song", imageURL: nil))
                 }
                 let view = NavigationStack {
-                    ArtistMapView(modelContainer: container, navigation: DetailNavigationCoordinator(origin: .tools), openQuery: { _, _, _ in }, sample: model)
+                    ArtistMapView(modelContainer: container, navigation: DetailNavigationCoordinator(origin: .tools), openQuery: { _, _, _ in }, sample: model, startsFullScreen: variant.name.hasPrefix("fullscreen"))
                 }
                 .environment(playing)
                 .environment(LovedTracksStore())
@@ -872,7 +937,13 @@ enum ArtistMapSnapshots {
                 .environment(LibraryGapBadgeStore())
                 .modelContainer(container)
                 .environment(\.colorScheme, variant.scheme == "dark" ? .dark : .light)
-                if variant.name.hasPrefix("country") { model.installSampleOrigins() }
+                if variant.name.hasPrefix("country") || variant.name.contains("country") { model.installSampleOrigins() }
+                if variant.name.contains("hidden") { model.options.showPanel = false }
+                if variant.name == "opening-half-dark" { model.setExpansionForSnapshot(0.5) }
+                if variant.name == "opening-start-light" { model.setExpansionForSnapshot(0.12) }
+                if variant.name.hasPrefix("nowash") { model.options.colorWash = false }
+                if variant.name.contains("country") { model.options.colorBy = .country }
+                if variant.name.hasPrefix("fullscreen") { model.selectedKey = model.shown.nodes.first { !$0.isGhost }?.key }
                 if variant.name.hasPrefix("waiting") { model.installSampleWaiting(count: 14, stale: false) }
                 if variant.name.hasPrefix("refresh") { model.installSampleWaiting(count: 14, stale: true) }
                 let height: CGFloat = variant.name.hasPrefix("tall") ? 1500 : 900
@@ -885,6 +956,25 @@ enum ArtistMapSnapshots {
                 if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
                     host.cacheDisplay(in: host.bounds, to: rep)
                     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "artistmap-\(variant.name).png"))
+                }
+            }
+            // The shared card, as the Share popover draws it, in each shape and theme.
+            let shared = ArtistMapModel.sample(container: container, artists: 60, showGhosts: true)
+            shared.selectedKey = shared.shown.nodes.first { !$0.isGhost && $0.name.hasPrefix("Alpha") }?.key
+            if let card = ArtistMapShare.card(model: shared) {
+                for (name, size, theme) in [("wide-dark", ShareSize.wide, ShareTheme.dark), ("square-light", .square, .light), ("portrait-dark", .portrait, .dark)] {
+                    var options = ShareOptions()
+                    options.size = size
+                    options.style = ShareStyle(theme: theme)
+                    if let png = ShareRenderer.png(card: card, options: options, identity: .anonymous, images: [:], scale: 1) {
+                        try? png.write(to: URL(fileURLWithPath: folder).appending(path: "artistmap-share-\(name).png"))
+                    }
+                }
+                var plain = ShareOptions()
+                plain.size = .wide
+                plain.flags = ["highlight": false, "artwork": false]
+                if let png = ShareRenderer.png(card: card, options: plain, identity: .anonymous, images: [:], scale: 1) {
+                    try? png.write(to: URL(fileURLWithPath: folder).appending(path: "artistmap-share-wide-plain.png"))
                 }
             }
             exit(0)

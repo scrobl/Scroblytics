@@ -35,10 +35,14 @@ final class ArtistMapModel {
         /// From a seed: the seed is whoever is playing, and moves to the next artist when the track changes. Picking any other seed,
         /// or leaving the seed map, ends it.
         var followsNowPlaying = false
+        /// Whether the panel on the right (the selected artist and its closest links) is shown beside the map.
+        var showPanel = true
+        /// A soft wash of color behind the map, taken from the artists' pictures.
+        var colorWash = true
 
         init() {}
 
-        private enum CodingKeys: String, CodingKey { case mode, count, periodId, minMatchPercent, showGhosts, showArtwork, colorBy, seedArtist, reach, followsNowPlaying }
+        private enum CodingKeys: String, CodingKey { case mode, count, periodId, minMatchPercent, showGhosts, showArtwork, colorBy, seedArtist, reach, followsNowPlaying, showPanel, colorWash }
 
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -53,6 +57,8 @@ final class ArtistMapModel {
             seedArtist = try values.decodeIfPresent(String.self, forKey: .seedArtist)
             reach = min(2, max(1, try values.decodeIfPresent(Int.self, forKey: .reach) ?? 1))
             followsNowPlaying = try values.decodeIfPresent(Bool.self, forKey: .followsNowPlaying) ?? false
+            showPanel = try values.decodeIfPresent(Bool.self, forKey: .showPanel) ?? true
+            colorWash = try values.decodeIfPresent(Bool.self, forKey: .colorWash) ?? true
         }
     }
 
@@ -124,14 +130,24 @@ final class ArtistMapModel {
     var selectedKey: String?
     var hoveredKey: String?
 
-    private(set) var shown = ArtistMapGraph()
+    /// How far the map has opened out from the middle: 0 puts every dot at the center, 1 has them in place. It runs from 0 to 1 when a
+    /// new map is drawn (the first one, or another count, period, mode or seed), and stays at 1 while the same map is refined.
+    private(set) var expansion: CGFloat = 1
+    @ObservationIgnored private var expansionTask: Task<Void, Never>?
+    /// The next map to be laid out opens out from the middle.
+    @ObservationIgnored private var expandNextLayout = false
+
+    /// What the tooltip over each dot says, by node key; made when first asked for and dropped whenever the map or what it says changes.
+    @ObservationIgnored private var tooltipCache: [String: String] = [:]
+
+    private(set) var shown = ArtistMapGraph() { didSet { tooltipCache.removeAll() } }
     /// Where each artist is from (the saved lookups and your corrections), read when the map opens and whenever they change.
-    private(set) var origins = QueryOriginSnapshot.empty
+    private(set) var origins = QueryOriginSnapshot.empty { didSet { tooltipCache.removeAll() } }
     /// The country (ISO code) of each artist on the map whose origin is known, by node key.
     private(set) var countryOfNode: [String: String] = [:]
     /// The commonest countries on the map, each with its own color; the rest share one.
     private(set) var countryLegend: [CountryLegend] = []
-    private(set) var groups = ArtistMapGroups()
+    private(set) var groups = ArtistMapGroups() { didSet { tooltipCache.removeAll() } }
     private(set) var positions: [CGPoint] = []
     private(set) var isLoadingHistory = true
     private(set) var hasHistory = true
@@ -231,6 +247,7 @@ final class ArtistMapModel {
     /// The artists on the map changed (another count, period, mode or seed): choose them again and read what is saved about them.
     func rescope() async {
         lookupTask?.cancel()
+        expandNextLayout = true
         imageLookup = nil
         let snaps = snapshots
         if options.mode == .seed {
@@ -348,6 +365,10 @@ final class ArtistMapModel {
             var recoloured = old
             recoloured.colorBy = options.colorBy
             recoloured.followsNowPlaying = options.followsNowPlaying
+            // Showing or hiding the panel changes the map's width, which the canvas reports on its own.
+            recoloured.showPanel = options.showPanel
+            // The wash is drawn from the pictures that are already loaded (and any still missing are fetched here).
+            if recoloured.colorWash != options.colorWash { recoloured.colorWash = options.colorWash; refreshArtwork() }
             if recoloured == options { return }
             scheduleRebuild()
         }
@@ -424,10 +445,50 @@ final class ArtistMapModel {
         shown = filtered
         groups = found
         positions = laidOut
+        if expandNextLayout, !filtered.nodes.isEmpty {
+            expandNextLayout = false
+            startExpansion()
+        }
         for (index, node) in filtered.nodes.enumerated() { positionsByKey[node.key] = laidOut[index] }
         if let key = selectedKey, !filtered.nodes.contains(where: { $0.key == key }) { selectedKey = nil }
         refreshCountries()
         refreshArtwork()
+    }
+
+    /// Opens the map out from the middle over a moment. Skipped when the Mac is set to reduce motion.
+    #if DEBUG
+    /// For the offscreen pictures: the map part way through opening out.
+    func setExpansionForSnapshot(_ value: CGFloat) { expansion = value }
+    #endif
+
+    private func startExpansion() {
+        expansionTask?.cancel()
+        guard !isSnapshotSample, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { expansion = 1; return }
+        expansion = 0
+        let began = Date()
+        let duration = 1.1
+        expansionTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard let self, !Task.isCancelled else { return }
+                let t = min(1, Date().timeIntervalSince(began) / duration)
+                // Fast at first, settling into place.
+                expansion = CGFloat(1 - pow(1 - t, 3))
+                if t >= 1 { return }
+            }
+        }
+    }
+
+    /// The pictures the wash behind the map takes its colors from: the busiest artists that have one, and a name for that set.
+    var washSource: (images: [NSImage], identity: String) {
+        var images: [NSImage] = [], keys: [String] = []
+        for node in shown.nodes where !node.isGhost {
+            guard let image = artwork[node.key] else { continue }
+            images.append(image)
+            keys.append(node.key)
+            if images.count == 8 { break }
+        }
+        return (images, keys.joined(separator: "|"))
     }
 
     /// Reads the origins again (they were looked up, forgotten or corrected) and recolors the map.
@@ -467,7 +528,7 @@ final class ArtistMapModel {
     /// Loads the pictures for the artists now on the map that have one saved (or reachable, when online). The map draws at once with
     /// colored dots and the pictures come in as they load; an artist with no picture keeps its colored dot, and is not asked for again.
     func refreshArtwork() {
-        guard options.showArtwork else { return }
+        guard options.showArtwork || options.colorWash else { return }
         let wanted = shown.nodes.filter { !$0.isGhost && artwork[$0.key] == nil && !artworkTried.contains($0.key) }
         guard !wanted.isEmpty else { return }
         artworkTask?.cancel()
@@ -591,8 +652,44 @@ final class ArtistMapModel {
         return out
     }
 
-    var selection: Selection? {
-        guard let i = index(ofKey: selectedKey) else { return nil }
+    /// What the tooltip over an artist's dot says: the whole name, plays, where it is from, its group and its closest links. Cheap enough
+    /// to ask for every dot on every draw, because the answers are kept until the map changes.
+    func tooltip(atIndex i: Int) -> String {
+        guard i < shown.nodes.count else { return "" }
+        let node = shown.nodes[i]
+        if let cached = tooltipCache[node.key] { return cached }
+        var lines = [node.name]
+        if node.isGhost {
+            lines.append("You haven't played this artist.")
+        } else {
+            lines.append(node.key == seedKey ? "The seed · \(node.plays.formatted()) plays" : "\(node.plays.formatted()) plays in this period")
+            let origin = origins.display(artist: node.name)
+            if origin.state == .known { lines.append("\(origin.label) \(origin.text)") }
+            let group = i < groups.groupOfNode.count ? groups.groupOfNode[i] : -1
+            if group >= 0 {
+                lines.append(Self.groupDescription(selected: node.name, leader: groups.names[group], size: groups.sizes[group]))
+            } else {
+                lines.append("Not in a group")
+            }
+        }
+        var links: [(name: String, weight: Double)] = []
+        for edge in shown.edges {
+            if edge.a == i { links.append((shown.nodes[edge.b].name, edge.weight)) } else if edge.b == i { links.append((shown.nodes[edge.a].name, edge.weight)) }
+        }
+        links.sort { $0.weight != $1.weight ? $0.weight > $1.weight : $0.name < $1.name }
+        if !links.isEmpty {
+            lines.append("Closest: " + links.prefix(3).map { "\($0.name) \(Int(($0.weight * 100).rounded()))%" }.joined(separator: ", "))
+        }
+        lines.append("Click to highlight its links.")
+        let text = lines.joined(separator: "\n")
+        tooltipCache[node.key] = text
+        return text
+    }
+
+    var selection: Selection? { selection(forKey: selectedKey) }
+
+    func selection(forKey key: String?) -> Selection? {
+        guard let i = index(ofKey: key) else { return nil }
         func group(of node: Int) -> Int {
             guard node < groups.groupOfNode.count, !shown.nodes[node].isGhost else { return -1 }
             return groups.groupOfNode[node]
@@ -672,6 +769,11 @@ struct ArtistMapView: View {
     @State private var headerHeight: CGFloat = 120
     @State private var stripHeight: CGFloat = 30
     @State private var legendHeight: CGFloat = 20
+    /// The map fills the window: the title, controls, status line and legend give way to the map, and the window goes full screen.
+    @State private var isFullScreen = false
+    /// True while the window is full screen because this page asked for it (so leaving puts it back, and one the person had already
+    /// made full screen is left alone).
+    @State private var windowFullScreenByUs = false
     /// The map is never shorter than this; a window shorter than the page scrolls.
     private static let mapMinHeight: CGFloat = 520
     private static let pageSpacing: CGFloat = 14
@@ -679,26 +781,30 @@ struct ArtistMapView: View {
 
     init(
         modelContainer: ModelContainer, navigation: DetailNavigationCoordinator, openQuery: @escaping (QuerySpec, String, String?) -> Void,
-        sample: ArtistMapModel? = nil
+        sample: ArtistMapModel? = nil, startsFullScreen: Bool = false
     ) {
         self.modelContainer = modelContainer
         self.navigation = navigation
         self.openQuery = openQuery
         _model = State(initialValue: sample ?? ArtistMapModel(container: modelContainer))
+        // For the offscreen pictures only: the layout, without asking the window to go full screen.
+        _isFullScreen = State(initialValue: startsFullScreen)
     }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Self.pageSpacing) {
-                VStack(alignment: .leading, spacing: Self.pageSpacing) {
-                    if navigation.originWasOpenedOverAnotherPage {
-                        returnBreadcrumb("Back", help: "Back to the page you came from") { navigation.closePageOver() }
-                    } else if let predecessor = navigation.predecessor, !navigation.isOverAnotherPage {
-                        returnBreadcrumb(predecessor.source, help: "Back to \(predecessor.detail)") { navigation.returnToPredecessor() }
+                if !mapFillsWindow {
+                    VStack(alignment: .leading, spacing: Self.pageSpacing) {
+                        if navigation.originWasOpenedOverAnotherPage {
+                            returnBreadcrumb("Back", help: "Back to the page you came from") { navigation.closePageOver() }
+                        } else if let predecessor = navigation.predecessor, !navigation.isOverAnotherPage {
+                            returnBreadcrumb(predecessor.source, help: "Back to \(predecessor.detail)") { navigation.returnToPredecessor() }
+                        }
+                        PageSettingsHeader("Artist Map") { controls }
                     }
-                    PageSettingsHeader("Artist Map") { controls }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
                 if model.isLoadingHistory {
                     ProgressView("Reading your history…").frame(maxWidth: .infinity, minHeight: 240)
                 } else if !model.hasHistory {
@@ -716,22 +822,36 @@ struct ArtistMapView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 240)
                 } else {
-                    statusStrip
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stripHeight = $0 }
+                    if !mapFillsWindow {
+                        statusStrip
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stripHeight = $0 }
+                    }
                     HStack(alignment: .top, spacing: 12) {
-                        ArtistMapCanvas(model: model, onOpen: openArtist, onQuery: query)
-                            .frame(minWidth: 360, maxHeight: .infinity)
-                        ArtistMapPanel(model: model, onOpen: openArtist, onQuery: query, onSeed: { model.chooseSeed($0) })
-                            .frame(width: 250)
-                            .frame(maxHeight: .infinity)
+                        ArtistMapCanvas(
+                            model: model, isFullScreen: mapFillsWindow, onOpen: openArtist, onQuery: query,
+                            onToggleFullScreen: { setFullScreen(!isFullScreen) }
+                        )
+                        .frame(minWidth: 360, maxHeight: .infinity)
+                        .overlay(alignment: .topLeading) { if mapFillsWindow { fullScreenStatus } }
+                        .overlay(alignment: .bottomLeading) { if mapFillsWindow { fullScreenLegend } }
+                        if model.options.showPanel {
+                            ArtistMapPanel(model: model, onOpen: openArtist, onQuery: query, onSeed: { model.chooseSeed($0) })
+                                .frame(width: 250)
+                                .frame(maxHeight: .infinity)
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
                     }
                     // The map and its panel take whatever height the window has left, down to a minimum.
                     .containerRelativeFrame(.vertical, alignment: .top) { length, _ in
-                        let chrome = headerHeight + stripHeight + legendHeight + Self.pageSpacing * 3 + Self.pagePadding * 2
+                        let chrome = mapFillsWindow
+                            ? Self.pagePadding * 2
+                            : headerHeight + stripHeight + legendHeight + Self.pageSpacing * 3 + Self.pagePadding * 2
                         return max(Self.mapMinHeight, length - chrome)
                     }
-                    legend
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { legendHeight = $0 }
+                    if !mapFillsWindow {
+                        legend
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { legendHeight = $0 }
+                    }
                 }
             }
             .padding(Self.pagePadding)
@@ -762,7 +882,15 @@ struct ArtistMapView: View {
         .onChange(of: router?.request?.id) { if isReady { showRequestedArtist() } }
         // The artist, not the track: a new song by the same artist leaves the map as it is.
         .onChange(of: playingArtist.map(ArtistMapNames.key)) { if isReady { model.nowPlayingChanged(artist: playingArtist) } }
-        .onDisappear { isReady = false }
+        .onDisappear {
+            isReady = false
+            // Leaving the page puts the window back, so the next page is not stuck in full screen.
+            if isFullScreen { setFullScreen(false) }
+        }
+        // Leaving full screen by the window's own way out (the green button, Control-Command-F) leaves the map's full-screen layout too.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
+            if isFullScreen, windowFullScreenByUs { windowFullScreenByUs = false; withAnimation { isFullScreen = false } }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .artistOriginDidUpdate)) { _ in
             guard !model.isSnapshotSample else { return }
             model.reloadOrigins()
@@ -772,6 +900,41 @@ struct ArtistMapView: View {
             ToolFilterSettingsStore.save(new, toolId: Self.toolId, context: modelContext)
             model.optionsChanged(from: old)
         }
+    }
+
+    /// The map takes the whole page only when there is a map to take it (not while the page says there is nothing to draw).
+    private var mapFillsWindow: Bool { isFullScreen && model.hasHistory && !model.isLoadingHistory && !(model.options.mode == .seed && model.options.seedArtist == nil) }
+
+    /// Fills the window with the map (or gives it back), and takes the window full screen with it.
+    private func setFullScreen(_ on: Bool) {
+        let window = NSApp.keyWindow ?? NSApp.mainWindow
+        if on {
+            if let window, !window.styleMask.contains(.fullScreen) {
+                window.toggleFullScreen(nil)
+                windowFullScreenByUs = true
+            }
+        } else if windowFullScreenByUs {
+            windowFullScreenByUs = false
+            if let window, window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+        }
+        withAnimation(.easeInOut(duration: 0.2)) { isFullScreen = on }
+    }
+
+    /// In full screen the status line (and the Look up and Stop buttons) float over the map's top left corner.
+    private var fullScreenStatus: some View {
+        statusStrip
+            .padding(8)
+            .frame(maxWidth: 560, alignment: .leading)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(10)
+    }
+
+    private var fullScreenLegend: some View {
+        legend
+            .padding(8)
+            .frame(maxWidth: 640, alignment: .leading)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(10)
     }
 
     /// Whoever is playing now (the shelf's Now Playing, so it needs View › Show Now Playing), if anyone.
@@ -886,6 +1049,9 @@ struct ArtistMapView: View {
             Toggle("Artwork", isOn: $model.options.showArtwork)
                 .toggleStyle(.checkbox)
                 .help("Draw each artist's picture on its dot. The colored ring still shows its group, or its country.")
+            Toggle("Color wash", isOn: $model.options.colorWash)
+                .toggleStyle(.checkbox)
+                .help("A soft wash of color behind the map, taken from the pictures of the artists on it.")
             Toggle("Show artists I haven't played", isOn: $model.options.showGhosts)
                 .toggleStyle(.checkbox)
                 .help("Also draw the artists Last.fm says are most similar to yours that you've never played, as dashed dots.")
@@ -979,8 +1145,10 @@ struct ArtistMapView: View {
 
 private struct ArtistMapCanvas: View {
     @Bindable var model: ArtistMapModel
+    let isFullScreen: Bool
     let onOpen: (String) -> Void
     let onQuery: (String) -> Void
+    let onToggleFullScreen: () -> Void
 
     @State private var scale: CGFloat = 1
     @State private var pinchBase: CGFloat = 1
@@ -1014,7 +1182,15 @@ private struct ArtistMapCanvas: View {
             )
             .onTapGesture { model.selectedKey = nil }
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.regularMaterial)
+                if model.options.colorWash {
+                    let source = model.washSource
+                    ColorWashView(imageURLs: [], strength: 0.85, images: source.images, imagesIdentity: source.identity, fadesIn: true)
+                }
+            }
+        }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Artist map with \(model.shown.nodes.count) artists")
@@ -1022,104 +1198,21 @@ private struct ArtistMapCanvas: View {
 
     private func screenPoint(_ index: Int, size: CGSize) -> CGPoint {
         guard index < model.positions.count else { return .zero }
-        let p = model.positions[index]
-        let usableW = max(size.width - padding * 2, 1), usableH = max(size.height - padding * 2, 1)
-        return CGPoint(
-            x: size.width / 2 + (p.x - 0.5) * usableW * scale + offset.width + drag.width,
-            y: size.height / 2 + (p.y - 0.5) * usableH * scale + offset.height + drag.height
+        return ArtistMapPicture.point(
+            model.positions[index], size: size, padding: padding, scale: scale,
+            offset: CGSize(width: offset.width + drag.width, height: offset.height + drag.height), expansion: model.expansion
         )
     }
 
-    private func displayRadius(_ node: ArtistMapGraph.Node) -> CGFloat { model.radius(of: node) * min(max(scale, 0.8).squareRoot(), 1.6) }
+    private func displayRadius(_ node: ArtistMapGraph.Node) -> CGFloat { ArtistMapPicture.displayRadius(model.radius(of: node), scale: scale) }
 
     private func draw(_ context: inout GraphicsContext, size: CGSize) {
-        let nodes = model.shown.nodes
-        guard nodes.count == model.positions.count else { return }
-        let selected = model.selectedKey
-        let selectedIndex = model.index(ofKey: selected)
-        let linked = selected.map { model.neighborKeys(of: $0) } ?? []
-        for edge in model.shown.edges {
-            let a = screenPoint(edge.a, size: size), b = screenPoint(edge.b, size: size)
-            let hot = selectedIndex == edge.a || selectedIndex == edge.b
-            var path = Path()
-            path.move(to: a)
-            path.addLine(to: b)
-            let ghostLine = nodes[edge.a].isGhost || nodes[edge.b].isGhost
-            let strength = edge.weight
-            let color: Color = hot ? .accentColor : Color.secondary
-            let opacity = hot ? 0.9 : (selected == nil ? 0.2 + strength * 0.4 : 0.08)
-            context.stroke(path, with: .color(color.opacity(opacity)), style: StrokeStyle(lineWidth: 0.6 + strength * 4.2, lineCap: .round, dash: ghostLine ? [4, 4] : []))
-        }
-        var labelled: [(index: Int, priority: Int)] = []
-        let byPlays = nodes.indices.sorted { nodes[$0].plays != nodes[$1].plays ? nodes[$0].plays > nodes[$1].plays : $0 < $1 }
-        let topLinked = Set(model.selection?.links.prefix(8).map(\.key) ?? [])
-        let everyone = scale >= 2.5
-        for (index, node) in nodes.enumerated() {
-            var priority = 99
-            if node.key == selected || node.key == model.seedKey { priority = 0 }
-            else if node.key == model.hoveredKey { priority = 1 }
-            else if topLinked.contains(node.key) { priority = 2 }
-            else if everyone { priority = 4 }
-            else if let rank = byPlays.firstIndex(of: index), rank < 14, !node.isGhost { priority = 3 + rank }
-            if priority < 99 { labelled.append((index, priority)) }
-        }
-        labelled.sort { $0.priority != $1.priority ? $0.priority < $1.priority : $0.index < $1.index }
-        var placed: [CGRect] = []
-        var labelAt: [Int: CGPoint] = [:]
-        for item in labelled {
-            let node = nodes[item.index]
-            let p = screenPoint(item.index, size: size)
-            let r = displayRadius(node)
-            let text = Self.shortName(node.name)
-            let width = Self.estimatedWidth(text) + 6
-            let frame = CGRect(x: p.x - width / 2, y: p.y + r + CGFloat(ArtistMapLayout.labelOffset), width: width, height: CGFloat(ArtistMapLayout.labelHeight))
-            if item.priority > 1, placed.contains(where: { $0.intersects(frame) }) { continue }
-            placed.append(frame)
-            labelAt[item.index] = CGPoint(x: p.x, y: frame.midY)
-        }
-        for (index, node) in nodes.enumerated() {
-            let p = screenPoint(index, size: size)
-            let r = displayRadius(node)
-            let isSelected = node.key == selected
-            let dim = selected != nil && !isSelected && !linked.contains(node.key)
-            let color = model.color(forKey: node.key, group: index < model.groups.groupOfNode.count ? model.groups.groupOfNode[index] : -1)
-            let circle = Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
-            if node.isGhost {
-                context.fill(circle, with: .color(Color(nsColor: .windowBackgroundColor)))
-                context.stroke(circle, with: .color(.secondary.opacity(dim ? 0.4 : 0.9)), style: StrokeStyle(lineWidth: 1.4, dash: [3, 3]))
-            } else {
-                let ring: Color = isSelected ? Color.primary : (node.key == model.seedKey ? Color.accentColor : color)
-                if model.options.showArtwork, let image = model.artwork[node.key] {
-                    var layer = context
-                    layer.clip(to: circle)
-                    layer.opacity = dim ? 0.35 : 1
-                    layer.draw(Image(nsImage: image), in: CGRect(x: p.x - r, y: p.y - r, width: r * 2, height: r * 2))
-                    context.stroke(circle, with: .color(ring.opacity(dim ? 0.5 : 1)), lineWidth: isSelected ? 3 : (node.key == model.seedKey ? 3.5 : 2.2))
-                    // The outer ring marks the selection (or the seed), so the group's color goes just inside it.
-                    if (isSelected || node.key == model.seedKey), r > 7 {
-                        let inset = r - 3.6
-                        context.stroke(Path(ellipseIn: CGRect(x: p.x - inset, y: p.y - inset, width: inset * 2, height: inset * 2)), with: .color(color), lineWidth: 2.4)
-                    }
-                } else {
-                    context.fill(circle, with: .color(color.opacity(dim ? 0.3 : 0.85)))
-                    context.stroke(circle, with: .color(ring), lineWidth: isSelected ? 2.5 : (node.key == model.seedKey ? 3 : 1))
-                }
-            }
-        }
-        for (index, point) in labelAt {
-            let node = nodes[index]
-            let isSelected = node.key == selected
-            let dim = selected != nil && !isSelected && !linked.contains(node.key)
-            let label = Text(Self.shortName(node.name)).font(.system(size: 11, weight: isSelected ? .semibold : .regular)).foregroundColor(dim ? .secondary : .primary)
-            context.draw(context.resolve(label), at: point, anchor: .center)
-        }
+        let picture = ArtistMapPicture.make(from: model, selectedKey: model.selectedKey, hoveredKey: model.hoveredKey, artwork: model.options.showArtwork)
+        picture.draw(
+            &context, size: size, scale: scale,
+            offset: CGSize(width: offset.width + drag.width, height: offset.height + drag.height), expansion: model.expansion
+        )
     }
-
-    /// Long names are cut for the map; the side panel and the tooltip carry the whole name.
-    private static func shortName(_ name: String) -> String { ArtistMapLayout.shortName(name) }
-
-    /// About how wide a label is in 11-point type (characters in other scripts are wider).
-    private static func estimatedWidth(_ text: String) -> CGFloat { CGFloat(ArtistMapLayout.estimatedLabelWidth(text)) }
 
     @ViewBuilder
     private func hitArea(index: Int, node: ArtistMapGraph.Node, size: CGSize) -> some View {
@@ -1135,17 +1228,35 @@ private struct ArtistMapCanvas: View {
             .accessibilityElement()
             .accessibilityLabel(node.isGhost ? "\(node.name), not played" : "\(node.name), \(node.plays) plays")
             .accessibilityAddTraits(.isButton)
+        // The tooltip goes on the outside: a tooltip further out would replace the ones inside it.
         if node.isGhost {
             base.contextMenu {
                 Button("View on Last.fm") { if let url = ArtistMapLinks.lastfmURL(artist: node.name) { NSWorkspace.shared.open(url) } }
             }
+            .help(model.tooltip(atIndex: index))
         } else {
             base.entityContextMenu(target: ImageTarget(kind: .artist, artist: node.name, album: nil, track: nil), onOpen: { onOpen(node.name) })
+                .help(model.tooltip(atIndex: index))
         }
     }
 
     private var zoomControls: some View {
         VStack(spacing: 4) {
+            Button(action: onToggleFullScreen) {
+                Image(systemName: isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+            }
+            .help(isFullScreen ? "Leave full screen (Esc)" : "Full screen: the map fills the window")
+            // Escape leaves full screen: an invisible button that exists only while the map is full screen.
+            .background {
+                if isFullScreen {
+                    Button("Leave full screen", action: onToggleFullScreen).keyboardShortcut(.escape, modifiers: []).frame(width: 0, height: 0).opacity(0)
+                }
+            }
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { model.options.showPanel.toggle() }
+            } label: { Image(systemName: "sidebar.right") }
+            .help(model.options.showPanel ? "Hide the panel on the right" : "Show the panel on the right: the selected artist and its closest links")
+            ShareButton(title: "the Artist Map", iconOnly: true, card: { ArtistMapShare.card(model: model) }, isEnabled: !model.shown.nodes.isEmpty)
             Button { zoom(by: 1.3) } label: { Image(systemName: "plus") }.help("Zoom in")
             Button { zoom(by: 1 / 1.3) } label: { Image(systemName: "minus") }.help("Zoom out")
             Button { scale = 1; pinchBase = 1; offset = .zero } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }.help("Fit the whole map")

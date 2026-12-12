@@ -999,6 +999,13 @@ enum ArtistMapChecks {
         let saved = try? JSONDecoder().decode(ArtistMapModel.Options.self, from: JSONEncoder().encode(onSeedMap))
         let earlier = try? JSONDecoder().decode(ArtistMapModel.Options.self, from: Data(#"{"mode":"seed","seedArtist":"Artist A","reach":2}"#.utf8))
         r.check("the choice is saved, and settings saved before it existed do not follow", saved?.followsNowPlaying == true && earlier?.followsNowPlaying == false && earlier?.seedArtist == "Artist A")
+        // Leave the scratch store as it was found: other checks run on the same file and count its plays.
+        let mine: Set<String> = ["Recent Artist", "Old Artist"]
+        if let added = try? context.fetch(FetchDescriptor<Scrobble>()).filter({ mine.contains($0.artistName) }) {
+            for play in added { context.delete(play) }
+            try? context.save()
+        }
+        await ScrobbleHistoryCache.shared.invalidate()
     }
 
     @MainActor

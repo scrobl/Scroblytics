@@ -721,6 +721,37 @@ enum ArtistMapChecks {
             let perTick = Date().timeIntervalSince(began) / 100 * 1000
             print("PHYSICS 200 artists: \(big.shown.nodes.count) dots, \(big.shown.edges.count) links, \(String(format: "%.2f", perTick)) ms per tick")
             r.check("a tick on a 200-artist map takes well under a frame", perTick < 8, String(format: "%.2f ms", perTick))
+            // Filling a full-screen window.
+            do {
+                let size = CGSize(width: 1400, height: 900)
+                let loose = ArtistMapPicture.fillFactor(positions: [CGPoint(x: 0.3, y: 0.3), CGPoint(x: 0.7, y: 0.7)], radii: [10, 10], labelHalfWidths: [40, 40], size: size, padding: 36)
+                r.check("a map with room to spare is enlarged, but never past the limit", loose > 1.05 && loose <= 1.4, String(format: "%.2f", loose))
+                let full = ArtistMapPicture.fillFactor(positions: [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 1)], radii: [10, 10], labelHalfWidths: [40, 40], size: size, padding: 36)
+                r.check("a map that already reaches the edges is left as it is", full == 1, String(format: "%.2f", full))
+                var randomOK = true
+                var generator = SystemRandomNumberGenerator()
+                for _ in 0..<200 {
+                    let count = Int.random(in: 2...40, using: &generator)
+                    let spread = Double.random(in: 0.2...1, using: &generator)
+                    let spots = (0..<count).map { _ in CGPoint(x: 0.5 + (Double.random(in: 0...1, using: &generator) - 0.5) * spread, y: 0.5 + (Double.random(in: 0...1, using: &generator) - 0.5) * spread) }
+                    let radii = (0..<count).map { _ in CGFloat.random(in: 6...20, using: &generator) }
+                    let halves = (0..<count).map { _ in CGFloat.random(in: 0...70, using: &generator) }
+                    let sized = CGSize(width: Double.random(in: 500...2200, using: &generator), height: Double.random(in: 400...1400, using: &generator))
+                    let factor = ArtistMapPicture.fillFactor(positions: spots, radii: radii, labelHalfWidths: halves, size: sized, padding: 36)
+                    for (index, spot) in spots.enumerated() {
+                        let p = ArtistMapPicture.point(spot, size: sized, padding: 36, scale: factor, offset: .zero, expansion: 1)
+                        let grown = radii[index] * factor.squareRoot()
+                        let inside = p.x - max(grown, halves[index]) >= -0.5 && p.x + max(grown, halves[index]) <= sized.width + 0.5 && p.y - grown >= -0.5 && p.y + grown + CGFloat(ArtistMapLayout.labelOffset + ArtistMapLayout.labelHeight) <= sized.height + 0.5
+                        // A map that does not fit even at 1 cannot be made to; those are left alone.
+                        let fitsAtOne: Bool = {
+                            let q = ArtistMapPicture.point(spot, size: sized, padding: 36, scale: 1, offset: .zero, expansion: 1)
+                            return q.x - max(radii[index], halves[index]) >= 0 && q.x + max(radii[index], halves[index]) <= sized.width && q.y - radii[index] >= 0 && q.y + radii[index] + 16 <= sized.height
+                        }()
+                        if !inside, factor > 1.0001, fitsAtOne { randomOK = false }
+                    }
+                }
+                r.check("an enlarged map never lets a dot or its name past the edge of the window", randomOK)
+            }
             // Pointer positions map back to the dot's own place, at any zoom and pan.
             var roundTrip = true
             for (scale, offset) in [(1.0, CGSize.zero), (2.3, CGSize(width: 40, height: -25)), (0.7, CGSize(width: -10, height: 12))] {

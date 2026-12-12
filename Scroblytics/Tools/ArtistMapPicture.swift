@@ -48,6 +48,27 @@ struct ArtistMapPicture {
         )
     }
 
+    /// How much the map can be enlarged about its middle, in a window that shows the whole of it, before a dot (or the name under one)
+    /// would leave the drawing area, keeping `margin` clear at the edges. 1 when it already fills the area; at most `limit`.
+    static func fillFactor(positions: [CGPoint], radii: [CGFloat], labelHalfWidths: [CGFloat], size: CGSize, padding: CGFloat, margin: CGFloat = 14, limit: CGFloat = 1.4) -> CGFloat {
+        guard !positions.isEmpty, positions.count == radii.count else { return 1 }
+        let usableW = max(size.width - padding * 2, 1), usableH = max(size.height - padding * 2, 1)
+        let halfW = size.width / 2 - margin, halfH = size.height / 2 - margin
+        // A dot grows with the square root of the zoom, so allow for the largest zoom there can be.
+        let grow = limit.squareRoot()
+        let nameHeight = CGFloat(ArtistMapLayout.labelOffset + ArtistMapLayout.labelHeight)
+        var factor = limit
+        for (index, position) in positions.enumerated() {
+            let r = radii[index] * grow
+            let dx = abs(position.x - 0.5) * usableW, dy = (position.y - 0.5) * usableH
+            let reachX = max(r, index < labelHalfWidths.count ? labelHalfWidths[index] : 0)
+            if dx > 0.5 { factor = min(factor, max(halfW - reachX, 0) / dx) }
+            let below = dy > 0 ? r + nameHeight : r
+            if abs(dy) > 0.5 { factor = min(factor, max(halfH - below, 0) / abs(dy)) }
+        }
+        return max(1, min(limit, factor))
+    }
+
     /// A dot's radius at a zoom: it grows with the square root of the zoom, between a little smaller and a little over half as big again.
     static func displayRadius(_ radius: CGFloat, scale: CGFloat) -> CGFloat { radius * min(max(scale, 0.8).squareRoot(), 1.6) }
 

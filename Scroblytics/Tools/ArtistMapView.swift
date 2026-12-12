@@ -159,6 +159,9 @@ final class ArtistMapModel {
     @ObservationIgnored private var simulationTask: Task<Void, Never>?
     @ObservationIgnored private var grabbedIndex: Int?
     @ObservationIgnored private var simulationRun = 0
+    /// Counts the layouts made, so the full-screen enlargement is worked out once per layout and window size.
+    @ObservationIgnored private var layoutVersion = 0
+    @ObservationIgnored private var fillCache: (version: Int, size: CGSize, factor: CGFloat)?
     private(set) var isLoadingHistory = true
     private(set) var hasHistory = true
     private(set) var scopeCount = 0
@@ -457,6 +460,7 @@ final class ArtistMapModel {
         groups = found
         stopSimulation()
         basePositions = laidOut
+        layoutVersion += 1
         // Dots that were dragged stay where they were put; the rest of the new layout is as the layout worked it out.
         pinned = pinned.filter { entry in filtered.nodes.contains { $0.key == entry.key } }
         var placed = laidOut
@@ -471,6 +475,24 @@ final class ArtistMapModel {
         if let key = selectedKey, !filtered.nodes.contains(where: { $0.key == key }) { selectedKey = nil }
         refreshCountries()
         refreshArtwork()
+    }
+
+    /// How much a map that fills the window is enlarged (about its middle) so its dots use the room the window has, with every dot and
+    /// the name under it still inside the edges. Worked out from where the layout put the dots.
+    func fillFactor(for size: CGSize) -> CGFloat {
+        if let cache = fillCache, cache.version == layoutVersion, cache.size == size { return cache.factor }
+        guard basePositions.count == shown.nodes.count, !shown.nodes.isEmpty else { return 1 }
+        let top = maxPlays, scale = dotScale
+        let busiest = Set(shown.nodes.indices.sorted { shown.nodes[$0].plays != shown.nodes[$1].plays ? shown.nodes[$0].plays > shown.nodes[$1].plays : $0 < $1 }.prefix(ArtistMapLayout.alwaysLabelled))
+        let radii = shown.nodes.map { Self.radius(of: $0, maxPlays: top, scale: scale) }
+        let halves: [CGFloat] = shown.nodes.indices.map { index in
+            let node = shown.nodes[index]
+            guard busiest.contains(index) || node.key == seedKey, !node.isGhost else { return 0 }
+            return CGFloat(ArtistMapLayout.estimatedLabelWidth(ArtistMapLayout.shortName(node.name)) + 6) / 2
+        }
+        let factor = ArtistMapPicture.fillFactor(positions: basePositions, radii: radii, labelHalfWidths: halves, size: size, padding: Self.canvasPadding)
+        fillCache = (layoutVersion, size, factor)
+        return factor
     }
 
     // MARK: Dragging dots
@@ -1326,7 +1348,7 @@ private struct ArtistMapCanvas: View {
                         if let grab {
                             model.drag(to: ArtistMapPicture.unit(
                                 forScreen: CGPoint(x: value.location.x + grab.dx, y: value.location.y + grab.dy), size: geo.size, padding: padding,
-                                scale: scale, offset: offset, expansion: model.expansion
+                                scale: drawnScale(geo.size), offset: offset, expansion: model.expansion
                             ))
                         }
                     }
@@ -1358,15 +1380,18 @@ private struct ArtistMapCanvas: View {
         .accessibilityLabel("Artist map with \(model.shown.nodes.count) artists")
     }
 
+    /// The zoom the map is drawn at: yours, and in full screen also the enlargement that makes the map fill the window.
+    private func drawnScale(_ size: CGSize) -> CGFloat { isFullScreen ? scale * model.fillFactor(for: size) : scale }
+
     private func screenPoint(_ index: Int, size: CGSize) -> CGPoint {
         guard index < model.positions.count else { return .zero }
         return ArtistMapPicture.point(
-            model.positions[index], size: size, padding: padding, scale: scale,
+            model.positions[index], size: size, padding: padding, scale: drawnScale(size),
             offset: CGSize(width: offset.width + drag.width, height: offset.height + drag.height), expansion: model.expansion
         )
     }
 
-    private func displayRadius(_ node: ArtistMapGraph.Node) -> CGFloat { ArtistMapPicture.displayRadius(model.radius(of: node), scale: scale) }
+    private func displayRadius(_ node: ArtistMapGraph.Node, size: CGSize) -> CGFloat { ArtistMapPicture.displayRadius(model.radius(of: node), scale: drawnScale(size)) }
 
     /// The dot under `point`, if any (the nearest when several overlap).
     private func dotIndex(at point: CGPoint, size: CGSize) -> Int? {
@@ -1374,7 +1399,7 @@ private struct ArtistMapCanvas: View {
         for (index, node) in model.shown.nodes.enumerated() {
             let spot = screenPoint(index, size: size)
             let distance = hypot(spot.x - point.x, spot.y - point.y)
-            if distance <= max(displayRadius(node), 12), best == nil || distance < best!.distance { best = (index, distance) }
+            if distance <= max(displayRadius(node, size: size), 12), best == nil || distance < best!.distance { best = (index, distance) }
         }
         return best?.index
     }
@@ -1382,14 +1407,14 @@ private struct ArtistMapCanvas: View {
     private func draw(_ context: inout GraphicsContext, size: CGSize) {
         let picture = ArtistMapPicture.make(from: model, selectedKey: model.selectedKey, hoveredKey: model.hoveredKey, artwork: model.options.showArtwork, showsPins: true)
         picture.draw(
-            &context, size: size, scale: scale,
+            &context, size: size, scale: drawnScale(size),
             offset: CGSize(width: offset.width + drag.width, height: offset.height + drag.height), expansion: model.expansion
         )
     }
 
     @ViewBuilder
     private func hitArea(index: Int, node: ArtistMapGraph.Node, size: CGSize) -> some View {
-        let r = max(displayRadius(node), 12)
+        let r = max(displayRadius(node, size: size), 12)
         let dot = Color.clear
             .frame(width: r * 2, height: r * 2)
             .contentShape(Circle())
@@ -1643,6 +1668,7 @@ extension ArtistMapModel {
         groups = ArtistMapGroups.find(in: graph)
         self.positions = positions
         basePositions = positions
+        layoutVersion += 1
         isLoadingHistory = false
         hasHistory = true
         isSnapshotSample = true

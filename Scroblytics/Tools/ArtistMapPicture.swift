@@ -25,6 +25,8 @@ struct ArtistMapPicture {
     var padding: CGFloat
     /// The size of the names, in points (11 on the screen); a card draws them larger.
     var labelSize: CGFloat = 11
+    /// Dots that were dragged and stay where they were put; each is marked with a small pin.
+    var pinned: Set<String> = []
 
     /// Where a dot at `position` is on a drawing area of `size`, zoomed by `scale`, moved by `offset` and `expansion` of the way out from
     /// the middle (1 = in place).
@@ -33,6 +35,16 @@ struct ArtistMapPicture {
         return CGPoint(
             x: size.width / 2 + (position.x - 0.5) * usableW * scale * expansion + offset.width,
             y: size.height / 2 + (position.y - 0.5) * usableH * scale * expansion + offset.height
+        )
+    }
+
+    /// The position (0 to 1 across the usable area) of a point on the drawing area: the reverse of `point`.
+    static func unit(forScreen p: CGPoint, size: CGSize, padding: CGFloat, scale: CGFloat, offset: CGSize, expansion: CGFloat) -> CGPoint {
+        let usableW = max(size.width - padding * 2, 1), usableH = max(size.height - padding * 2, 1)
+        let sx = max(scale * expansion, 0.0001)
+        return CGPoint(
+            x: (p.x - size.width / 2 - offset.width) / (usableW * sx) + 0.5,
+            y: (p.y - size.height / 2 - offset.height) / (usableH * sx) + 0.5
         )
     }
 
@@ -121,6 +133,13 @@ struct ArtistMapPicture {
                 }
             }
         }
+        for (index, node) in nodes.enumerated() where pinned.contains(node.key) && !node.isGhost {
+            let p = place(index)
+            let r = Self.displayRadius(radii[index], scale: scale)
+            let mark = CGRect(x: p.x + r * 0.62 - 3.5, y: p.y - r * 0.62 - 3.5, width: 7, height: 7)
+            context.fill(Path(ellipseIn: mark), with: .color(.primary))
+            context.stroke(Path(ellipseIn: mark), with: .color(Color(nsColor: .windowBackgroundColor)), lineWidth: 1.5)
+        }
         for (index, point) in labelAt {
             let node = nodes[index]
             let isSelected = node.key == selected
@@ -137,7 +156,7 @@ extension ArtistMapPicture {
     /// The map as the model has it now. `selectedKey` is who is picked out (nil for nobody), `canvas` the drawing area the dots are sized
     /// for (the screen's own when nil), and `artwork` whether the dots carry pictures.
     @MainActor
-    static func make(from model: ArtistMapModel, selectedKey: String?, hoveredKey: String? = nil, canvas: CGSize? = nil, artwork: Bool) -> ArtistMapPicture {
+    static func make(from model: ArtistMapModel, selectedKey: String?, hoveredKey: String? = nil, canvas: CGSize? = nil, artwork: Bool, showsPins: Bool = false) -> ArtistMapPicture {
         let nodes = model.shown.nodes
         let scale = canvas.map { ArtistMapModel.dotScale(for: $0) } ?? model.dotScale
         let top = model.maxPlays
@@ -149,7 +168,8 @@ extension ArtistMapPicture {
             seedKey: model.seedKey, selectedKey: selectedKey,
             neighbors: selectedKey.map { model.neighborKeys(of: $0) } ?? [],
             topLinked: Set(model.selection(forKey: selectedKey)?.links.prefix(8).map(\.key) ?? []),
-            hoveredKey: hoveredKey, artwork: artwork ? model.artwork : [:], padding: ArtistMapModel.canvasPadding
+            hoveredKey: hoveredKey, artwork: artwork ? model.artwork : [:], padding: ArtistMapModel.canvasPadding,
+            pinned: showsPins ? Set(model.pinned.keys) : []
         )
     }
 }

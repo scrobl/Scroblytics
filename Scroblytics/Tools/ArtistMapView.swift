@@ -149,6 +149,16 @@ final class ArtistMapModel {
     private(set) var countryLegend: [CountryLegend] = []
     private(set) var groups = ArtistMapGroups() { didSet { tooltipCache.removeAll() } }
     private(set) var positions: [CGPoint] = []
+    /// Where the layout put each dot (0 to 1), before anything was dragged; dragged dots and the ones they tug are measured from here.
+    private(set) var basePositions: [CGPoint] = []
+    /// The dots that were dragged and stay where they were put, by node key.
+    private(set) var pinned: [String: CGPoint] = [:]
+    /// True while the dots are moving after a drag.
+    private(set) var isSimulating = false
+    @ObservationIgnored private var simulation: ArtistMapSimulation?
+    @ObservationIgnored private var simulationTask: Task<Void, Never>?
+    @ObservationIgnored private var grabbedIndex: Int?
+    @ObservationIgnored private var simulationRun = 0
     private(set) var isLoadingHistory = true
     private(set) var hasHistory = true
     private(set) var scopeCount = 0
@@ -247,6 +257,7 @@ final class ArtistMapModel {
     /// The artists on the map changed (another count, period, mode or seed): choose them again and read what is saved about them.
     func rescope() async {
         lookupTask?.cancel()
+        clearDraggedDots()
         expandNextLayout = true
         imageLookup = nil
         let snaps = snapshots
@@ -444,16 +455,141 @@ final class ArtistMapModel {
         guard mine == generation else { return }
         shown = filtered
         groups = found
-        positions = laidOut
+        stopSimulation()
+        basePositions = laidOut
+        // Dots that were dragged stay where they were put; the rest of the new layout is as the layout worked it out.
+        pinned = pinned.filter { entry in filtered.nodes.contains { $0.key == entry.key } }
+        var placed = laidOut
+        for (index, node) in filtered.nodes.enumerated() { if let spot = pinned[node.key] { placed[index] = spot } }
+        positions = placed
         if expandNextLayout, !filtered.nodes.isEmpty {
             expandNextLayout = false
             startExpansion()
         }
         for (index, node) in filtered.nodes.enumerated() { positionsByKey[node.key] = laidOut[index] }
+        if !pinned.isEmpty { startSimulation() }
         if let key = selectedKey, !filtered.nodes.contains(where: { $0.key == key }) { selectedKey = nil }
         refreshCountries()
         refreshArtwork()
     }
+
+    // MARK: Dragging dots
+
+    private var reducesMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    /// The dots as the physics sees them: the layout's places as the resting state, the dots' radii in points.
+    private func makeSimulation() -> ArtistMapSimulation {
+        let top = maxPlays
+        let scale = dotScale
+        var simulation = ArtistMapSimulation(
+            graph: shown, base: basePositions, current: positions,
+            radii: shown.nodes.map { Double(Self.radius(of: $0, maxPlays: top, scale: scale)) }, canvas: canvasSize
+        )
+        for (index, node) in shown.nodes.enumerated() { if let spot = pinned[node.key] { simulation.pin(index, to: spot) } }
+        return simulation
+    }
+
+    /// Takes hold of dot `index`: it follows `drag(to:)` and the dots joined to it follow it.
+    func grabDot(index: Int) {
+        guard index >= 0, index < shown.nodes.count, positions.count == shown.nodes.count, basePositions.count == shown.nodes.count, expansion >= 1 else { return }
+        grabbedIndex = index
+        hoveredKey = nil
+        guard !reducesMotion else { return }
+        if simulation?.count != shown.nodes.count { simulation = makeSimulation() }
+        simulation?.pin(index, to: positions[index])
+        startSimulation()
+    }
+
+    /// Moves the dot being held to `unit` (0 to 1 across the usable area).
+    func drag(to unit: CGPoint) {
+        guard let index = grabbedIndex, index < positions.count else { return }
+        let spot = CGPoint(x: min(max(unit.x, 0), 1), y: min(max(unit.y, 0), 1))
+        positions[index] = spot
+        if !reducesMotion { simulation?.pin(index, to: spot) }
+    }
+
+    /// Lets go: the dot stays where it was put, and the others settle round it.
+    func releaseDot() {
+        guard let index = grabbedIndex, index < shown.nodes.count else { grabbedIndex = nil; return }
+        grabbedIndex = nil
+        pinned[shown.nodes[index].key] = positions[index]
+        if reducesMotion { return }
+        startSimulation()
+    }
+
+    /// Puts one dragged dot back where the layout put it; the dots it tugged settle back too.
+    func unpinDot(index: Int) {
+        guard index >= 0, index < shown.nodes.count, pinned[shown.nodes[index].key] != nil else { return }
+        pinned[shown.nodes[index].key] = nil
+        if reducesMotion, index < basePositions.count, index < positions.count { positions[index] = basePositions[index]; return }
+        if simulation?.count != shown.nodes.count { simulation = makeSimulation() }
+        simulation?.unpin(index)
+        startSimulation()
+    }
+
+    /// Puts every dragged dot back where the layout put it.
+    func resetDraggedDots() {
+        guard !pinned.isEmpty else { return }
+        pinned = [:]
+        if reducesMotion { positions = basePositions; return }
+        if simulation?.count != shown.nodes.count { simulation = makeSimulation() }
+        simulation?.unpinAll()
+        startSimulation()
+    }
+
+    /// Forgets dragged dots without moving anything (a different map is coming).
+    private func clearDraggedDots() {
+        pinned = [:]
+        grabbedIndex = nil
+        stopSimulation()
+    }
+
+    private func stopSimulation() {
+        simulationRun += 1
+        simulationTask?.cancel()
+        simulationTask = nil
+        simulation = nil
+        isSimulating = false
+    }
+
+    private func startSimulation() {
+        if simulation?.count != shown.nodes.count { simulation = makeSimulation() }
+        guard simulationTask == nil, simulation != nil else { return }
+        isSimulating = true
+        simulationRun += 1
+        let run = simulationRun
+        simulationTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.advanceSimulation() else { break }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            // A newer run may have taken over since this one was stopped.
+            if let self, self.simulationRun == run {
+                self.simulationTask = nil
+                self.isSimulating = false
+            }
+        }
+    }
+
+    /// One step of the physics. False once the dots have come to rest and nobody is holding one.
+    @discardableResult
+    func advanceSimulation() -> Bool {
+        guard simulation != nil else { return false }
+        simulation?.step()
+        guard let simulation else { return false }
+        positions = simulation.unitPositions
+        return !(simulation.isAtRest && grabbedIndex == nil)
+    }
+
+    #if DEBUG
+    /// For checks and offscreen pictures: runs the physics to rest (or `limit` steps) without waiting for the clock.
+    func settleForTesting(limit: Int = 2000) {
+        if simulation?.count != shown.nodes.count { simulation = makeSimulation() }
+        var steps = 0
+        while advanceSimulation(), steps < limit { steps += 1 }
+        stopSimulation()
+    }
+    #endif
 
     /// Opens the map out from the middle over a moment. Skipped when the Mac is set to reduce motion.
     #if DEBUG
@@ -1154,6 +1290,10 @@ private struct ArtistMapCanvas: View {
     @State private var pinchBase: CGFloat = 1
     @State private var offset: CGSize = .zero
     @GestureState private var drag: CGSize = .zero
+    /// True while a drag is going on, so letting go (or the drag being cancelled) is noticed whichever way it ends.
+    @GestureState private var isDragging = false
+    /// The dot being pulled, and how far its center is from where the pointer took hold of it.
+    @State private var grab: (index: Int, dx: CGFloat, dy: CGFloat)?
 
     private let padding = ArtistMapModel.canvasPadding
 
@@ -1170,11 +1310,33 @@ private struct ArtistMapCanvas: View {
             .onGeometryChange(for: CGSize.self) { $0.size } action: { model.canvasChanged($0) }
             // A new seed is shown whole and in the middle, however the last map had been moved or zoomed.
             .onChange(of: model.seedKey) { scale = 1; pinchBase = 1; offset = .zero }
+            // A drag that starts on a dot pulls that dot (and the dots joined to it follow); one that starts on empty space moves the map.
             .gesture(
                 DragGesture(minimumDistance: 4)
-                    .updating($drag) { value, state, _ in state = value.translation }
-                    .onEnded { value in offset = CGSize(width: offset.width + value.translation.width, height: offset.height + value.translation.height) }
+                    .updating($isDragging) { _, state, _ in state = true }
+                    .updating($drag) { value, state, _ in
+                        if grab == nil, dotIndex(at: value.startLocation, size: geo.size) == nil { state = value.translation }
+                    }
+                    .onChanged { value in
+                        if grab == nil, let index = dotIndex(at: value.startLocation, size: geo.size) {
+                            let spot = screenPoint(index, size: geo.size)
+                            grab = (index, spot.x - value.startLocation.x, spot.y - value.startLocation.y)
+                            model.grabDot(index: index)
+                        }
+                        if let grab {
+                            model.drag(to: ArtistMapPicture.unit(
+                                forScreen: CGPoint(x: value.location.x + grab.dx, y: value.location.y + grab.dy), size: geo.size, padding: padding,
+                                scale: scale, offset: offset, expansion: model.expansion
+                            ))
+                        }
+                    }
+                    .onEnded { value in
+                        if grab == nil { offset = CGSize(width: offset.width + value.translation.width, height: offset.height + value.translation.height) }
+                    }
             )
+            .onChange(of: isDragging) { _, active in
+                if !active, grab != nil { model.releaseDot(); grab = nil }
+            }
             .gesture(
                 MagnifyGesture()
                     .onChanged { value in scale = min(5, max(0.6, pinchBase * value.magnification)) }
@@ -1206,8 +1368,19 @@ private struct ArtistMapCanvas: View {
 
     private func displayRadius(_ node: ArtistMapGraph.Node) -> CGFloat { ArtistMapPicture.displayRadius(model.radius(of: node), scale: scale) }
 
+    /// The dot under `point`, if any (the nearest when several overlap).
+    private func dotIndex(at point: CGPoint, size: CGSize) -> Int? {
+        var best: (index: Int, distance: CGFloat)?
+        for (index, node) in model.shown.nodes.enumerated() {
+            let spot = screenPoint(index, size: size)
+            let distance = hypot(spot.x - point.x, spot.y - point.y)
+            if distance <= max(displayRadius(node), 12), best == nil || distance < best!.distance { best = (index, distance) }
+        }
+        return best?.index
+    }
+
     private func draw(_ context: inout GraphicsContext, size: CGSize) {
-        let picture = ArtistMapPicture.make(from: model, selectedKey: model.selectedKey, hoveredKey: model.hoveredKey, artwork: model.options.showArtwork)
+        let picture = ArtistMapPicture.make(from: model, selectedKey: model.selectedKey, hoveredKey: model.hoveredKey, artwork: model.options.showArtwork, showsPins: true)
         picture.draw(
             &context, size: size, scale: scale,
             offset: CGSize(width: offset.width + drag.width, height: offset.height + drag.height), expansion: model.expansion
@@ -1227,11 +1400,16 @@ private struct ArtistMapCanvas: View {
             .accessibilityElement()
             .accessibilityLabel(node.isGhost ? "\(node.name), not played" : "\(node.name), \(node.plays) plays")
             .accessibilityAddTraits(.isButton)
+            // Double-clicking a dragged dot puts it back where the map placed it.
+            .simultaneousGesture(TapGesture(count: 2).onEnded { model.unpinDot(index: index) })
         // The tooltip goes on the outside of the dot's own menu (a tooltip further out would replace the ones inside it), but on the dot
         // itself, before it is moved into place: `.position` makes a view as big as the whole map, and a tooltip over the whole map is
         // not shown again when the pointer moves from one dot to the next.
         Group {
-            if node.isGhost {
+            if model.isSimulating {
+                // While the dots move, nothing here needs a menu or a tooltip: keep the views cheap.
+                dot
+            } else if node.isGhost {
                 dot.contextMenu {
                     Button("View on Last.fm") { if let url = ArtistMapLinks.lastfmURL(artist: node.name) { NSWorkspace.shared.open(url) } }
                 }
@@ -1239,7 +1417,7 @@ private struct ArtistMapCanvas: View {
                 dot.entityContextMenu(target: ImageTarget(kind: .artist, artist: node.name, album: nil, track: nil), onOpen: { onOpen(node.name) })
             }
         }
-        .help(model.tooltip(atIndex: index))
+        .help(model.isSimulating ? "" : model.tooltip(atIndex: index))
         .position(screenPoint(index, size: size))
     }
 
@@ -1260,6 +1438,10 @@ private struct ArtistMapCanvas: View {
             } label: { Image(systemName: "sidebar.right") }
             .help(model.options.showPanel ? "Hide the panel on the right" : "Show the panel on the right: the selected artist and its closest links")
             ShareButton(title: "the Artist Map", iconOnly: true, card: { ArtistMapShare.card(model: model) }, isEnabled: !model.shown.nodes.isEmpty)
+            if !model.pinned.isEmpty {
+                Button { model.resetDraggedDots() } label: { Image(systemName: "arrow.uturn.backward") }
+                    .help("Put the dots you moved back where the map placed them (or double-click one dot)")
+            }
             Button { zoom(by: 1.3) } label: { Image(systemName: "plus") }.help("Zoom in")
             Button { zoom(by: 1 / 1.3) } label: { Image(systemName: "minus") }.help("Zoom out")
             Button { scale = 1; pinchBase = 1; offset = .zero } label: { Image(systemName: "arrow.up.left.and.down.right.magnifyingglass") }.help("Fit the whole map")
@@ -1460,6 +1642,7 @@ extension ArtistMapModel {
         shown = graph
         groups = ArtistMapGroups.find(in: graph)
         self.positions = positions
+        basePositions = positions
         isLoadingHistory = false
         hasHistory = true
         isSnapshotSample = true

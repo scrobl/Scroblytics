@@ -604,6 +604,136 @@ enum ArtistMapChecks {
         let drawnNoArt = plainCard.flatMap { ShareRenderer.png(card: $0, options: cardOptions, identity: .anonymous, images: [:], scale: 1) }
         r.check("the card draws, and switching the pictures off changes the image", drawn != nil && drawnNoArt != nil && drawn != drawnNoArt)
 
+        // Dragging a dot: the physics.
+        do {
+            let model = shownMap
+            model.selectedKey = nil
+            let n = model.shown.nodes.count
+            let canvas = model.canvasSize
+            let top = model.maxPlays, dotScale = model.dotScale
+            let radii = model.shown.nodes.map { Double(ArtistMapModel.radius(of: $0, maxPlays: top, scale: dotScale)) }
+            let base = model.basePositions
+            func fresh() -> ArtistMapSimulation { ArtistMapSimulation(graph: model.shown, base: base, current: base, radii: radii, canvas: canvas) }
+            r.check("the map remembers where its layout put each dot", base.count == n && base == model.positions)
+
+            // Untouched, a map is already at rest.
+            var calm = fresh()
+            var calmDrift = 0.0
+            for _ in 0..<200 { calm.step() }
+            for i in 0..<n { calmDrift = max(calmDrift, hypot(calm.x[i] - Double(base[i].x) * Double(canvas.width), calm.y[i] - Double(base[i].y) * Double(canvas.height))) }
+            r.check("with nothing pinned the map stays exactly where it is, and is at rest", calmDrift < 0.01 && calm.isAtRest, "\(calmDrift)")
+
+            // Pull the best-connected dot of the biggest group.
+            var degree = [Int](repeating: 0, count: n)
+            for edge in model.shown.edges { degree[edge.a] += 1; degree[edge.b] += 1 }
+            let candidates = model.shown.nodes.indices.filter { !model.shown.nodes[$0].isGhost }
+            let pulled = candidates.max { degree[$0] != degree[$1] ? degree[$0] < degree[$1] : $0 > $1 }!
+            let first = Set(model.shown.edges.compactMap { $0.a == pulled ? $0.b : ($0.b == pulled ? $0.a : nil) })
+            var hops = [Int: Int](); hops[pulled] = 0
+            var frontier = [pulled]
+            while !frontier.isEmpty {
+                var next: [Int] = []
+                for node in frontier { for edge in model.shown.edges { let other = edge.a == node ? edge.b : (edge.b == node ? edge.a : -1); if other >= 0, hops[other] == nil { hops[other] = hops[node]! + 1; next.append(other) } } }
+                frontier = next
+            }
+            let pull = CGPoint(x: 150 / Double(canvas.width), y: -60 / Double(canvas.height))
+            let target = CGPoint(x: min(max(base[pulled].x + pull.x, 0), 1), y: min(max(base[pulled].y + pull.y, 0), 1))
+            let vector = CGPoint(x: (target.x - base[pulled].x) * Double(canvas.width), y: (target.y - base[pulled].y) * Double(canvas.height))
+            let length = hypot(vector.x, vector.y)
+            var sim = fresh()
+            sim.pin(pulled, to: target)
+            var steps = 0
+            while !sim.isAtRest, steps < 2000 { sim.step(); steps += 1 }
+            func followed(_ i: Int) -> Double {
+                let dx = sim.x[i] - Double(base[i].x) * Double(canvas.width), dy = sim.y[i] - Double(base[i].y) * Double(canvas.height)
+                return (dx * vector.x + dy * vector.y) / (length * length)
+            }
+            let firstFollow = first.isEmpty ? 0 : first.map(followed).reduce(0, +) / Double(first.count)
+            let second = hops.filter { $0.value == 2 }.map(\.key)
+            let secondFollow = second.isEmpty ? 0 : second.map(followed).reduce(0, +) / Double(second.count)
+            let far = hops.filter { $0.value >= 3 }.map(\.key) + (0..<n).filter { hops[$0] == nil }
+            let farFollow = far.isEmpty ? 0 : far.map { abs(followed($0)) }.reduce(0, +) / Double(far.count)
+            print("PHYSICS pulled=\(pulled) degree=\(degree[pulled]) length=\(Int(length)) restedAfter=\(steps) first=\(String(format: "%.2f", firstFollow)) second=\(String(format: "%.2f", secondFollow)) far=\(String(format: "%.2f", farFollow)) (\(first.count)/\(second.count)/\(far.count))")
+            r.check("the dragged dot sits exactly where it was put", abs(sim.x[pulled] - Double(target.x) * Double(canvas.width)) < 0.001 && abs(sim.y[pulled] - Double(target.y) * Double(canvas.height)) < 0.001)
+            r.check("the map comes to rest after a drag", sim.isAtRest && steps < 2000, "\(steps)")
+            r.check("the dots joined to the dragged one follow it part of the way", firstFollow > 0.15 && firstFollow < 0.98, String(format: "%.2f", firstFollow))
+            r.check("the dots one step further follow less than the first ones", second.isEmpty || secondFollow < firstFollow, String(format: "%.2f < %.2f", secondFollow, firstFollow))
+            r.check("dots far from the one pulled hardly move compared with the ones joined to it", far.isEmpty || farFollow < firstFollow, String(format: "%.2f < %.2f", farFollow, firstFollow))
+            let finite = (0..<n).allSatisfy { sim.x[$0].isFinite && sim.y[$0].isFinite && sim.x[$0] >= 0 && sim.y[$0] >= 0 && sim.x[$0] <= Double(canvas.width) && sim.y[$0] <= Double(canvas.height) }
+            r.check("every dot stays on the map, with no runaway numbers", finite)
+            var overlaps = 0
+            for i in 0..<n { for j in (i + 1)..<n {
+                let d = hypot(sim.x[i] - sim.x[j], sim.y[i] - sim.y[j])
+                let baseD = hypot((Double(base[i].x) - Double(base[j].x)) * Double(canvas.width), (Double(base[i].y) - Double(base[j].y)) * Double(canvas.height))
+                if d < (radii[i] + radii[j]) * 0.8, baseD >= (radii[i] + radii[j]) * 0.8 { overlaps += 1 }
+            } }
+            r.check("dragging a dot through others does not leave dots on top of each other", overlaps == 0, "\(overlaps)")
+            // Pull it across the map through a cluster: nothing may end up under the dragged dot.
+            var through = fresh()
+            for stepIndex in 1...40 {
+                let t = Double(stepIndex) / 40
+                through.pin(pulled, to: CGPoint(x: 0.1 + 0.8 * t, y: 0.5))
+                for _ in 0..<3 { through.step() }
+            }
+            var settleSteps = 0
+            while !through.isAtRest, settleSteps < 2000 { through.step(); settleSteps += 1 }
+            var throughOverlaps = 0
+            for i in 0..<n { for j in (i + 1)..<n where hypot(through.x[i] - through.x[j], through.y[i] - through.y[j]) < (radii[i] + radii[j]) * 0.6 { throughOverlaps += 1 } }
+            r.check("a dot pulled across the whole map comes to rest with the map settled and no dots piled up", through.isAtRest && throughOverlaps == 0, "\(settleSteps) rest, \(throughOverlaps) overlaps")
+            // Putting it back restores the layout.
+            sim.unpinAll()
+            var back = 0
+            while !sim.isAtRest, back < 3000 { sim.step(); back += 1 }
+            var worst = 0.0
+            for i in 0..<n { worst = max(worst, hypot(sim.x[i] - Double(base[i].x) * Double(canvas.width), sim.y[i] - Double(base[i].y) * Double(canvas.height))) }
+            r.check("putting the dragged dot back restores the layout", worst < 1.5, String(format: "%.2f pt after %d", worst, back))
+
+            // The model's side: grab, drag, let go, put back.
+            let m = ArtistMapModel.sample(container: container, artists: 60, showGhosts: true)
+            let before = m.positions
+            m.grabDot(index: pulled)
+            m.drag(to: target)
+            m.releaseDot()
+            m.settleForTesting()
+            let droppedAt = m.pinned[m.shown.nodes[pulled].key]
+            r.check("a dragged dot is remembered as pinned exactly where it was dropped, even if let go before the next tick", droppedAt != nil && abs(droppedAt!.x - target.x) < 0.001 && abs(droppedAt!.y - target.y) < 0.001 && abs(m.positions[pulled].x - target.x) < 0.001 && abs(m.positions[pulled].y - target.y) < 0.001)
+            r.check("the dots it tugged moved, and the layout underneath is untouched", m.positions != before && m.basePositions == before)
+            r.check("the Reset button's state follows the pins", !m.pinned.isEmpty)
+            m.resetDraggedDots()
+            m.settleForTesting()
+            let restored = zip(m.positions, before).allSatisfy { hypot(Double($0.x - $1.x) * Double(canvas.width), Double($0.y - $1.y) * Double(canvas.height)) < 1.5 }
+            r.check("resetting the dragged dots puts the map back as the layout made it", m.pinned.isEmpty && restored)
+            r.check("a click-sized hold does not unsettle the map", { () -> Bool in
+                let k = ArtistMapModel.sample(container: container, artists: 60, showGhosts: true)
+                let start = k.positions
+                k.grabDot(index: 0); k.releaseDot(); k.settleForTesting()
+                return zip(k.positions, start).allSatisfy { hypot(Double($0.x - $1.x) * Double(canvas.width), Double($0.y - $1.y) * Double(canvas.height)) < 0.05 }
+            }())
+            // Cost of a tick on a big map.
+            let big = ArtistMapModel.sample(container: container, artists: 200, showGhosts: true)
+            var bigSim = ArtistMapSimulation(
+                graph: big.shown, base: big.basePositions, current: big.basePositions,
+                radii: big.shown.nodes.map { Double(ArtistMapModel.radius(of: $0, maxPlays: big.maxPlays, scale: big.dotScale)) }, canvas: big.canvasSize
+            )
+            bigSim.pin(0, to: CGPoint(x: 0.9, y: 0.9))
+            let began = Date()
+            for _ in 0..<100 { bigSim.step() }
+            let perTick = Date().timeIntervalSince(began) / 100 * 1000
+            print("PHYSICS 200 artists: \(big.shown.nodes.count) dots, \(big.shown.edges.count) links, \(String(format: "%.2f", perTick)) ms per tick")
+            r.check("a tick on a 200-artist map takes well under a frame", perTick < 8, String(format: "%.2f ms", perTick))
+            // Pointer positions map back to the dot's own place, at any zoom and pan.
+            var roundTrip = true
+            for (scale, offset) in [(1.0, CGSize.zero), (2.3, CGSize(width: 40, height: -25)), (0.7, CGSize(width: -10, height: 12))] {
+                let size = CGSize(width: 900, height: 600)
+                for unit in [CGPoint(x: 0.2, y: 0.7), CGPoint(x: 0.9, y: 0.1)] {
+                    let screen = ArtistMapPicture.point(unit, size: size, padding: 36, scale: scale, offset: offset, expansion: 1)
+                    let back = ArtistMapPicture.unit(forScreen: screen, size: size, padding: 36, scale: scale, offset: offset, expansion: 1)
+                    if abs(back.x - unit.x) > 1e-9 || abs(back.y - unit.y) > 1e-9 { roundTrip = false }
+                }
+            }
+            r.check("a point on screen maps back to the same place on the map at any zoom and pan", roundTrip)
+        }
+
         // Artwork thumbnails.
         let wide = NSImage(size: NSSize(width: 200, height: 100))
         wide.lockFocus()
@@ -808,6 +938,21 @@ enum ArtistMapChecks {
         model.options.mode = .top
         model.optionsChanged(from: onSeedMap)
         r.check("leaving the seed map stops following", !model.options.followsNowPlaying && !model.nowPlayingChanged(artist: "Recent Artist"))
+        // Following still works after dots were dragged.
+        let follower = ArtistMapModel(container: container)
+        await follower.start()
+        follower.followNowPlaying("Recent Artist")
+        await follower.rescope()
+        for _ in 0..<30 where follower.expansion < 1 { try? await Task.sleep(for: .milliseconds(100)) }
+        follower.grabDot(index: 0)
+        follower.drag(to: CGPoint(x: 0.2, y: 0.3))
+        follower.releaseDot()
+        r.check("a dot dragged on a followed map is pinned", follower.pinned.count == 1 && follower.options.followsNowPlaying, "\(follower.pinned.count)")
+        let moved = follower.nowPlayingChanged(artist: "Old Artist")
+        await follower.rescope()
+        r.check("after a dot was dragged, a new artist playing still moves the map to them", moved && follower.options.followsNowPlaying && follower.seedKey == ArtistMapNames.key("Old Artist") && follower.shown.nodes.contains { ArtistMapNames.key($0.name) == ArtistMapNames.key("Old Artist") },
+                "moved=\(moved) seed=\(follower.seedKey ?? "nil") shown=\(follower.shown.nodes.map(\.name))")
+        r.check("the dragged dots are forgotten and nothing is left moving", follower.pinned.isEmpty && !follower.isSimulating)
         let saved = try? JSONDecoder().decode(ArtistMapModel.Options.self, from: JSONEncoder().encode(onSeedMap))
         let earlier = try? JSONDecoder().decode(ArtistMapModel.Options.self, from: Data(#"{"mode":"seed","seedArtist":"Artist A","reach":2}"#.utf8))
         r.check("the choice is saved, and settings saved before it existed do not follow", saved?.followsNowPlaying == true && earlier?.followsNowPlaying == false && earlier?.seedArtist == "Artist A")
@@ -946,6 +1091,7 @@ enum ArtistMapSnapshots {
                 ("fullscreen-hidden-light", 60, true, "light", 1500, CGSize(width: 1400, height: 760)),
                 ("opening-half-dark", 60, true, "dark", 1100, wideArea), ("opening-start-light", 60, true, "light", 1100, wideArea),
                 ("nowash-dark", 60, true, "dark", 1100, wideArea),
+                ("dragged-dark", 60, true, "dark", 1100, wideArea), ("dragged-light", 60, true, "light", 1100, wideArea),
             ]
             for variant in variants {
                 let model = variant.name.hasPrefix("seed")
@@ -976,6 +1122,15 @@ enum ArtistMapSnapshots {
                 if variant.name == "opening-start-light" { model.setExpansionForSnapshot(0.12) }
                 if variant.name.hasPrefix("nowash") { model.options.colorWash = false }
                 if variant.name.contains("country") { model.options.colorBy = .country }
+                if variant.name.hasPrefix("dragged") {
+                    var degree = [Int](repeating: 0, count: model.shown.nodes.count)
+                    for edge in model.shown.edges { degree[edge.a] += 1; degree[edge.b] += 1 }
+                    let pulled = model.shown.nodes.indices.filter { !model.shown.nodes[$0].isGhost }.max { degree[$0] != degree[$1] ? degree[$0] < degree[$1] : $0 > $1 }!
+                    model.grabDot(index: pulled)
+                    model.drag(to: CGPoint(x: min(model.positions[pulled].x + 0.3, 0.95), y: max(model.positions[pulled].y - 0.2, 0.05)))
+                    model.releaseDot()
+                    model.settleForTesting()
+                }
                 if variant.name.hasPrefix("fullscreen") { model.selectedKey = model.shown.nodes.first { !$0.isGhost }?.key }
                 if variant.name.hasPrefix("waiting") { model.installSampleWaiting(count: 14, stale: false) }
                 if variant.name.hasPrefix("refresh") { model.installSampleWaiting(count: 14, stale: true) }

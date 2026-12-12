@@ -426,6 +426,13 @@ enum CustomIconChecks {
     /// (a private class, so a made-up tooltip is looked for first: `nil` means this macOS no longer answers and the result says nothing).
     @MainActor
     private static func tooltips<Content: View>(of view: Content, width: CGFloat, height: CGFloat) async -> Set<String> {
+        Set(await tooltipAreas(of: view, width: width, height: height).map(\.text))
+    }
+
+    /// Each tooltip SwiftUI would show in `view`, with the area (view coordinates, top left origin) the pointer stays in before it
+    /// asks again: a tooltip whose area is the whole view is not shown again when the pointer moves between things inside it.
+    @MainActor
+    static func tooltipAreas<Content: View>(of view: Content, width: CGFloat, height: CGFloat, step: Double = 3) async -> [(text: String, area: NSRect)] {
         let host = NSHostingView(rootView: view.frame(width: width, height: height, alignment: .topLeading))
         // SwiftUI sets its tooltips up only once the window is on screen: here it is, but fully transparent and deaf to the mouse.
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -447,19 +454,19 @@ enum CustomIconChecks {
         try? await Task.sleep(for: .milliseconds(150))
         let selector = NSSelectorFromString("dynamicToolTipStringAtPoint:trackingRect:")
         typealias Lookup = @convention(c) (AnyObject, Selector, NSPoint, UnsafeMutablePointer<NSRect>) -> AnyObject?
-        var found: Set<String> = []
+        var found: [String: NSRect] = [:]
         for area in host.trackingAreas {
             guard let owner = area.owner as? NSObject, owner.responds(to: selector),
                   let implementation = class_getMethodImplementation(type(of: owner), selector) else { continue }
             let lookup = unsafeBitCast(implementation, to: Lookup.self)
-            for y in stride(from: 1.0, to: Double(height), by: 3) {
-                for x in stride(from: 1.0, to: Double(width), by: 3) {
+            for y in stride(from: 1.0, to: Double(height), by: step) {
+                for x in stride(from: 1.0, to: Double(width), by: step) {
                     var rect = NSRect.zero
-                    if let text = lookup(owner, selector, NSPoint(x: x, y: y), &rect) { found.insert("\(text)") }
+                    if let text = lookup(owner, selector, NSPoint(x: x, y: y), &rect) { found["\(text)"] = rect }
                 }
             }
         }
-        return found
+        return found.map { (text: $0.key, area: $0.value) }
     }
 
     /// Pointing at an icon names it, wherever icons are drawn.

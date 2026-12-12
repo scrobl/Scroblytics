@@ -219,6 +219,7 @@ struct ScroblyticsApp: App {
         ArtistMapChecks.runHeadlessIfRequested(container: modelContainer)
         ArtistMapDump.runHeadlessIfRequested(container: modelContainer)
         ArtistMapSnapshots.runHeadlessIfRequested(container: modelContainer)
+        ArtistMapTooltipProbe.runHeadlessIfRequested(container: modelContainer)
         EditionChecks.runHeadlessIfRequested(container: modelContainer)
         OriginChecks.runHeadlessIfRequested(container: modelContainer)
         OriginMapChecks.runHeadlessIfRequested(container: modelContainer)

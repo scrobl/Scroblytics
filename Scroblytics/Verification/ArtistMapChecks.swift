@@ -887,6 +887,39 @@ enum ArtistMapDump {
     }
 }
 
+/// `SCROBLYTICS_ARTISTMAP_TOOLTIP_PROBE=1`: the dot tooltips of the real screen on made-up data, with the area each one covers.
+enum ArtistMapTooltipProbe {
+    @MainActor
+    static func runHeadlessIfRequested(container: ModelContainer) {
+        guard ProcessInfo.processInfo.environment["SCROBLYTICS_ARTISTMAP_TOOLTIP_PROBE"] != nil else { return }
+        Task { @MainActor in
+            let area = CGSize(width: 735, height: 449)
+            let model = ArtistMapModel.sample(container: container, artists: 60, showGhosts: true, canvas: area)
+            let view = NavigationStack {
+                ArtistMapView(modelContainer: container, navigation: DetailNavigationCoordinator(origin: .tools), openQuery: { _, _, _ in }, sample: model)
+            }
+            .environment(NowPlayingStore())
+            .environment(LovedTracksStore())
+            .environment(FlaggedTracksStore())
+            .environment(PopularityStore())
+            .environment(TagStore())
+            .environment(LibraryGapBadgeStore())
+            .modelContainer(container)
+            let found = await CustomIconChecks.tooltipAreas(of: view, width: 1100, height: 900, step: 4)
+            let dots = found.filter { $0.text.contains("Click to highlight its links.") }
+            let biggest = dots.map { $0.area.width * $0.area.height }.max() ?? 0
+            let smallest = dots.map { $0.area.width * $0.area.height }.min() ?? 0
+            print("TOOLTIPS total=\(found.count) dots=\(dots.count) smallestArea=\(Int(smallest)) biggestArea=\(Int(biggest))")
+            // Each dot's tooltip must cover about the dot (at most 60 points across), not the whole map: a tooltip over the whole map is
+            // shown once and not again when the pointer moves from dot to dot.
+            let shown = model.shown.nodes.count
+            let ok = dots.count == shown && biggest <= 60 * 60
+            print(ok ? "PASS  every dot has its own tooltip, over the dot only" : "FAIL  dot tooltips: \(dots.count) of \(shown) dots, biggest area \(Int(biggest))")
+            exit(ok ? 0 : 1)
+        }
+    }
+}
+
 /// `SCROBLYTICS_LAYOUT_SNAPSHOT_ARTISTMAP=<folder>`: the Artist Map screen on made-up data, dark and light, wide and narrow, with the
 /// never-played dots on and off and at 200 artists, so the layout can be looked at without driving the app.
 enum ArtistMapSnapshots {

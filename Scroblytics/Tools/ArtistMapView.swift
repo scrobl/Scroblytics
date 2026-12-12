@@ -1217,10 +1217,9 @@ private struct ArtistMapCanvas: View {
     @ViewBuilder
     private func hitArea(index: Int, node: ArtistMapGraph.Node, size: CGSize) -> some View {
         let r = max(displayRadius(node), 12)
-        let base = Color.clear
+        let dot = Color.clear
             .frame(width: r * 2, height: r * 2)
             .contentShape(Circle())
-            .position(screenPoint(index, size: size))
             .onTapGesture { model.selectedKey = node.key }
             .onHover { inside in
                 if inside { model.hoveredKey = node.key } else if model.hoveredKey == node.key { model.hoveredKey = nil }
@@ -1228,16 +1227,20 @@ private struct ArtistMapCanvas: View {
             .accessibilityElement()
             .accessibilityLabel(node.isGhost ? "\(node.name), not played" : "\(node.name), \(node.plays) plays")
             .accessibilityAddTraits(.isButton)
-        // The tooltip goes on the outside: a tooltip further out would replace the ones inside it.
-        if node.isGhost {
-            base.contextMenu {
-                Button("View on Last.fm") { if let url = ArtistMapLinks.lastfmURL(artist: node.name) { NSWorkspace.shared.open(url) } }
+        // The tooltip goes on the outside of the dot's own menu (a tooltip further out would replace the ones inside it), but on the dot
+        // itself, before it is moved into place: `.position` makes a view as big as the whole map, and a tooltip over the whole map is
+        // not shown again when the pointer moves from one dot to the next.
+        Group {
+            if node.isGhost {
+                dot.contextMenu {
+                    Button("View on Last.fm") { if let url = ArtistMapLinks.lastfmURL(artist: node.name) { NSWorkspace.shared.open(url) } }
+                }
+            } else {
+                dot.entityContextMenu(target: ImageTarget(kind: .artist, artist: node.name, album: nil, track: nil), onOpen: { onOpen(node.name) })
             }
-            .help(model.tooltip(atIndex: index))
-        } else {
-            base.entityContextMenu(target: ImageTarget(kind: .artist, artist: node.name, album: nil, track: nil), onOpen: { onOpen(node.name) })
-                .help(model.tooltip(atIndex: index))
         }
+        .help(model.tooltip(atIndex: index))
+        .position(screenPoint(index, size: size))
     }
 
     private var zoomControls: some View {

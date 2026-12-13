@@ -56,6 +56,9 @@ final class CrashNoticeStore {
         static let dismissed = "diagnostics.dismissedReportAt"
     }
 
+    /// Whether an earlier launch was recorded in these preferences. Only meaningful before the store is first made, which records this one.
+    static func hasLaunchedBefore(defaults: UserDefaults = .standard) -> Bool { defaults.object(forKey: Key.lastLaunch) != nil }
+
     private let defaults: UserDefaults
     private(set) var pending: CrashReportFile?
 

@@ -277,6 +277,9 @@ struct ScroblyticsApp: App {
         LibraryGapsDebugEval.runHeadlessIfRequested(container: modelContainer)
         TagPlanDebugEval.runHeadlessIfRequested(container: modelContainer)
         #endif
+        // Whether shared cards credit the app, decided once: before the first window, so before this launch is recorded.
+        let savedPlays = (try? Self.opened.container.mainContext.fetchCount(FetchDescriptor<Scrobble>())) ?? 0
+        ShareSettings.settleFooterDefault(usedBefore: CrashNoticeStore.hasLaunchedBefore() || savedPlays > 0)
         // Track release dates the Release Year Audit saved before they were tied to an album are tied to it, once.
         let scopedContainer = Self.opened.container
         Task { @MainActor in TrackDateScopeMigration.runOnce(container: scopedContainer) }
@@ -521,7 +524,7 @@ enum SettingsTab: String {
     static let storageKey = "settings.selectedTab"
 }
 
-/// Settings › General › Sharing: how shared cards look, and what they say about you (by default nothing).
+/// Settings › General › Sharing: how shared cards look, and what they say about you and the app.
 struct SharingSettingsSection: View {
     @AppStorage(ShareSettings.showsNameKey) private var showsName = false
     @AppStorage(ShareSettings.showsAvatarKey) private var showsAvatar = false
@@ -554,7 +557,7 @@ struct SharingSettingsSection: View {
                 .font(AppTypography.supporting)
                 .foregroundStyle(.secondary)
             Toggle("Show “Scroblytics” on shared cards", isOn: $showsFooter)
-            Text("Both are off until you turn them on. The Share button makes the card on this Mac; nothing is sent anywhere unless you paste it or choose a target in the Share menu.")
+            Text("Your name is off until you turn it on. The Share button makes the card on this Mac; nothing is sent anywhere unless you paste it or choose a target in the Share menu.")
                 .font(AppTypography.supporting)
                 .foregroundStyle(.secondary)
             HelpLinkButton(articleID: "screen-sharing", title: "About Sharing")

@@ -2,7 +2,8 @@ import Foundation
 import SwiftData
 
 /// What the Share popover remembers: the options per kind of card, and for all cards the theme, the accent colour and the identity
-/// switches (all off until the person turns one on). Stored in the app's preferences.
+/// switches. The name and picture are off until the person turns them on; the app's own credit starts on in a new installation
+/// (`settleFooterDefault`). Stored in the app's preferences.
 enum ShareSettings {
     static let showsNameKey = "share.showsName"
     static let showsAvatarKey = "share.showsAvatar"
@@ -27,6 +28,13 @@ enum ShareSettings {
     static func showsName(defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: showsNameKey) }
     static func showsAvatar(defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: showsAvatarKey) }
     static func showsFooter(defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: showsFooterKey) }
+
+    /// Stores the footer switch once, if nothing is stored yet: on for a new installation, off for one that has been used before,
+    /// whose cards therefore look as they did. A stored choice is never changed.
+    static func settleFooterDefault(usedBefore: Bool, defaults: UserDefaults = .standard) {
+        guard defaults.object(forKey: showsFooterKey) == nil else { return }
+        defaults.set(!usedBefore, forKey: showsFooterKey)
+    }
     static func logo(defaults: UserDefaults = .standard) -> LastfmLogoStyle {
         defaults.string(forKey: logoKey).flatMap(LastfmLogoStyle.init(rawValue:)) ?? .circle
     }

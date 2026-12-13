@@ -137,6 +137,18 @@ enum ShareChecks {
             check("plain text gives the name unescaped", ShareText.plain(card, options: options, identity: named).contains("(someone_88)"))
             let suite = UserDefaults(suiteName: "share-check-\(UUID().uuidString)")!
             check("the identity switches start off", !ShareSettings.showsName(defaults: suite) && !ShareSettings.showsFooter(defaults: suite))
+            let fresh = UserDefaults(suiteName: "share-footer-new-\(UUID().uuidString)")!
+            ShareSettings.settleFooterDefault(usedBefore: false, defaults: fresh)
+            check("a new installation starts with the footer on, and the name off", ShareSettings.showsFooter(defaults: fresh) && !ShareSettings.showsName(defaults: fresh))
+            ShareSettings.settleFooterDefault(usedBefore: true, defaults: fresh)
+            check("later launches leave it as it was first decided", ShareSettings.showsFooter(defaults: fresh))
+            let used = UserDefaults(suiteName: "share-footer-used-\(UUID().uuidString)")!
+            ShareSettings.settleFooterDefault(usedBefore: true, defaults: used)
+            check("an installation used before keeps the footer off", !ShareSettings.showsFooter(defaults: used))
+            used.set(true, forKey: ShareSettings.showsFooterKey)
+            ShareSettings.settleFooterDefault(usedBefore: true, defaults: used)
+            check("a choice the person made is not changed", ShareSettings.showsFooter(defaults: used))
+            check("a recorded launch counts as used before", !CrashNoticeStore.hasLaunchedBefore(defaults: UserDefaults(suiteName: "share-footer-none-\(UUID().uuidString)")!))
             var chosen = ShareOptions(); chosen.size = .portrait; chosen.rowCount = 15; chosen.showMovement = false
             ShareSettings.save(chosen, for: "topChart.album", defaults: suite)
             check("options are remembered per kind of card", ShareSettings.options(for: "topChart.album", defaults: suite) == chosen && ShareSettings.options(for: "topChart.track", defaults: suite) == ShareOptions())

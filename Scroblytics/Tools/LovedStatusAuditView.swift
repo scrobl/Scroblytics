@@ -50,7 +50,7 @@ struct LovedStatusAuditView: View {
         }
     }
 
-    private static let toolId = "lovedStatusAudit"
+    static let toolId = "lovedStatusAudit"
 
     @Environment(\.modelContext) private var modelContext
     @Environment(LovedTracksStore.self) private var lovedTracksStore
@@ -488,6 +488,24 @@ struct LovedStatusAuditView: View {
         }
         var text = lines.joined(separator: "\n")
         if removalRequest.count > 10 { text += "\n…and \(removalRequest.count - 10) more" }
+        // Songs that would have no favorite left in Music.
+        let unfavorited = removalRequest.filter { $0.appleNotInLibrary.map { !$0.anotherCopyIsFavorite } ?? false }
+        if !unfavorited.isEmpty {
+            let named = unfavorited.prefix(5).map { row -> String in
+                let albums = (row.appleNotInLibrary?.libraryCopies ?? []).map(\.album).filter { !$0.isEmpty }
+                return "• \(row.track) — \(row.artist)" + (albums.isEmpty ? "" : " (library copy from \u{201C}\(albums[0])\u{201D})")
+            }
+            var warning = unfavorited.count == 1
+                ? "Warning: this song will have no favorite left in Music:"
+                : "Warning: \(unfavorited.count) songs will have no favorite left in Music:"
+            warning += "\n" + named.joined(separator: "\n")
+            if unfavorited.count > 5 { warning += "\n…and \(unfavorited.count - 5) more" }
+            if unfavorited.contains(where: { $0.lastfm == .loved }) {
+                warning += "\nSongs you love on Last.fm will then show as Only on Last.fm."
+            }
+            warning += "\nTo keep a song a favorite, favorite your library copy in Music first."
+            text += "\n\n" + warning
+        }
         text += "\n\nThis changes Apple Music: it un-favorites these entries in your Favorite Songs. Nothing in your library is touched. Leftover entries can’t be favorited again (Music doesn’t show them); a catalogue favorite can be favorited again from the song in Music."
         return text
     }
@@ -753,6 +771,13 @@ struct AuditRow: View {
                     .help(ghost.origin == .catalogue
                         ? "You favorited this song from Apple Music’s catalogue but never added it to your library."
                         : "Music still lists this as a favorite, but the track is no longer in your library (it was probably renamed or replaced). Music usually doesn’t show these.")
+                if let note = ghost.libraryCopyNote {
+                    Text(note)
+                        .font(AppTypography.compactMetadata)
+                        .foregroundStyle(ghost.anotherCopyIsFavorite ? Color.secondary : Color.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(ghost.anotherCopyIsFavorite ? "" : "To keep the song a favorite in Music, favorite your library copy before removing this entry.")
+                }
             }
             if row.isLovedWithoutScrobbles {
                 Text("No scrobbles under this name")

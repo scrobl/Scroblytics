@@ -5,6 +5,20 @@ extension Notification.Name {
     /// A sync finished with a difference between Last.fm's total and what it found that checking the recent days could not settle.
     /// `object` is a `PendingRecheck`.
     static let syncRecheckPending = Notification.Name("SyncRecheckPending")
+    /// Somewhere else (Library health) asks for the whole history to be checked, as the strip's Check now does.
+    static let syncRecheckRequested = Notification.Name("SyncRecheckRequested")
+}
+
+/// The difference the last sync couldn't settle, while it is still open (not ignored or checked, and no sync has started since), for
+/// screens other than the strip. Kept only while the app runs: the next sync after a launch finds the same difference again.
+@MainActor
+@Observable
+final class SyncRecheckStatus {
+    static let shared = SyncRecheckStatus()
+    /// Library health's play totals row follows it as it changes.
+    var pending: PendingRecheck? {
+        didSet { if pending != oldValue { LibraryHealthStore.shared.refreshPlayTotals() } }
+    }
 }
 
 enum SyncRecheckStore {
@@ -66,6 +80,7 @@ struct RecheckStrip: View {
         .onReceive(NotificationCenter.default.publisher(for: .syncRecheckPending)) { note in
             guard let found = note.object as? PendingRecheck else { return }
             pending = found
+            SyncRecheckStatus.shared.pending = found
             #if DEBUG
             // The strip only shows once the sync has fully finished, so a scripted choice waits for that too.
             if isSyncing { autoChoiceWaiting = true } else { autoChoose(found) }
@@ -79,7 +94,14 @@ struct RecheckStrip: View {
         }
         #endif
         // A new sync looks again: whatever is still unsettled is announced again when it ends.
-        .onReceive(NotificationCenter.default.publisher(for: .scrobbleSyncDidStart)) { _ in pending = nil }
+        .onReceive(NotificationCenter.default.publisher(for: .scrobbleSyncDidStart)) { _ in
+            pending = nil
+            SyncRecheckStatus.shared.pending = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .syncRecheckRequested)) { _ in
+            guard !isSyncing, let found = pending ?? SyncRecheckStatus.shared.pending else { return }
+            choose(.checkNow, found)
+        }
     }
 
     private var icon: some View {
@@ -110,6 +132,8 @@ struct RecheckStrip: View {
     private func choose(_ choice: RecheckChoice, _ found: PendingRecheck) {
         ActivityLog.record(.sync, SyncLogWording.choiceLine(choice, remoteTotal: found.remoteTotal))
         pending = nil
+        // Skipping leaves the difference open, so other screens still mention it.
+        if choice != .skip { SyncRecheckStatus.shared.pending = nil }
         switch choice {
         case .checkNow: onCheckNow()
         case .ignore: SyncRecheckStore.ignore(found, container: container)

@@ -155,6 +155,29 @@ enum LovedAuditChecks {
             let lovedBoth = LovedStatusAuditEngine.audit(lovedOnLastfm: [E(artist: "Artist G", track: "Old Entry")], history: [E(artist: "Artist G", track: "Old Entry")], apple: snapshot)
             check("an agreeing row can still carry the flag", lovedBoth.rows.first { $0.track == "Old Entry" }.map { $0.agrees && $0.appleNotInLibrary != nil } == true)
         }
+        // A favorite that isn't in the library, next to the library's own copy of the song.
+        do {
+            func t(_ name: String, _ album: String, _ id: Int, cloud: String = "matched") -> AppleMusicSnapshot.Track {
+                .init(name: name, artist: "Artist H", album: album, cloudStatus: cloud, databaseID: id)
+            }
+            let library = [t("Song One", "Album One", 1), t("Song Two", "Album Two", 2), t("Song Three", "Album Three", 3), t("Song Three", "Album Four", 4)]
+            let favorites = [
+                t("Song One", "Album One (Deluxe)", 91, cloud: "subscription"),          // library copy not a favorite
+                t("Song Two", "Album Two", 2),                                           // library copy a favorite …
+                t("Song Two", "Album Two (Remastered)", 92, cloud: "subscription"),     // … plus a catalogue copy
+                t("Song Three", "Album Three (Live)", 93, cloud: "subscription"),       // two library copies, neither a favorite
+                t("Song Four", "Album Five", 94, cloud: "subscription"),                // no library copy
+            ]
+            let audit = LovedStatusAuditEngine.audit(lovedOnLastfm: [], history: [], apple: AppleMusicSnapshot(favorites: favorites, library: library, source: .favoritesPlaylist, readSeconds: 0))
+            func ghost(_ name: String) -> AppleFavoriteNotInLibrary? { audit.rows.first { $0.track == name }?.appleNotInLibrary }
+            check("copies: a library copy that isn't a favorite is named", ghost("Song One")?.libraryCopyNote == "Your library copy (from \u{201C}Album One\u{201D}) isn’t a favorite.", ghost("Song One")?.libraryCopyNote ?? "nil")
+            check("copies: removing it would leave the song unfavorited", ghost("Song One")?.anotherCopyIsFavorite == false)
+            check("copies: a song favorited twice keeps the catalogue entry, to be removable", ghost("Song Two")?.databaseID == 92)
+            check("copies: and says the library copy stays a favorite", ghost("Song Two")?.anotherCopyIsFavorite == true && ghost("Song Two")?.libraryCopyNote?.contains("is also a favorite") == true)
+            check("copies: several library copies are counted", ghost("Song Three")?.libraryCopies.count == 2 && ghost("Song Three")?.libraryCopyNote?.hasPrefix("Your 2 library copies") == true, ghost("Song Three")?.libraryCopyNote ?? "nil")
+            check("copies: no library copy, no note", ghost("Song Four").map { $0.libraryCopies.isEmpty && $0.libraryCopyNote == nil } == true)
+            check("copies: one row per song", audit.rows.filter { $0.track == "Song Two" }.count == 1)
+        }
         // The writer's reading of the script's reply.
         check("writer: replies map to outcomes",
               AppleMusicFavoritesWriter.parse("REMOVED\n") == .removed && AppleMusicFavoritesWriter.parse("WOULD REMOVE") == .wouldRemove

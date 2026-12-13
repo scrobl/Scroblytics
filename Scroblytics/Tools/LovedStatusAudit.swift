@@ -30,6 +30,29 @@ struct AppleFavoriteNotInLibrary: Sendable, Equatable {
     /// The name and artist as the Favorite Songs playlist has them (what a removal must still find).
     let name: String
     let artist: String
+    /// Copies of the same song that are in the library (same artist and title), with their album and whether each is a favorite.
+    var libraryCopies: [LibraryCopy] = []
+
+    struct LibraryCopy: Sendable, Equatable {
+        let album: String
+        let isFavorite: Bool
+    }
+
+    /// Whether another copy of the song stays a favorite once this entry is removed.
+    var anotherCopyIsFavorite: Bool { libraryCopies.contains(where: \.isFavorite) }
+
+    /// The line under the row about the library's own copy, or nil when the library has none.
+    var libraryCopyNote: String? {
+        guard !libraryCopies.isEmpty else { return nil }
+        let albums = libraryCopies.map { $0.album.isEmpty ? "no album" : $0.album }
+        let from = "from " + ListFormatter.localizedString(byJoining: albums.map { "\u{201C}\($0)\u{201D}" })
+        if let favorite = libraryCopies.first(where: \.isFavorite) {
+            return "Your library copy (from \u{201C}\(favorite.album.isEmpty ? "no album" : favorite.album)\u{201D}) is also a favorite, so removing this one keeps the song a favorite."
+        }
+        return libraryCopies.count == 1
+            ? "Your library copy (\(from)) isn’t a favorite."
+            : "Your \(libraryCopies.count) library copies (\(from)) aren’t favorites."
+    }
 }
 
 struct LovedAuditRow: Identifiable, Sendable {
@@ -225,15 +248,29 @@ enum LovedStatusAuditEngine {
         // A favorite is "not in the library" when Music gave it an ID that no library track has. Without IDs (an older
         // read, or the favorited-flag fallback, where favorites ARE library tracks) nothing is flagged.
         let libraryIDs = Set(apple.library.compactMap(\.databaseID))
+        let favoriteIDs = Set(apple.favorites.compactMap(\.databaseID))
+        // The library's own copies of each song, to say whether removing a favorite that isn't in the library leaves the song unfavorited.
+        var libraryCopies: [String: [AppleFavoriteNotInLibrary.LibraryCopy]] = [:]
+        for t in apple.library {
+            guard let id = t.databaseID else { continue }
+            libraryCopies[appleKey(appleEntry(t)), default: []].append(.init(album: t.album, isFavorite: favoriteIDs.contains(id)))
+        }
         func notInLibrary(_ t: AppleMusicSnapshot.Track) -> AppleFavoriteNotInLibrary? {
             guard !libraryIDs.isEmpty, let id = t.databaseID, !libraryIDs.contains(id) else { return nil }
-            return AppleFavoriteNotInLibrary(origin: t.cloudStatus == "subscription" ? .catalogue : .leftover, databaseID: id, name: t.name, artist: t.artist)
+            return AppleFavoriteNotInLibrary(origin: t.cloudStatus == "subscription" ? .catalogue : .leftover, databaseID: id, name: t.name, artist: t.artist,
+                                             libraryCopies: libraryCopies[appleKey(appleEntry(t))] ?? [])
         }
 
         var lastfmByKey: [String: Entry] = [:]
         for e in lovedOnLastfm { lastfmByKey[key(e)] = lastfmByKey[key(e)] ?? e }
         var favoritesByKey: [String: AppleMusicSnapshot.Track] = [:]
-        for t in apple.favorites { favoritesByKey[appleKey(appleEntry(t))] = favoritesByKey[appleKey(appleEntry(t))] ?? t }
+        // A song favorited twice (its library copy and a catalogue copy) is one row; the entry that isn't in the library is the one
+        // kept, so the extra favorite can still be seen and removed.
+        for t in apple.favorites {
+            let k = appleKey(appleEntry(t))
+            if let kept = favoritesByKey[k], notInLibrary(kept) != nil || notInLibrary(t) == nil { continue }
+            favoritesByKey[k] = t
+        }
         let libraryKeys = Set(apple.library.map { appleKey(appleEntry($0)) })
         let historyKeys = Set(history.map(key))
 
@@ -322,6 +359,7 @@ enum LovedAuditDebugEval {
                 for r in audit.discrepancies {
                     out.append("ROW\t\(r.artist)\t\(r.track)\tLF=\(r.lastfm)\tAM=\(r.appleMusic)\t\(r.uncertainty?.detail ?? "")")
                 }
+                for r in audit.rows { if let g = r.appleNotInLibrary { out.append("NOTINLIBRARY\t\(r.artist)\t\(r.track)\tid \(g.databaseID)\t\(g.libraryCopyNote ?? "no library copy")\tleavesUnfavorited=\(!g.anotherCopyIsFavorite)") } }
                 // Apple favorites that the library read does not contain (by the same key), with what the library does hold for that artist.
                 let libraryKeys = Set(apple.library.map { AppleMusicMatcher.durationMatchKey(artist: $0.artist, track: $0.name) })
                 let ghosts = apple.favorites.filter { !libraryKeys.contains(AppleMusicMatcher.durationMatchKey(artist: $0.artist, track: $0.name)) }

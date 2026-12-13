@@ -260,3 +260,13 @@ enum TrackDateScopeMigration {
         return tied
     }
 }
+
+extension ReleaseYearAudit {
+    /// The saved decisions as the comparison reads them, newest first winning where an album has more than one.
+    static func decisionMap(_ decisions: [ReleaseYearDecision]) -> [String: Decision] {
+        Dictionary(decisions.compactMap { d -> (String, Decision)? in
+            guard let verdict = Decision.Verdict(rawValue: d.verdict) else { return nil }
+            return (d.albumKey, .init(albumKey: d.albumKey, verdict: verdict, scroblyticsYear: d.scroblyticsYear, musicYear: d.musicYear, tracksSignature: d.tracksSignature ?? ""))
+        }, uniquingKeysWith: { first, _ in first })
+    }
+}

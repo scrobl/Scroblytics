@@ -24,6 +24,8 @@ struct ToolsView: View {
     @Environment(AskSimilarRouter.self) private var similarRouter
     @State private var searchText = ""
     @State private var selectedCategory: String?
+    /// The Library health finding whose tool is open on top of the report, which then offers the way back to it.
+    @State private var healthCheckOpen: HealthCheck?
 
     var body: some View {
         NavigationStack(path: Binding(get: { navigation.path }, set: { navigation.path = $0 })) {
@@ -42,6 +44,17 @@ struct ToolsView: View {
                                 // Asked for from another page or tab, the map shows its own way back.
                                 || (descriptor.id == .artistMap && (navigation.predecessor != nil || navigation.isOverAnotherPage))
                         )
+                        .safeAreaInset(edge: .top, spacing: 0) {
+                            if let check = healthCheckOpen, check.tool == descriptor.id { healthBackBar(check) }
+                        }
+                }
+                .navigationDestination(for: LibraryHealthRoute.self) { route in
+                    LibraryHealthReportView(
+                        modelContainer: modelContainer, runFirstCheck: route.runFirstCheck,
+                        onBack: { navigation.goHome() }, onOpenTool: openHealthTool,
+                        onOpenArtist: { navigation.path.append(ArtistIdentity(name: $0)) }
+                    )
+                    .onAppear { navigation.setOrigin(.tools, label: "Library health") }
                 }
                 .navigationDestination(for: ArtistIdentity.self) { ArtistDetailView(identity: $0, settings: settings, navigation: navigation) }
                 .navigationDestination(for: AlbumIdentity.self) { AlbumDetailView(identity: $0, settings: settings, navigation: navigation) }
@@ -60,11 +73,39 @@ struct ToolsView: View {
             guard CollageHandoff.shared.pending != nil, let collage = ToolDescriptor.all.first(where: { $0.id == .collageGenerator }) else { return }
             navigation.pushOverQuery(collage)
         }
-        .onChange(of: navigation.path.count) { navigation.restoreOriginIfPopped() }
+        .onChange(of: navigation.path.count) {
+            navigation.restoreOriginIfPopped()
+            if navigation.path.count < 2 { healthCheckOpen = nil }
+        }
         .onChange(of: overviewToolRequest) { routeOverviewTool() }
         .onChange(of: openToolRequest) { routeOpenTool() }
         .onChange(of: similarRouter.pending?.id) { routeSimilarRequest() }
         .onAppear { routeOverviewTool(); routeSimilarRequest(); routeOpenTool() }
+    }
+
+    private func openHealthTool(_ check: HealthCheck) {
+        guard let descriptor = ToolDescriptor.all.first(where: { $0.id == check.tool }) else { return }
+        LibraryHealthStore.prepare(check, container: modelContainer)
+        healthCheckOpen = check
+        navigation.path.append(descriptor)
+    }
+
+    /// Back to the report from a tool it opened, which checks that one finding again.
+    private func healthBackBar(_ check: HealthCheck) -> some View {
+        HStack {
+            Button {
+                healthCheckOpen = nil
+                if navigation.path.count > 1 { navigation.path.removeLast(navigation.path.count - 1) }
+                Task { await LibraryHealthStore.shared.recheck(check, container: modelContainer) }
+            } label: {
+                Label("Library health", systemImage: "chevron.left")
+            }
+            .buttonStyle(.link)
+            Spacer()
+        }
+        .padding(.horizontal, 16).padding(.vertical, 6)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
     }
 
     private func routeOpenTool() {
@@ -94,6 +135,12 @@ struct ToolsView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("Tools")
                         .font(AppTypography.pageTitle)
+
+                    if searchText.isEmpty {
+                        LibraryHealthHeader(container: modelContainer) { runNow in
+                            navigation.path.append(LibraryHealthRoute(runFirstCheck: runNow))
+                        }
+                    }
 
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")

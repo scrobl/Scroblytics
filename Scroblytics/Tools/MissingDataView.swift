@@ -37,8 +37,8 @@ struct MissingDataView: View {
             rowLimit = try values.decodeIfPresent(Int.self, forKey: .rowLimit) ?? 50
         }
     }
-    private static let toolId = "missingData"
-    private static let defaultOptions = Options(fieldID: "duration", target: .track, sort: .plays, rowLimit: 50)
+    static let toolId = "missingData"
+    static let defaultOptions = Options(fieldID: "duration", target: .track, sort: .plays, rowLimit: 50)
     private static let rowLimitChoices = [10, 25, 50, 100, 250, 500, 0]
 
     @Environment(\.modelContext) private var modelContext

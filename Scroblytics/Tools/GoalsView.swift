@@ -12,7 +12,7 @@ struct GoalsView: View {
     /// Ready-made goals and their numbers for the landing page (layout snapshots).
     var landingPreview: [(goal: ListeningGoal, analysis: GoalAnalysis)]?
 
-    private static let toolId = "goals"
+    static let toolId = "goals"
     private static let firstRows = 40
 
     @Environment(\.modelContext) private var modelContext

@@ -312,10 +312,12 @@ enum LibraryGapsRunner {
     }
 
     /// Throws `AppleMusicFavoritesReader.ReadError.musicNotRunning` (without launching Music) or a Music
-    /// automation error; the persisted state is untouched on any failure.
-    static func run(container: ModelContainer) async throws -> Summary {
+    /// automation error; the persisted state is untouched on any failure. `library` is a read of Music already made (with cloud status),
+    /// used instead of reading it again.
+    static func run(container: ModelContainer, library: AppleMusicSnapshot? = nil) async throws -> Summary {
         let started = Date()
-        let apple = try await AppleMusicFavoritesReader.read(includeCloudStatus: true)
+        let apple: AppleMusicSnapshot
+        if let library { apple = library } else { apple = try await AppleMusicFavoritesReader.read(includeCloudStatus: true) }
         let t1 = Date()
         let usage = try await scrobbledUsage(container: container)
         let t2 = Date()

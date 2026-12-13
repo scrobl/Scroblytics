@@ -65,7 +65,7 @@ struct ReleaseYearAuditView: View {
         var justKept: [String] = []
     }
 
-    private static let toolId = "releaseYearAudit"
+    static let toolId = "releaseYearAudit"
 
     @Environment(\.modelContext) private var modelContext
     @State private var options = Options()
@@ -91,10 +91,7 @@ struct ReleaseYearAuditView: View {
     @Query(sort: \ReleaseYearDecision.decidedAt, order: .reverse) private var decisions: [ReleaseYearDecision]
 
     private var decisionMap: [String: ReleaseYearAudit.Decision] {
-        Dictionary(decisions.compactMap { d -> (String, ReleaseYearAudit.Decision)? in
-            guard let verdict = ReleaseYearAudit.Decision.Verdict(rawValue: d.verdict) else { return nil }
-            return (d.albumKey, .init(albumKey: d.albumKey, verdict: verdict, scroblyticsYear: d.scroblyticsYear, musicYear: d.musicYear, tracksSignature: d.tracksSignature ?? ""))
-        }, uniquingKeysWith: { first, _ in first })
+        ReleaseYearAudit.decisionMap(decisions)
     }
 
     /// Changes whenever a decision is added, removed or restored from a backup.
@@ -766,7 +763,7 @@ struct ReleaseYearAuditRowView: View {
     /// track differs only because the album's year does, which the row already says.
     private var showsTrackDetails: Bool { Self.showsTrackDetails(row) }
 
-    nonisolated static func showsTrackDetails(_ row: ReleaseYearAudit.AlbumRow) -> Bool { row.musicVaries && !row.trackDifferences.isEmpty }
+    nonisolated static func showsTrackDetails(_ row: ReleaseYearAudit.AlbumRow) -> Bool { (row.musicVaries || row.isNotOutYet) && !row.trackDifferences.isEmpty }
 
     private var columns: some View {
         Group {
@@ -807,6 +804,11 @@ struct ReleaseYearAuditRowView: View {
                         Label("Its tracks span \(String(first))–\(String(last)) in Music", systemImage: "square.stack.3d.up")
                             .font(AppTypography.compactMetadata).foregroundStyle(.secondary).lineLimit(1)
                             .help("Music holds several different years for this album’s tracks, so a single year for the album is a guess. The most common one is shown.")
+                    }
+                    if row.isNotOutYet {
+                        Label(row.notOutYetLabel, systemImage: "clock")
+                            .font(AppTypography.compactMetadata).foregroundStyle(.orange).lineLimit(1)
+                            .help("Music lists the rest of this album as coming soon. Its year in Music comes only from the songs already out, which usually came out earlier than the album. Give those songs their own dates, then keep the album’s date.")
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -911,13 +913,18 @@ struct ReleaseYearAuditRowView: View {
             Button(action: onEdit) { Label("Edit…", systemImage: "calendar") }
                 .help("Set a different date by hand.")
             // An album whose own year already agrees (listed for its tracks) has no album date to set; its tracks can still follow Music.
-            if row.category == .same, Self.showsTrackDetails(row) {
+            if row.isNotOutYet, Self.showsTrackDetails(row) {
+                let eligible = row.trackDifferences.filter { !$0.ownDate }.count
+                Button(action: onUseTracks) { Label("Date \(eligible.formatted()) released \(eligible == 1 ? "song" : "songs")", systemImage: "arrow.down.circle") }
+                    .disabled(eligible == 0)
+                    .help("Give \(eligible == 1 ? "the song" : "each of the \(eligible.formatted()) songs") already out its own release date, the year Music holds for it. The album keeps its date. A song you gave a date of your own, or one you have never played, is left alone.")
+            } else if row.category == .same, Self.showsTrackDetails(row) {
                 let eligible = row.trackDifferences.filter { !$0.ownDate }.count
                 Button(action: onUseTracks) { Label("Use Apple Music’s · \(eligible.formatted()) \(eligible == 1 ? "track" : "tracks")", systemImage: "arrow.down.circle") }
                     .disabled(eligible == 0)
                     .help("Set the release date of \(eligible == 1 ? "the track" : "each of the \(eligible.formatted()) tracks") whose year differs to the year Music holds for it. A track you gave a date of your own, or one you have never played, is left alone. Open the row to see which.")
             }
-            if row.category != .same {
+            if row.category != .same && !row.isNotOutYet {
             Button(action: onUseApple) { Label("Use Apple Music’s", systemImage: "arrow.down.circle") }
                 .disabled(row.musicYear == nil)
                 .help(row.musicVaries ? "Set this album’s date to \(row.musicYear.map(String.init) ?? "—"), the most common year among its tracks in Music, and each track to its own year in Music (a track you gave a date of your own keeps it)." : "Set this album’s own release date to \(row.musicYear.map(String.init) ?? "—").")

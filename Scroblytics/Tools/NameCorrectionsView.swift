@@ -65,7 +65,7 @@ struct NameCorrectionsView: View {
         var why = Why.likely
     }
 
-    private static let toolId = "namecorrections"
+    static let toolId = "namecorrections"
 
     @Environment(\.modelContext) private var modelContext
     @State private var options = Options()
@@ -75,6 +75,8 @@ struct NameCorrectionsView: View {
     @State private var errorMessage: String?
     @State private var correcting: NameCorrectionSubject?
     @State private var busyKeys: Set<String> = []
+    @State private var confirmingMarkAll = false
+    @State private var markingAll = false
 
     private var shownFindings: [NameCorrectionFinder.Finding] {
         findings.filter { options.kind.includes($0.kind) && options.why.includes($0.reason) }
@@ -155,8 +157,25 @@ struct NameCorrectionsView: View {
             )
             .frame(maxWidth: .infinity, minHeight: 240)
         } else {
-            Text("\(shown.count.formatted()) \(shown.count == 1 ? "name" : "names") to review")
-                .font(AppTypography.metadata.monospacedDigit()).foregroundStyle(.secondary)
+            HStack {
+                Text("\(shown.count.formatted()) \(shown.count == 1 ? "name" : "names") to review")
+                    .font(AppTypography.metadata.monospacedDigit()).foregroundStyle(.secondary)
+                Spacer()
+                if markingAll { ProgressView().controlSize(.small) }
+                Button("Mark All as Looks Right…") { confirmingMarkAll = true }
+                    .controlSize(.small)
+                    .disabled(markingAll || !busyKeys.isEmpty)
+                    .help("Mark every name listed with these filters as fine. You are asked first.")
+            }
+            .confirmationDialog(
+                "Mark \(shown.count.formatted()) \(shown.count == 1 ? "name" : "names") as Looks Right?",
+                isPresented: $confirmingMarkAll, titleVisibility: .visible
+            ) {
+                Button("Mark \(shown.count.formatted()) as Looks Right") { markAll(shown) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Every name listed with the current filters leaves To Review and is kept under Looks Right, where each can be put back. No name is changed.")
+            }
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(shown) { finding in
                     NameCorrectionFindingRow(
@@ -214,6 +233,17 @@ struct NameCorrectionsView: View {
         Task {
             defer { busyKeys.remove(key) }
             do { try await work(); errorMessage = nil } catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func markAll(_ shown: [NameCorrectionFinder.Finding]) {
+        guard !markingAll else { return }
+        markingAll = true
+        let names = shown.map { NameCorrectionName(kind: $0.kind, artist: $0.artist, original: $0.original) }
+        Task {
+            defer { markingAll = false }
+            do { try await NameCorrections.markAllLooksRight(container: modelContainer, names); errorMessage = nil }
+            catch { errorMessage = error.localizedDescription }
         }
     }
 

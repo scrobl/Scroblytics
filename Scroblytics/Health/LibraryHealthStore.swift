@@ -1,0 +1,159 @@
+import Foundation
+import Observation
+import SwiftData
+
+/// What the Tools page and the report share: the last results, the run in progress and the choices made in the report. Kept with the
+/// tools' saved options in the database, so a test profile or a copy of the database has its own.
+@MainActor
+@Observable
+final class LibraryHealthStore {
+    static let shared = LibraryHealthStore()
+    static let toolId = "libraryHealth"
+
+    private(set) var state = HealthState()
+    /// The check being run now; nil when nothing is running.
+    private(set) var running: HealthCheck?
+
+    private var container: ModelContainer?
+
+    var report: HealthReport { HealthReport(state) }
+
+    /// Reads what was saved. Every change is saved as it is made, so reading again is safe (and picks up a restored backup); a run in
+    /// progress is left alone.
+    func load(container: ModelContainer) {
+        self.container = container
+        guard running == nil else { return }
+        state = ToolFilterSettingsStore.load(HealthState.self, toolId: Self.toolId, context: container.mainContext, default: HealthState())
+        refreshPlayTotals()
+    }
+
+    /// Brings the play totals row in line with the sync's notice, which can appear (or be answered) after the last check. Only once the
+    /// report has been run, and saved only when the row changes.
+    func refreshPlayTotals() {
+        guard running == nil, state.lastCheckedAt != nil else { return }
+        var next = state
+        next.record(.historyRecheck, LibraryHealthRunner.playTotals(SyncRecheckStatus.shared.pending), at: Date(), fullRun: false)
+        var before = state[.historyRecheck]
+        var after = next[.historyRecheck]
+        before?.checkedAt = .distantPast
+        after?.checkedAt = .distantPast
+        guard before != after else { return }
+        state = next
+        save()
+    }
+
+    private func save() {
+        guard let context = container?.mainContext else { return }
+        ToolFilterSettingsStore.save(state, toolId: Self.toolId, context: context)
+        try? context.save()
+    }
+
+    /// Runs every check. Results appear one by one and are saved together at the end.
+    func runAll(container: ModelContainer, runner: LibraryHealthRunner? = nil) async {
+        load(container: container)
+        guard running == nil else { return }
+        let runner = runner ?? makeRunner(container)
+        for check in LibraryHealthRunner.runOrder {
+            running = check
+            let outcome = await runner.run(check)
+            state.record(check, outcome, at: Date(), fullRun: true)
+        }
+        state.lastCheckedAt = Date()
+        running = nil
+        save()
+    }
+
+    /// Runs one check again, after its tool has been visited. A check that needs Music is left as it was when Music has since been closed.
+    func recheck(_ check: HealthCheck, container: ModelContainer, runner: LibraryHealthRunner? = nil) async {
+        load(container: container)
+        guard running == nil, state[check] != nil else { return }
+        running = check
+        let outcome = await (runner ?? makeRunner(container)).run(check)
+        if outcome != .skipped { state.record(check, outcome, at: Date(), fullRun: false) }
+        running = nil
+        save()
+    }
+
+    private func makeRunner(_ container: ModelContainer) -> LibraryHealthRunner {
+        LibraryHealthRunner(container: container, mostPlayed: state.mostPlayedLimit)
+    }
+
+    /// Changes how much of the most-played music the limited checks look at, and runs those again. Their findings start afresh, so a
+    /// longer list isn't reported as new.
+    func setMostPlayed(_ limit: Int, container: ModelContainer, runner: LibraryHealthRunner? = nil) async {
+        load(container: container)
+        guard running == nil, limit != state.mostPlayedLimit else { return }
+        state.mostPlayed = limit
+        save()
+        let runner = runner ?? makeRunner(container)
+        for check in HealthState.limitedChecks where state[check] != nil {
+            running = check
+            state.forgetFindings(check)
+            state.record(check, await runner.run(check), at: Date(), fullRun: true)
+        }
+        running = nil
+        save()
+    }
+
+    func putAside(_ check: HealthCheck) {
+        state.putAside(check)
+        save()
+    }
+
+    func showSetAside() {
+        state.showSetAside()
+        save()
+    }
+
+    /// Sets the tool's saved options so that it opens on what the report counted.
+    static func prepare(_ check: HealthCheck, container: ModelContainer) {
+        let context = container.mainContext
+        func change<Options: Codable>(_ type: Options.Type, _ toolId: String, _ defaults: Options, _ edit: (inout Options) -> Void) {
+            var options = ToolFilterSettingsStore.load(Options.self, toolId: toolId, context: context, default: defaults)
+            edit(&options)
+            ToolFilterSettingsStore.save(options, toolId: toolId, context: context)
+        }
+        switch check {
+        case .unscrobbled:
+            UnscrobbledPlaysView.prepareForReview(container: container)
+        case .duplicates:
+            change(DuplicateScrobblesView.Options.self, DuplicateScrobblesView.toolId, .init()) {
+                $0.listing = .review
+                $0.windowDays = 0
+                $0.show = .all
+                $0.musicFilter = .all
+            }
+        case .releaseDate, .albumMatch, .mergedEditions:
+            change(MissingDataView.Options.self, MissingDataView.toolId, MissingDataView.defaultOptions) {
+                $0.fieldID = check == .releaseDate ? "releaseDate" : check == .albumMatch ? "albumMatch" : "mergedEditions"
+                $0.target = .album
+                $0.sort = .plays
+            }
+        case .releaseYear:
+            change(ReleaseYearAuditView.Options.self, ReleaseYearAuditView.toolId, .init()) {
+                $0.filter = .all
+                $0.hasRun = true
+            }
+        case .loved:
+            change(LovedStatusAuditView.Options.self, LovedStatusAuditView.toolId, .init()) {
+                $0.filter = .all
+                $0.hasRun = true
+            }
+        case .noAlbum:
+            change(SongsWithoutAlbumsView.Options.self, SongsWithoutAlbumsView.toolId, .init()) {
+                $0.group = .noAlbum
+                $0.noAlbumFilter = .all
+                $0.hasRun = true
+            }
+        case .oddNames:
+            change(NameCorrectionsView.Options.self, NameCorrectionsView.toolId, .init()) {
+                $0.listing = .review
+                $0.kind = .all
+                $0.why = .likely
+            }
+        case .libraryGaps, .playlists, .goals, .sync, .backup, .historyRecheck, .originChanged:
+            break
+        }
+        try? context.save()
+    }
+}

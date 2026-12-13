@@ -105,7 +105,7 @@ struct SongsWithoutAlbumsView: View {
         }
     }
 
-    private static let toolId = "songsWithoutAlbums"
+    static let toolId = "songsWithoutAlbums"
 
     @Environment(\.modelContext) private var modelContext
     @State private var options = Options()

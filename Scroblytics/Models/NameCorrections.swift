@@ -331,6 +331,22 @@ actor NameCorrectionStore {
         try modelContext.save()
     }
 
+    /// Marks several names "looks right" in one save. Names already corrected or marked are left alone. Returns how many were marked.
+    @discardableResult
+    func markLooksRight(_ names: [NameCorrectionName]) throws -> Int {
+        var marked = 0
+        var seen = Set<String>()
+        for name in names {
+            let k = Self.keys(kind: name.kind, artist: name.artist, name: name.kind == .artist ? name.artist : name.original)
+            guard seen.insert(k.key).inserted, try row(forKey: k.key) == nil else { continue }
+            modelContext.insert(NameCorrection(key: k.key, kind: name.kind, artistKey: k.artistKey, nameKey: k.nameKey, artist: name.artist,
+                                               original: name.original, display: nil, status: .looksRight))
+            marked += 1
+        }
+        if marked > 0 { try modelContext.save() }
+        return marked
+    }
+
     /// Removes the correction (and a "looks right" mark), so the name is shown as Last.fm spells it.
     func reset(kind: NameCorrectionKind, artist: String, original: String) throws {
         let k = Self.keys(kind: kind, artist: artist, name: kind == .artist ? artist : original)
@@ -354,6 +370,14 @@ extension NameCorrections {
     static func markLooksRight(container: ModelContainer, kind: NameCorrectionKind, artist: String, original: String) async throws {
         let store = NameCorrectionStore(modelContainer: container)
         try await store.markLooksRight(kind: kind, artist: artist, original: original)
+        try await reload(store: store)
+    }
+
+    /// Marks every name given "looks right", then rebuilds the book once.
+    @MainActor
+    static func markAllLooksRight(container: ModelContainer, _ names: [NameCorrectionName]) async throws {
+        let store = NameCorrectionStore(modelContainer: container)
+        try await store.markLooksRight(names)
         try await reload(store: store)
     }
 
@@ -400,4 +424,11 @@ extension NotificationCenter {
     static var historyOrNamesChanged: Publishers.Merge<NotificationCenter.Publisher, NotificationCenter.Publisher> {
         NotificationCenter.default.publisher(for: .scrobbleSyncDidComplete).merge(with: NotificationCenter.default.publisher(for: .nameCorrectionsDidChange))
     }
+}
+
+/// One name to mark, as the finder lists it.
+struct NameCorrectionName: Sendable, Hashable {
+    let kind: NameCorrectionKind
+    let artist: String
+    let original: String
 }

@@ -107,7 +107,7 @@ struct UnscrobbledPlaysView: View {
         }
     }
 
-    private static let toolId = "unscrobbledPlays"
+    static let toolId = "unscrobbledPlays"
 
     /// What the scrobbling warning's Review button sets up: the Not scrobbled list, everything in it, for the last 14 days.
     @MainActor

@@ -334,6 +334,19 @@ enum NameCorrectionChecks {
                 try await store.reset(kind: .track, artist: "Artist A", original: "ANOTHER SONG")
                 let unmarked = try await store.all()
                 check("putting a name back removes the mark", unmarked.count == 2, "\(unmarked.count)")
+                // Mark all: one save for many names, skipping a name already corrected and a repeat.
+                let batch = [
+                    NameCorrectionName(kind: .track, artist: "Artist A", original: "ANOTHER SONG"),
+                    NameCorrectionName(kind: .track, artist: "Artist A", original: "Third SONG"),
+                    NameCorrectionName(kind: .track, artist: "Artist A", original: "ANOTHER SONG"),
+                    NameCorrectionName(kind: .track, artist: "Artist A", original: "Song TWO"),
+                ]
+                let markedCount = try await store.markLooksRight(batch)
+                let afterBatch = try await store.all()
+                check("marking all marks each new name once", markedCount == 2 && afterBatch.filter { $0.status == .looksRight }.count == 2, "\(markedCount)")
+                check("…and leaves a corrected name corrected", afterBatch.contains { $0.original == "Song TWO" && $0.status == .corrected })
+                try await store.reset(kind: .track, artist: "Artist A", original: "ANOTHER SONG")
+                try await store.reset(kind: .track, artist: "Artist A", original: "Third SONG")
                 try await store.reset(kind: .track, artist: "Artist A", original: "Song TWO")
                 let afterReset = try await store.all()
                 check("reset removes a correction", afterReset.map(\.kind) == [.artist])

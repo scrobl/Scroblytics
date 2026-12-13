@@ -77,6 +77,9 @@ struct AppleMusicTrackYear: Sendable, Hashable {
     let year: Int?
     /// Music's `persistent ID` for the track, which is how a change finds it again ("" when the read didn't include it).
     var persistentID: String = ""
+    /// A placeholder for a track of an album that isn't out yet (Music's cloud status "prerelease"): it has no year, can't be edited, and
+    /// says nothing about the album's year.
+    var isPrerelease = false
 }
 
 /// Compares the release years Scroblytics holds with the ones in the Apple Music library, album by album and track by track. Only the
@@ -109,6 +112,8 @@ enum ReleaseYearAudit {
         let ownYear: Int?
         /// Scroblytics has a row for the track (you have played it), so it has a date that can be set.
         var inScroblytics = true
+        /// A placeholder for a track not released yet (see `AppleMusicTrackYear.isPrerelease`).
+        var isPrerelease = false
     }
 
     /// The tracks of an album that would differ from Music once the album itself shows `albumYear`: those that show their album's date and
@@ -139,9 +144,11 @@ enum ReleaseYearAudit {
     static func musicUpdates(for row: AlbumRow, albumYear: Int?, includeVaried: Bool = false) -> [MusicYearUpdate] {
         let target = albumYear ?? row.scroblytics.year
         var updates: [MusicYearUpdate] = []
-        for track in row.musicTracks where !track.persistentID.isEmpty {
+        // A placeholder for an unreleased track is never changed. On an album that isn't out yet, the songs already released came out before
+        // it, so only a track you gave a date of your own is brought into line, never the rest to the album's year.
+        for track in row.musicTracks where !track.persistentID.isEmpty && !track.isPrerelease {
             let wanted: Int?
-            if row.musicVaries && !includeVaried { wanted = track.ownYear } else { wanted = track.ownYear ?? target }
+            if (row.musicVaries && !includeVaried) || row.isNotOutYet { wanted = track.ownYear } else { wanted = track.ownYear ?? target }
             guard let wanted, wanted != track.musicYear else { continue }
             updates.append(MusicYearUpdate(persistentID: track.persistentID, name: track.name, artist: track.artist, album: row.musicAlbum, from: track.musicYear, to: wanted))
         }
@@ -181,6 +188,13 @@ enum ReleaseYearAudit {
 
         /// The album's tracks do not share one year in Music (a compilation, a greatest-hits set).
         var musicVaries: Bool { musicDistinctYears > 1 }
+        /// Tracks Music lists as not released yet.
+        var unreleasedTracks: Int { musicTracks.filter(\.isPrerelease).count }
+        /// The album isn't out yet: some of its tracks in Music are placeholders, so its year in Music comes only from the songs already
+        /// released, which usually came out earlier.
+        var isNotOutYet: Bool { unreleasedTracks > 0 }
+        /// "Not out yet: 3 of 12 tracks released".
+        var notOutYetLabel: String { "Not out yet: \((trackCount - unreleasedTracks).formatted()) of \(trackCount.formatted()) tracks released" }
         /// Years from Scroblytics to Music (positive: Scroblytics is later), when both are known.
         var gap: Int? {
             guard let a = scroblytics.year, let m = musicYear else { return nil }
@@ -575,7 +589,8 @@ enum ReleaseYearAudit {
                 let savedKey = TextNormalization.lovedKey(artist: track.artist, track: track.name)
                 let ownDate = scopedOwnDate(savedKey: savedKey, indexKey: trackIndexKey(artist: track.artist, title: track.name), album: album.title)
                 let played = knownTracks.map { $0.identityKeys.contains(savedKey) || $0.indexKeys.contains(trackIndexKey(artist: track.artist, title: track.name)) } ?? true
-                return MusicTrackRef(persistentID: track.persistentID, name: track.name, artist: track.artist, musicYear: track.year, ownYear: ownDate.flatMap(ReleaseDateEngine.year(of:)), inScroblytics: played)
+                return MusicTrackRef(persistentID: track.persistentID, name: track.name, artist: track.artist, musicYear: track.year, ownYear: ownDate.flatMap(ReleaseDateEngine.year(of:)), inScroblytics: played,
+                                     isPrerelease: track.isPrerelease)
             }
             rows.append(AlbumRow(
                 musicArtist: first.albumArtist.isEmpty ? first.artist : first.albumArtist, musicAlbum: first.album, trackCount: tracks.count,

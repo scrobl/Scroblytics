@@ -94,6 +94,8 @@ enum ReleaseYearAuditChecks {
         check("a reply with the wrong number of columns or rows is refused, not guessed", AppleMusicYearReader.parse("a" + gs + "b") == nil && AppleMusicYearReader.parse("a" + rs + "b" + gs + "x" + gs + "y" + gs + "z" + gs + "1998") == nil)
         check("an empty library reads as no tracks", AppleMusicYearReader.parse(gs + gs + gs + gs + gs)?.isEmpty == true)
         check("each track keeps Music's persistent ID, which is how a change finds it", tracks?.map(\.persistentID) == ["ID1", "ID2", "ID3"])
+        let withStatus = AppleMusicYearReader.parse(reply.trimmingCharacters(in: .newlines) + gs + ["subscription", "prerelease", "matched"].joined(separator: rs))
+        check("a seventh column of cloud statuses marks a not-yet-released track", withStatus?.map(\.isPrerelease) == [false, true, false] && tracks?.allSatisfy { !$0.isPrerelease } == true)
     }
 
     // MARK: - The comparison
@@ -693,6 +695,24 @@ enum ReleaseYearAuditChecks {
         check("keeping Scroblytics' year changes every track of the album in Music to it", updates.count == 3 && updates.allSatisfy { $0.from == 2006 && $0.to == 2007 && $0.album == "Back" })
         check("a different year chosen by hand (an edit) is what the tracks are changed to", ReleaseYearAudit.musicUpdates(for: uniform, albumYear: 2005).allSatisfy { $0.to == 2005 })
         check("an album that already agrees has nothing to change", ReleaseYearAudit.musicUpdates(for: ReleaseYearAudit.compare(music: [AppleMusicTrackYear(name: "x", artist: "Artist A", albumArtist: "Artist A", album: "Same", year: 2001, persistentID: "S")], albums: [album("Artist A", "Same", "2001")]).rows[0], albumYear: nil).isEmpty)
+
+        // An album that isn't out yet: three songs released last year, the rest placeholders with no year.
+        do {
+            func t(_ name: String, _ year: Int?, _ id: String, pre: Bool = false) -> AppleMusicTrackYear {
+                AppleMusicTrackYear(name: name, artist: "Artist A", albumArtist: "Artist A", album: "Coming", year: year, persistentID: id, isPrerelease: pre)
+            }
+            let music = [t("one", 2026, "C1"), t("two", 2026, "C2"), t("three", 2026, "C3"), t("four", nil, "C4", pre: true), t("five", nil, "C5", pre: true)]
+            let row = ReleaseYearAudit.compare(music: music, albums: [album("Artist A", "Coming", "2027", .manual)], trackOverrides: [TextNormalization.lovedKey(artist: "Artist A", track: "two"): "2026-03-01"]).rows[0]
+            check("not out yet: the album is marked, with how many tracks are out", row.isNotOutYet && row.notOutYetLabel == "Not out yet: 3 of 5 tracks released", row.notOutYetLabel)
+            check("not out yet: the songs already out without a date of their own are offered their own dates",
+                  row.trackDifferences.filter { !$0.ownDate }.map(\.name).sorted() == ["one", "three"] && ReleaseYearAuditRowView.showsTrackDetails(row))
+            let updates = ReleaseYearAudit.musicUpdates(for: row, albumYear: nil, includeVaried: true)
+            check("not out yet: Music is never asked to change a placeholder, nor a released song to the album's year", updates.isEmpty, "\(updates.map(\.name))")
+            let ownLater = ReleaseYearAudit.compare(music: music, albums: [album("Artist A", "Coming", "2027", .manual)], trackOverrides: [TextNormalization.lovedKey(artist: "Artist A", track: "two"): "2025"]).rows[0]
+            check("not out yet: a released song you dated yourself is still brought into line", ReleaseYearAudit.musicUpdates(for: ownLater, albumYear: nil).map(\.name) == ["two"])
+            let out = ReleaseYearAudit.compare(music: music.map { t($0.name, 2027, $0.persistentID) }, albums: [album("Artist A", "Coming", "2027", .manual)]).rows[0]
+            check("once it is out, the album is no longer marked", !out.isNotOutYet && out.category == .same)
+        }
 
         // A track you gave a date of your own keeps it, whatever the album's year is; a track with no year in Music gets one.
         let own = ReleaseYearAudit.compare(

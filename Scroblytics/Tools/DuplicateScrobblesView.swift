@@ -54,7 +54,7 @@ struct DuplicateScrobblesView: View {
         var sort = Sort.mostRecent
     }
 
-    private static let toolId = "duplicatescrobbles"
+    static let toolId = "duplicatescrobbles"
     private static let windowChoices = [0, 30, 90, 365]
     private static let fallbackChoices = [15, 30, 60, 90, 120]
 

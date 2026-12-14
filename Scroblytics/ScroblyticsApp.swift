@@ -189,6 +189,8 @@ struct ScroblyticsApp: App {
     init() {
         // The person's own name corrections, before anything is shown.
         NameCorrections.load(container: Self.opened.container)
+        // Which albums are compilations: the person's choices now, Apple Music's album artists in the background.
+        Compilations.load(container: Self.opened.container)
         #if DEBUG
         TestProfileChecks.runHeadlessIfRequested()
         TestProfileLauncherChecks.runHeadlessIfRequested(container: modelContainer)
@@ -239,6 +241,7 @@ struct ScroblyticsApp: App {
         AutoPlaylistChecks.runHeadlessIfRequested(container: modelContainer)
         LibraryHealthChecks.runHeadlessIfRequested(container: modelContainer)
         LibraryGapsChecks.runHeadlessIfRequested()
+        CompilationChecks.runHeadlessIfRequested(container: modelContainer)
         BackupCoverageChecks.runHeadlessIfRequested()
         ReleaseYearAuditChecks.runHeadlessIfRequested(container: modelContainer)
         SongsWithoutAlbumsChecks.runHeadlessIfRequested(container: modelContainer)

@@ -290,8 +290,10 @@ final class LibraryHealthRunner {
     /// The albums played most, by the same identity Missing Data's rows have.
     static func mostPlayedAlbums(_ plays: [ScrobbleSnapshot], limit: Int) -> Set<QueryEntityID> {
         var counts: [QueryEntityID: Int] = [:]
+        let compilations = QueryCompilationIndex.index(for: plays)
         for play in plays where !play.albumName.isEmpty {
-            counts[QueryEntityID(target: .album, artist: play.artistName, name: play.albumName), default: 0] += 1
+            let row = compilations.albumRow(artist: play.artistName, album: play.albumName)
+            counts[QueryEntityID(target: .album, artist: row.artist, name: row.name), default: 0] += 1
         }
         let top = counts.sorted { $0.value != $1.value ? $0.value > $1.value : ($0.key.artist, $0.key.name) < ($1.key.artist, $1.key.name) }
         return Set(top.prefix(limit).map(\.key))

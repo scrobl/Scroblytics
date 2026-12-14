@@ -38,6 +38,15 @@ struct ArtistDetailView: View {
     }
 
     var body: some View {
+        // "Various Artists" is no one's own page: it lists the compilations.
+        if TextNormalization.isCompilationArtist(identity.name) {
+            VariousArtistsView(settings: settings, navigation: navigation)
+        } else {
+            artistPage
+        }
+    }
+
+    private var artistPage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 DetailBreadcrumbBar(navigation: navigation, artist: nil, album: nil, current: shown.name)

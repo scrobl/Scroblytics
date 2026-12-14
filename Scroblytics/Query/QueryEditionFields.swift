@@ -22,7 +22,7 @@ extension QueryFieldRegistry {
     private static func editionInfo(_ run: QueryRun, needsTracklists: Bool) -> [QueryEntityID: EditionInfo] {
         run.memoized("editionInfo.\(needsTracklists)") {
             let snapshot = run.snapshots.turnover
-            let byArtist = run.snapshots.turnoverGroups.groups(for: run.scrobbles, separating: snapshot.separateEditions)
+            let byArtist = run.snapshots.turnoverGroups.groups(for: run.scrobbles, separating: snapshot.separateEditions, compilations: run.compilations.names)
             let minimum = AlbumTurnoverEngine.mergedEditionOffListMinimum
             var result: [QueryEntityID: EditionInfo] = [:]
             for groups in byArtist.values {
@@ -32,7 +32,8 @@ extension QueryFieldRegistry {
                     var titles: AlbumTurnoverEngine.Snapshot.Titles = .none
                     if merged || needsTracklists { titles = snapshot.canonicalTitles(for: group) }
                     for variant in group.variants {
-                        let id = QueryEntityID(target: .album, artist: group.artist, name: variant)
+                        // A compilation's names all belong to its one row.
+                        let id = QueryEntityID(target: .album, artist: group.artist, name: run.compilations.rowName[variant] ?? variant)
                         guard let plays = run.scrobblesByEntity[id] else { continue }
                         let reviewed = snapshot.reviewedEditions.contains(TextNormalization.editionIdentityKey(artist: group.artist, album: variant))
                         var info = EditionInfo(names: names, offList: nil, tracklistPending: false, reviewed: reviewed, review: false)

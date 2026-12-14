@@ -120,10 +120,12 @@ enum AlbumTrackRows {
     /// ranking does: the same artist, and the same album once edition suffixes are set aside.
     static func playedNames(from plays: [ScrobbleSnapshot], artist: String, album: String) -> [String: PlayedName] {
         let artistKey = TextNormalization.artistIdentityKey(artist)
+        // A compilation's tracks are each by their own artist.
+        let anyArtist = TextNormalization.isCompilationArtist(artist)
         let albumKey = TextNormalization.normalizeAlbumName(album)
         var counts: [String: [PlayedName: Int]] = [:]
         for play in plays where !play.trackName.isEmpty {
-            guard TextNormalization.artistIdentityKey(play.artistName) == artistKey,
+            guard anyArtist || TextNormalization.artistIdentityKey(play.artistName) == artistKey,
                   TextNormalization.normalizeAlbumName(play.albumName) == albumKey else { continue }
             counts[TextNormalization.normalizeTrackTitleFolded(play.trackName), default: [:]][PlayedName(artist: play.artistName, name: play.trackName), default: 0] += 1
         }

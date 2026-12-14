@@ -123,7 +123,10 @@ enum AlbumTurnoverEngine {
     /// `fetchAllCompletions` run it off the main actor.
     /// `separateEditions` (`AlbumEditionMatch.editionKey`s) pulls those exact names out of their cluster into
     /// groups of their own; the other names of the cluster stay together. Empty = every edition merges.
-    nonisolated static func buildAlbumGroups(from scrobbles: [ScrobbleSnapshot], separateEditions: Set<String> = []) -> [AlbumGroup] {
+    /// `filedUnder` names the artist the groups are counted under when that isn't the plays' own: "Various Artists" for a compilation's
+    /// plays (see `filedByArtist`). Those are many unrelated albums, where close names are usually different albums ("… Music From
+    /// The Motion Picture", "… Volume 2"), so they are grouped by normalized name only (edition words still don't count).
+    nonisolated static func buildAlbumGroups(from scrobbles: [ScrobbleSnapshot], separateEditions: Set<String> = [], filedUnder: String? = nil) -> [AlbumGroup] {
         var byNorm: [String: [ScrobbleSnapshot]] = [:]
         var normKeysOrdered: [String] = []
         for s in scrobbles {
@@ -134,11 +137,12 @@ enum AlbumTurnoverEngine {
             byNorm[norm, default: []].append(s)
         }
 
+        let fuzzy = filedUnder.map { !TextNormalization.isCompilationArtist($0) } ?? true
         var clusterOf: [String: String] = [:]
         var seedsOrdered: [String] = []
         for key in normKeysOrdered {
             var matchedSeed: String?
-            for existingSeed in seedsOrdered {
+            for existingSeed in seedsOrdered where fuzzy {
                 if TextNormalization.albumNamesSimilar(key, existingSeed) {
                     matchedSeed = existingSeed
                     break
@@ -165,7 +169,7 @@ enum AlbumTurnoverEngine {
             }
             let displayName = displayName(counts: variantCounts, variants: variantsOrdered)!
             groups.append(AlbumGroup(
-                artist: groupScrobbles[0].artistName,
+                artist: filedUnder ?? groupScrobbles[0].artistName,
                 displayName: displayName,
                 normalizedName: seed,
                 variants: variantsOrdered,
@@ -220,6 +224,77 @@ enum AlbumTurnoverEngine {
             }
         }
         return result
+    }
+
+    // MARK: - Compilations
+
+    /// The normalized album names that are compilations in these plays: the same decision Top Charts and Library make
+    /// (`TextNormalization.detectAlbumMerges`, which asks `CompilationBook` first). A name's answer depends only on its own plays, so
+    /// one album's plays alone give the same answer as the whole library.
+    nonisolated static func compilationAlbums(in scrobbles: [ScrobbleSnapshot], book: CompilationBook = Compilations.current) -> Set<String> {
+        var counts: [PairKey: Int] = [:]
+        for s in scrobbles where !s.albumName.isEmpty { counts[PairKey(artist: s.artistName, album: s.albumName), default: 0] += 1 }
+        let merges = TextNormalization.detectAlbumMerges(counted: counts.lazy.map { (artist: $0.key.artist, album: $0.key.album, plays: $0.value) }, book: book)
+        return Set(merges.compactMap { $0.value == .compilation ? $0.key : nil })
+    }
+
+    private struct PairKey: Hashable { let artist: String; let album: String }
+
+    /// The plays (with an album) by the artist they are counted under for album turnover: a compilation's plays under "Various
+    /// Artists", so the compilation is one album with one listen-through; every other play under its own artist. Order is kept.
+    nonisolated static func filedByArtist(_ scrobbles: [ScrobbleSnapshot], book: CompilationBook = Compilations.current) -> [String: [ScrobbleSnapshot]] {
+        let compilations = compilationAlbums(in: scrobbles, book: book)
+        var normalized: [String: String] = [:]
+        var out: [String: [ScrobbleSnapshot]] = [:]
+        for s in scrobbles where !s.albumName.isEmpty {
+            var isCompilation = false
+            if !compilations.isEmpty {
+                let norm = normalized[s.albumName] ?? {
+                    let n = TextNormalization.normalizeAlbumName(s.albumName)
+                    normalized[s.albumName] = n
+                    return n
+                }()
+                isCompilation = compilations.contains(norm)
+            }
+            out[isCompilation ? TextNormalization.variousArtistsLabel : s.artistName, default: []].append(s)
+        }
+        return out
+    }
+
+    /// Every album group in the plays, counted the way the turnover screens count them (`filedByArtist`).
+    nonisolated static func filedGroups(_ scrobbles: [ScrobbleSnapshot], separateEditions: Set<String> = [], book: CompilationBook = Compilations.current) -> [AlbumGroup] {
+        filedByArtist(scrobbles, book: book).flatMap { artist, plays in
+            buildAlbumGroups(from: plays, separateEditions: separateEditions, filedUnder: TextNormalization.isCompilationArtist(artist) ? artist : nil)
+        }
+    }
+
+    /// The plays of one album name (edition words aside), from all of the plays.
+    nonisolated static func playsOfAlbum(named album: String, in plays: [ScrobbleSnapshot]) -> [ScrobbleSnapshot] {
+        let wanted = TextNormalization.normalizeAlbumName(album)
+        guard !wanted.isEmpty else { return [] }
+        var answers: [String: Bool] = [:]
+        return plays.filter { s in
+            guard !s.albumName.isEmpty else { return false }
+            if let known = answers[s.albumName] { return known }
+            let name = TextNormalization.normalizeAlbumName(s.albumName)
+            let hit = name == wanted
+            answers[s.albumName] = hit
+            return hit
+        }
+    }
+
+    /// Whether an album name is a compilation, judged from all of the plays (only that name's are read).
+    nonisolated static func isCompilation(album: String, in plays: [ScrobbleSnapshot], book: CompilationBook = Compilations.current) -> Bool {
+        let wanted = TextNormalization.normalizeAlbumName(album)
+        return compilationAlbums(in: playsOfAlbum(named: album, in: plays), book: book).contains(wanted)
+    }
+
+    /// The groups a compilation's page looks for its own in: every artist's plays of that name, filed the way the library-wide screens
+    /// file them (a compilation's group holds only its own normalized name; see `buildAlbumGroups`).
+    nonisolated static func compilationGroups(album: String, in plays: [ScrobbleSnapshot], separateEditions: Set<String> = [], book: CompilationBook = Compilations.current) -> [AlbumGroup] {
+        let label = TextNormalization.variousArtistsLabel
+        let filed = filedByArtist(playsOfAlbum(named: album, in: plays), book: book)[label] ?? []
+        return buildAlbumGroups(from: filed, separateEditions: separateEditions, filedUnder: label)
     }
 
     /// Finds the group an album name belongs to (by normalized match against its variants).
@@ -955,10 +1030,12 @@ enum AlbumTurnoverEngine {
     /// this loop ran, the same "app feels frozen" symptom as before, just
     /// via thread-pool contention instead of a direct main-actor block.
     nonisolated static func buildCandidates(scrobbles allScrobbles: [ScrobbleSnapshot], includeCompilations: Bool, separateEditions: Set<String> = []) async -> [AlbumGroup] {
-        let byArtist = Dictionary(grouping: allScrobbles.filter { !$0.albumName.isEmpty }, by: \.artistName)
+        // A compilation is one album under "Various Artists", not a few tracks under each of its artists.
+        let byArtist = filedByArtist(allScrobbles)
         var candidates: [AlbumGroup] = []
-        for (index, artistScrobbles) in byArtist.values.enumerated() {
-            for group in buildAlbumGroups(from: artistScrobbles, separateEditions: separateEditions) {
+        for (index, (artist, artistScrobbles)) in byArtist.enumerated() {
+            let filedUnder = TextNormalization.isCompilationArtist(artist) ? artist : nil
+            for group in buildAlbumGroups(from: artistScrobbles, separateEditions: separateEditions, filedUnder: filedUnder) {
                 if !includeCompilations, TextNormalization.isCompilationArtist(group.artist) { continue }
                 // Source also widens this to a cached canonical tracklist's
                 // size when a stored resolution exists, so a manually
@@ -1140,10 +1217,11 @@ enum AlbumTurnoverEngine {
     /// same reason as `buildCandidates`: the fuzzy-matching pass inside
     /// `buildAlbumGroups` is genuinely expensive run across a whole library.
     nonisolated static func buildAllGroups(scrobbles allScrobbles: [ScrobbleSnapshot], separateEditions: Set<String> = []) async -> [AlbumGroup] {
-        let byArtist = Dictionary(grouping: allScrobbles.filter { !$0.albumName.isEmpty }, by: \.artistName)
+        let byArtist = filedByArtist(allScrobbles)
         var groups: [AlbumGroup] = []
-        for (index, artistScrobbles) in byArtist.values.enumerated() {
-            groups.append(contentsOf: buildAlbumGroups(from: artistScrobbles, separateEditions: separateEditions))
+        for (index, (artist, artistScrobbles)) in byArtist.enumerated() {
+            let filedUnder = TextNormalization.isCompilationArtist(artist) ? artist : nil
+            groups.append(contentsOf: buildAlbumGroups(from: artistScrobbles, separateEditions: separateEditions, filedUnder: filedUnder))
             // Same thread-pool-starvation reasoning as `buildCandidates`.
             if index % 5 == 4 { await Task.yield() }
         }

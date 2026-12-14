@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Identity of one row in a query's universe. For an artist the `name` is the
 /// artist; for an album, the album title (with its `artist`); for a track, the
@@ -35,17 +36,88 @@ final class TurnoverGroupCache: @unchecked Sendable {
     private var separated: Set<String> = []
     private var cached: [String: [AlbumGroup]] = [:]
 
-    /// `separating`: the editions counted on their own (`AlbumTurnoverEngine.Snapshot.separateEditions`).
-    func groups(for scrobbles: [ScrobbleSnapshot], separating: Set<String> = []) -> [String: [AlbumGroup]] {
+    private var compilationNames: Set<String> = []
+
+    /// `separating`: the editions counted on their own (`AlbumTurnoverEngine.Snapshot.separateEditions`). `compilations`: the album names
+    /// Query files under "Various Artists" (`QueryCompilationIndex.names`), whose plays are grouped there as one album, as Query's rows are.
+    func groups(for scrobbles: [ScrobbleSnapshot], separating: Set<String> = [], compilations: Set<String> = []) -> [String: [AlbumGroup]] {
         lock.lock(); defer { lock.unlock() }
         let first: Double = scrobbles.first?.playedAt.timeIntervalSince1970 ?? 0
         let last: Double = scrobbles.last?.playedAt.timeIntervalSince1970 ?? 0
         let k: [Double] = [Double(scrobbles.count), first, last]
-        if key == k, separated == separating { return cached }
-        cached = AlbumTurnoverEngine.buildGroupsByArtist(scrobbles: scrobbles, separateEditions: separating)
+        if key == k, separated == separating, compilationNames == compilations { return cached }
+        if compilations.isEmpty {
+            cached = AlbumTurnoverEngine.buildGroupsByArtist(scrobbles: scrobbles, separateEditions: separating)
+        } else {
+            let va = TextNormalization.variousArtistsLabel
+            let byArtist = Dictionary(grouping: scrobbles.filter { !$0.albumName.isEmpty }) { compilations.contains($0.albumName) ? va : $0.artistName }
+            cached = byArtist.mapValues { plays in
+                AlbumTurnoverEngine.buildAlbumGroups(from: plays, separateEditions: separating, filedUnder: compilations.contains(plays[0].albumName) ? va : nil)
+            }
+        }
         key = k
         separated = separating
+        compilationNames = compilations
         return cached
+    }
+}
+
+/// The albums Query shows as one row under "Various Artists": every album name the compilation rule counts as a compilation over the
+/// whole history (as the album page and an artist's "Appears on" decide it, so the period never moves an album in or out). As in Top
+/// Charts, every spelling and edition name of one compilation is the same row, named by its most played spelling. Kept until the plays,
+/// the compilation choices or the name corrections change.
+struct QueryCompilationIndex: Sendable {
+    /// Every album name (as scrobbled) that belongs to a compilation.
+    var names: Set<String> = []
+    /// Each of those names → the row's name (the compilation's most played spelling).
+    var rowName: [String: String] = [:]
+    /// Each row's name → the artists on it, most played first.
+    var artists: [String: [String]] = [:]
+
+    /// The (artist, name) of the album row a play of `album` by `artist` belongs to.
+    func albumRow(artist: String, album: String) -> (artist: String, name: String) {
+        guard let row = rowName[album] else { return (artist, album) }
+        return (TextNormalization.variousArtistsLabel, row)
+    }
+
+    static let empty = QueryCompilationIndex()
+    private static let cache = OSAllocatedUnfairLock<(key: [Double], index: QueryCompilationIndex)?>(initialState: nil)
+
+    static func index(for plays: [ScrobbleSnapshot]) -> QueryCompilationIndex {
+        let key: [Double] = [Double(plays.count), plays.first?.playedAt.timeIntervalSince1970 ?? 0, plays.last?.playedAt.timeIntervalSince1970 ?? 0,
+                             Double(Compilations.current.version), Double(NameCorrections.current.version)]
+        if let hit = cache.withLock({ $0 }), hit.key == key { return hit.index }
+        let index = build(plays)
+        cache.withLock { $0 = (key, index) }
+        return index
+    }
+
+    static func build(_ plays: [ScrobbleSnapshot], book: CompilationBook = Compilations.current) -> QueryCompilationIndex {
+        let compilations = AlbumTurnoverEngine.compilationAlbums(in: plays, book: book)
+        guard !compilations.isEmpty else { return .empty }
+        var normalized: [String: String] = [:]
+        var spellings: [String: [String: Int]] = [:]   // compilation → spelling → plays
+        var artistPlays: [String: [String: Int]] = [:] // compilation → artist → plays
+        for play in plays where !play.albumName.isEmpty {
+            let norm = normalized[play.albumName] ?? {
+                let n = TextNormalization.normalizeAlbumName(play.albumName)
+                normalized[play.albumName] = n
+                return n
+            }()
+            guard compilations.contains(norm) else { continue }
+            spellings[norm, default: [:]][play.albumName, default: 0] += 1
+            artistPlays[norm, default: [:]][play.artistName, default: 0] += 1
+        }
+        func ranked(_ counts: [String: Int]) -> [String] {
+            counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
+        }
+        var index = QueryCompilationIndex()
+        for (norm, names) in spellings {
+            let row = ranked(names)[0]
+            for name in names.keys { index.names.insert(name); index.rowName[name] = row }
+            index.artists[row] = ranked(artistPlays[norm] ?? [:])
+        }
+        return index
     }
 }
 
@@ -152,6 +224,27 @@ final class QueryRun: @unchecked Sendable {
         return value
     }
 
+    // MARK: - Compilations
+
+    /// Built the first time an album identity is asked for (artist queries never need it).
+    private lazy var compilationIndex = QueryCompilationIndex.index(for: allTimeScrobbles)
+
+    /// The albums this run files under "Various Artists", and who is on each.
+    var compilations: QueryCompilationIndex { compilationIndex }
+
+    /// The album row a play belongs to: a compilation's one row under "Various Artists", otherwise its artist and exact album name.
+    func albumEntityID(artist: String, album: String) -> QueryEntityID {
+        let row = compilationIndex.albumRow(artist: artist, album: album)
+        return QueryEntityID(target: .album, artist: row.artist, name: row.name)
+    }
+
+    /// The artists to ask about an album row (its release date, tags, popularity, Apple Music): a compilation's own artists, most played
+    /// first; otherwise the row's artist.
+    func lookupArtists(_ entity: QueryEntity) -> [String] {
+        guard entity.target == .album, TextNormalization.isCompilationArtist(entity.artist) else { return [entity.artist] }
+        return compilationIndex.artists[entity.name] ?? [entity.artist]
+    }
+
     // MARK: - Universe
 
     /// Which entity of the run's target a scrobble belongs to (nil when it has
@@ -159,7 +252,7 @@ final class QueryRun: @unchecked Sendable {
     func entityID(for s: ScrobbleSnapshot) -> QueryEntityID? {
         switch target {
         case .artist: QueryEntityID(target: .artist, artist: s.artistName, name: s.artistName)
-        case .album: s.albumName.isEmpty ? nil : QueryEntityID(target: .album, artist: s.artistName, name: s.albumName)
+        case .album: s.albumName.isEmpty ? nil : albumEntityID(artist: s.artistName, album: s.albumName)
         case .track: QueryEntityID(target: .track, artist: s.artistName, name: s.trackName)
         case .scrobble: entityID(forPlay: s)
         case .session: nil   // a session is found from the history as a whole, not from one play (see `universe`)
@@ -305,7 +398,7 @@ final class QueryRun: @unchecked Sendable {
         guard let s = playByEntity[play] else { return nil }
         switch level {
         case .artist: return QueryEntityID(target: .artist, artist: s.artistName, name: s.artistName)
-        case .album: return s.albumName.isEmpty ? nil : QueryEntityID(target: .album, artist: s.artistName, name: s.albumName)
+        case .album: return s.albumName.isEmpty ? nil : albumEntityID(artist: s.artistName, album: s.albumName)
         case .track: return QueryEntityID(target: .track, artist: s.artistName, name: s.trackName)
         case .scrobble: return play
         case .session: return nil

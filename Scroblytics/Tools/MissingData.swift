@@ -302,8 +302,10 @@ enum MissingDataEngine {
             return nil
         case .releaseDate:
             let ids = Set(rows.map(\.id))
+            let compilations = QueryCompilationIndex.index(for: scrobbles)
             let matching = scrobbles.filter { s in
-                (!s.albumName.isEmpty && ids.contains(QueryEntityID(target: .album, artist: s.artistName, name: s.albumName)))
+                (!s.albumName.isEmpty && ids.contains({ let row = compilations.albumRow(artist: s.artistName, album: s.albumName)
+                    return QueryEntityID(target: .album, artist: row.artist, name: row.name) }()))
                     || (!s.trackName.isEmpty && ids.contains(QueryEntityID(target: .track, artist: s.artistName, name: s.trackName)))
             }
             let snapshot = ReleaseDateEngine.loadSnapshot(context: context)
@@ -318,7 +320,7 @@ enum MissingDataEngine {
             let client = LastfmAPIClient(apiKey: credentials.apiKey, username: credentials.username)
             let ids = Set(rows.map(\.id))
             let snapshot = AlbumTurnoverEngine.loadSnapshot(context: context)
-            let byArtist = turnoverGroups.groups(for: scrobbles, separating: snapshot.separateEditions)
+            let byArtist = turnoverGroups.groups(for: scrobbles, separating: snapshot.separateEditions, compilations: QueryCompilationIndex.index(for: scrobbles).names)
             var seen = Set<String>()
             var requests: [AlbumTurnoverEngine.TracklistRequest] = []
             for row in rows where ids.contains(row.id) {

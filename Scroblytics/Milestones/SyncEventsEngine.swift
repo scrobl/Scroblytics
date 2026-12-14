@@ -124,14 +124,12 @@ enum SyncEventsEngine {
         context: ModelContext, client: LastfmAPIClient, scrobbles: [ScrobbleSnapshot],
         touchedArtists: Set<String>, since: Date
     ) async throws -> [NewAlbumTurnover] {
-        let byArtist = Dictionary(
-            grouping: scrobbles.filter { !$0.albumName.isEmpty && touchedArtists.contains(TextNormalization.artistIdentityKey($0.artistName)) },
-            by: \.artistName
-        )
         let separate = AlbumTurnoverEngine.separateEditionKeys(context: context)
         let groups = await offMain {
-            byArtist.values.flatMap { AlbumTurnoverEngine.buildAlbumGroups(from: $0, separateEditions: separate) }
-                .filter { !TextNormalization.isCompilationArtist($0.artist) }
+            // A compilation's plays are one album under "Various Artists" (left out here), never a few tracks of it per artist.
+            AlbumTurnoverEngine.filedByArtist(scrobbles)
+                .filter { artist, _ in !TextNormalization.isCompilationArtist(artist) && touchedArtists.contains(TextNormalization.artistIdentityKey(artist)) }
+                .values.flatMap { AlbumTurnoverEngine.buildAlbumGroups(from: $0, separateEditions: separate) }
         }
         var result: [NewAlbumTurnover] = []
         for turnover in try await AlbumTurnoverEngine.resolveTurnovers(for: groups, context: context, client: client) {

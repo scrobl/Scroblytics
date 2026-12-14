@@ -203,10 +203,21 @@ final class AlbumDetailModel {
         turnoverState = .loading
         do {
             let artist = requested.artist
+            let album = requested.name
             let container = context.container
-            let scrobbles = try await offMain { try await AlbumScrobbleReader(modelContainer: container).fetchArtistScrobbles(artist: artist) }
+            let separate = AlbumTurnoverEngine.separateEditionKeys(context: context)
+            let groups: [AlbumGroup]
+            if TextNormalization.isCompilationArtist(artist) {
+                // A compilation's plays are credited to its artists: its group is made from every artist's plays of it.
+                groups = try await offMain {
+                    let plays = try await ScrobbleHistoryCache.shared.displaySnapshots(container: container)
+                    return AlbumTurnoverEngine.compilationGroups(album: album, in: plays, separateEditions: separate)
+                }
+            } else {
+                let scrobbles = try await offMain { try await AlbumScrobbleReader(modelContainer: container).fetchArtistScrobbles(artist: artist) }
+                groups = AlbumTurnoverEngine.buildAlbumGroups(from: scrobbles, separateEditions: separate)
+            }
             guard !Task.isCancelled, identity.id == requested.id else { return }
-            let groups = AlbumTurnoverEngine.buildAlbumGroups(from: scrobbles, separateEditions: AlbumTurnoverEngine.separateEditionKeys(context: context))
             guard let group = AlbumTurnoverEngine.findAlbumGroup(groups, album: requested.name) else {
                 turnoverState = .unavailable
                 return
@@ -221,6 +232,18 @@ final class AlbumDetailModel {
             guard identity.id == requested.id else { return }
             turnoverState = .unavailable
         }
+    }
+
+    /// The artist an album page is shown under: "Various Artists" when the album is a compilation (the same decision Top Charts makes),
+    /// whichever of its artists it was opened from, so a compilation always has one page; nil to keep the artist it was opened with.
+    static func compilationArtist(for identity: AlbumIdentity, container: ModelContainer) async -> String? {
+        guard !TextNormalization.isCompilationArtist(identity.artist), !identity.name.isEmpty else { return nil }
+        let album = identity.name
+        let isCompilation = (try? await offMain {
+            let plays = try await ScrobbleHistoryCache.shared.displaySnapshots(container: container)
+            return AlbumTurnoverEngine.isCompilation(album: album, in: plays)
+        }) ?? false
+        return isCompilation ? TextNormalization.variousArtistsLabel : nil
     }
 
     /// Saves the tracklist in use as the person's own decision, as "Fix album match…" does, then reads it again.

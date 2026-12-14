@@ -46,6 +46,12 @@ struct AlbumTrackTable: View {
     private static let showsReleasedFrom: CGFloat = 520
 
     private var cycleWidth: CGFloat { width >= 900 ? 56 : 40 }
+    /// A compilation's tracks are by different artists, so its table says whose each one is: in a column of its own when there is
+    /// room, else under the title.
+    private var isCompilation: Bool { TextNormalization.isCompilationArtist(artist) }
+    private static let showsArtistColumnFrom: CGFloat = 700
+    private var showsArtistColumn: Bool { isCompilation && width >= Self.showsArtistColumnFrom }
+    private var artistWidth: CGFloat { min(220, max(120, width * 0.18)) }
     private var playsWidth: CGFloat { min(300, max(100, width * 0.24)) }
     private var lastPlayedWidth: CGFloat { min(150, max(92, width * 0.11)) }
     /// The longest bar: what is left of the plays column after its number.
@@ -219,6 +225,7 @@ struct AlbumTrackTable: View {
         HStack(spacing: 10) {
             Text("#").frame(width: Column.position, alignment: .trailing)
             Text("Track").frame(maxWidth: .infinity, alignment: .leading)
+            if showsArtistColumn { Text("Artist").frame(width: artistWidth, alignment: .leading) }
             if showsReleased { Text("Released").frame(width: Self.releasedWidth, alignment: .trailing) }
             if hasCycle { Text("Cycle").frame(width: cycleWidth) }
             Text(metric == .scrobbles ? "Plays in period" : "Time in period").frame(width: playsWidth, alignment: .trailing)
@@ -254,16 +261,26 @@ struct AlbumTrackTable: View {
                 .frame(width: Column.position, alignment: .trailing)
             // The loved, flagged and "not in your library" marks belong to the track, not to its plays, so a dimmed row shows them too
             // (under the names its page opens with, which are the names a flag or love is saved under).
-            HStack(spacing: 4) {
-                // On the name alone: a tooltip on the whole row would replace those of the icons beside it, even an empty one.
-                Text(row.title).font(AppTypography.contentTitle).lineLimit(1)
-                    .help(played ? "" : "Not played in this period. Click to open the track (it shows this album's plays first).")
-                TrackLovedIndicator(artist: who.artist, track: who.name, initialValue: row.entry?.loved ?? false, font: AppTypography.metadata, enabled: true)
-                if let entry = row.entry {
-                    PopularityMarker(entity: .track, entry: entry)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    // On the name alone: a tooltip on the whole row would replace those of the icons beside it, even an empty one.
+                    Text(row.title).font(AppTypography.contentTitle).lineLimit(1)
+                        .help(played ? "" : "Not played in this period. Click to open the track (it shows this album's plays first).")
+                    TrackLovedIndicator(artist: who.artist, track: who.name, initialValue: row.entry?.loved ?? false, font: AppTypography.metadata, enabled: true)
+                    if let entry = row.entry {
+                        PopularityMarker(entity: .track, entry: entry)
+                    }
+                }
+                if isCompilation, !showsArtistColumn, let shownArtist = trackArtist(who) {
+                    Text(shownArtist).font(AppTypography.metadata).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if showsArtistColumn {
+                Text(trackArtist(who) ?? "—")
+                    .font(AppTypography.metadata).foregroundStyle(.secondary).lineLimit(1)
+                    .frame(width: artistWidth, alignment: .leading)
+            }
             if showsReleased { releasedCell(row) }
             if hasCycle {
                 cycleMark(row.heardThisCycle).frame(width: cycleWidth)
@@ -283,6 +300,11 @@ struct AlbumTrackTable: View {
         .padding(.vertical, 8)
         .opacity(played ? 1 : 0.5)
         .contentShape(Rectangle())
+    }
+
+    /// The artist a compilation's track is by, when it is known (a track nobody has played has only the tracklist's title).
+    private func trackArtist(_ who: PlayedName) -> String? {
+        TextNormalization.isCompilationArtist(who.artist) ? nil : who.artist
     }
 
     /// A track's own date stands out; one that is just the album's is quiet, so the exceptions are what the eye finds.

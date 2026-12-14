@@ -103,6 +103,13 @@ extension QueryFieldRegistry {
         }
     }
 
+    /// The popularity record an entity reads: a compilation's row takes the first of its artists' copies (most played first) that has one.
+    private static func popularityKey(_ entity: QueryEntity, _ run: QueryRun) -> String {
+        guard entity.target == .album, TextNormalization.isCompilationArtist(entity.artist) else { return popularityLookup(entity).key }
+        let keys = run.lookupArtists(entity).map { PopularityLookup.album(artist: $0, name: entity.name).key }
+        return keys.first { run.popularity.hasRecord(forKey: $0) } ?? keys.first ?? popularityLookup(entity).key
+    }
+
     static let popularityFields: [QueryField] = {
         let all: Set<QueryTarget> = [.artist, .album, .track]
 
@@ -114,7 +121,7 @@ extension QueryFieldRegistry {
                 isBackgroundResolved: true
             ) { run, _, entities in
                 Dictionary(uniqueKeysWithValues: entities.map { entity in
-                    let key = popularityLookup(entity).key
+                    let key = popularityKey(entity, run)
                     guard let indicator = run.popularity.indicator(forKey: key) else { return (entity.id, .pending) }
                     return (entity.id, .value(.bool(indicator.libraryPopular)))
                 })
@@ -122,12 +129,14 @@ extension QueryFieldRegistry {
             QueryField(
                 id: "popularForArtist", name: "Popular for this artist", group: .flags, type: .boolean, targets: [.album, .track],
                 column: QueryColumnSpec(alignment: .center, style: .boolean, width: 130),
-                help: "In the top quartile of just this artist’s own albums or tracks. Needs at least 4 of the artist’s items to compare, otherwise it has no value.",
+                help: "In the top quartile of just this artist’s own albums or tracks. Needs at least 4 of the artist’s items to compare, otherwise it has no value. A compilation has none.",
                 isBackgroundResolved: true
             ) { run, _, entities in
                 Dictionary(uniqueKeysWithValues: entities.map { entity in
-                    let key = popularityLookup(entity).key
+                    let key = popularityKey(entity, run)
                     guard let indicator = run.popularity.indicator(forKey: key) else { return (entity.id, .pending) }
+                    // A compilation is no one artist's, so it has no place among one artist's albums.
+                    if entity.target == .album, TextNormalization.isCompilationArtist(entity.artist) { return (entity.id, .missing) }
                     // Below the minimum pool there is no artist tier at all: absent, not "no".
                     guard run.popularity.hasArtistTier(forKey: key) else { return (entity.id, .missing) }
                     return (entity.id, .value(.bool(indicator.artistPopular)))
@@ -140,7 +149,7 @@ extension QueryFieldRegistry {
                 isBackgroundResolved: true
             ) { run, _, entities in
                 Dictionary(uniqueKeysWithValues: entities.map { entity in
-                    let key = popularityLookup(entity).key
+                    let key = popularityKey(entity, run)
                     guard run.popularity.hasRecord(forKey: key) else { return (entity.id, .pending) }
                     return (entity.id, run.popularity.libraryScore(forKey: key).map { .value(.number($0)) } ?? .missing)
                 })

@@ -90,7 +90,7 @@ enum HelpFieldDefinitions {
 
     private static let identity: [String: String] = [
         "name": "The artist, album or track name. Artists appear in one canonical spelling: when your history spells an artist several ways (capitalization), the plays are combined and the most-played spelling is shown. Albums and tracks are identified by artist plus title exactly as scrobbled, so “Album” and “Album (Deluxe)” are separate rows in Query. Text matching ignores case, accents and width.",
-        "artist": "The artist credited on an album or track, in the canonical spelling. A collaboration credit such as “A & B” is a different artist from “A”.",
+        "artist": "The artist credited on an album or track, in the canonical spelling. A collaboration credit such as “A & B” is a different artist from “A”. A compilation’s album row has the artist “Various Artists” (a track on it keeps its own artist).",
     ]
 
     // MARK: Volume
@@ -119,7 +119,7 @@ enum HelpFieldDefinitions {
         "rankMovement": "Places gained (positive) or lost (negative): rank in the baseline period minus rank in the period. Same ranking rules as **Play rank**. No value unless it is ranked in both periods.",
         "artistPlayRank": "Rank of the item’s artist among all your artists by plays in the period (or date scope), 1 being the most played. “Artist’s play rank ≤ 25” keeps items by your top 25 artists.",
         "trackAlbum": "The album the track was most often scrobbled under (the alphabetically first on a tie), the same album the “At most N per album” cap and Album’s plays use. A text field: it can be a column, a sort, or a condition such as “Album contains live”. No value for a track with no album. An edition name counts as its own album.",
-        "albumPlays": "Plays of the album the track was most often scrobbled under, in the period (or date scope). The album is the same one the “At most N per album” cap uses, and an edition name counts as its own album. The same album name by two artists counts as two albums. No value for a track with no album.",
+        "albumPlays": "Plays of the album the track was most often scrobbled under, in the period (or date scope). The album is the same one the “At most N per album” cap uses, and an edition name counts as its own album. The same album name by two artists counts as two albums, unless it is a compilation, which counts as one album with every artist’s plays. No value for a track with no album.",
         "albumPlayRank": "Rank of the track’s album among all your albums by plays in the period (or date scope), 1 being the most played. Ties break by artist, then album. “Album’s play rank ≤ 100” keeps the tracks on your top 100 albums; add “At most 1 per album” and sort by Plays to get the most played track of each. No value for a track with no album.",
         "rankWindowAgo": "Its all-time play rank as of N days ago, using only plays up to that moment. No value if it had no plays by then. N is a setting. With a date scope the ranks are computed as of the scope’s end.",
         "rankChange": "Its all-time rank N days ago minus its all-time rank now. Positive means climbing. No value if it had no earlier plays. See [The Climb](help://metrics-climb).",
@@ -164,7 +164,7 @@ enum HelpFieldDefinitions {
     private static let flags: [String: String] = [
         "loved": "Yes if the track is on your Last.fm loved list, as of the last sync (or your last love/unlove in the app). It matches by artist and title regardless of album. A track not on the list is simply “no”, never unknown.",
         "popular": "Yes if the item is in the top quarter of your library by combined popularity — the same test as the teal diamond. Waits (pending) until the item’s popularity has been looked up. See [Popularity](help://metrics-popularity).",
-        "popularForArtist": "Yes if the album or track is in the top quarter of the same artist’s own albums or tracks (the orange diamond). Needs at least four scored items by that artist, otherwise no value.",
+        "popularForArtist": "Yes if the album or track is in the top quarter of the same artist’s own albums or tracks (the orange diamond). Needs at least four scored items by that artist, otherwise no value. A compilation’s row has no value, since it is no one artist’s.",
         "popularityScore": "Combined popularity: the average of the item’s percentile rank on each available signal (Last.fm listeners and plays, Deezer fans or rank), compared with the rest of your library. 1 is the top. Shown as a percentage, typed as a fraction (0.75 is 75%). No value if no signal was found; pending until looked up.",
         "inAppleLibrary": "Result of the last “Check library” in Library Gaps. Yes if the track is in your Music library — a near match under a different spelling counts. No if it is confirmed absent. No value if never checked.",
         "removedFromAppleLibrary": "The date the track was last seen in your Music library, for tracks that were there at an earlier check and are now gone with no near match. No value otherwise.",

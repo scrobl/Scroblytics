@@ -13,11 +13,20 @@ struct AlbumDetailView: View {
     @State private var nameRevision = 0
     @State private var renamedTo: String?
     @State private var correctingName = false
-    private var shown: AlbumIdentity {
+    /// "Various Artists" when the album turns out to be a compilation opened from one of its artists (see
+    /// `AlbumDetailModel.compilationArtist`).
+    @State private var filedArtist: String?
+    /// The album as it was opened, with the person's own spellings.
+    private var opened: AlbumIdentity {
         _ = nameRevision
         var current = NameCorrections.current.corrected(identity)
         if let renamedTo { current = AlbumIdentity(artist: current.artist, name: renamedTo, imageURL: current.imageURL) }
         return current
+    }
+    private var shown: AlbumIdentity {
+        let current = opened
+        guard let filedArtist else { return current }
+        return AlbumIdentity(artist: filedArtist, name: current.name, imageURL: current.imageURL)
     }
     @State private var model = AlbumDetailModel()
     @State private var showingFixSheet = false
@@ -99,6 +108,8 @@ struct AlbumDetailView: View {
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
         .navigationTitle(shown.name)
         .onReceive(NotificationCenter.default.publisher(for: .nameCorrectionsDidChange)) { _ in nameRevision += 1 }
+        // A changed compilation choice can move the album to or from "Various Artists": the page is read again.
+        .onReceive(NotificationCenter.default.publisher(for: .compilationsDidChange)) { _ in nameRevision += 1 }
         .sheet(isPresented: $correctingName) {
             NameCorrectionSheet(subject: NameCorrectionSubject(kind: .album, artist: shown.artist, name: shown.name)) { renamedTo = $0; nameRevision += 1 }
         }
@@ -106,6 +117,10 @@ struct AlbumDetailView: View {
             let loadID = "\(identity.id)#\(nameRevision)"
             // Reappearing (a tab switched back to) is not a reason to blank the page and load it all again.
             if model.isLoaded(for: loadID) { await model.loadAppleMusic(); return }
+            // A compilation is one album under "Various Artists", whichever of its artists it was opened from.
+            let filed = await AlbumDetailModel.compilationArtist(for: opened, container: modelContext.container)
+            guard !Task.isCancelled else { return }
+            filedArtist = filed
             model.bind(identity: shown, context: modelContext)
             model.loadOldestScrobbleDate()
             let current = range

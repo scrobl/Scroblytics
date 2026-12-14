@@ -1,0 +1,469 @@
+import Combine
+import Foundation
+import SwiftData
+
+#if DEBUG
+/// `SCROBLYTICS_COMPILATION_CHECK=1` (with `SCROBLYTICS_STORE_PATH` on a scratch path): which albums count as compilations, on made-up
+/// albums and plays (the Apple Music rule, the order of the person's choice, Apple Music and the plays, the choice's saving and backup).
+/// `SCROBLYTICS_COMPILATION_DUMP=1` (store copy, `SCROBLYTICS_OFFLINE=1`): lists the compilations on that copy, using the saved Apple
+/// Music read beside it, with plays and artists, and what changed against the plays-only rule. Read-only. Exits 0 on success.
+enum CompilationChecks {
+    @MainActor
+    static func runHeadlessIfRequested(container: ModelContainer) {
+        let env = ProcessInfo.processInfo.environment
+        if env["SCROBLYTICS_COMPILATION_DUMP"] != nil {
+            Task { @MainActor in
+                await dump(container: container)
+                exit(0)
+            }
+            return
+        }
+        guard env["SCROBLYTICS_COMPILATION_CHECK"] != nil else { return }
+        Task { @MainActor in
+            var failures = 0
+            func check(_ label: String, _ ok: Bool, _ detail: String = "") {
+                print((ok ? "PASS  " : "FAIL  ") + label + (detail.isEmpty || ok ? "" : "  [\(detail)]"))
+                if !ok { failures += 1 }
+            }
+            rule(check)
+            await decisions(check)
+            do { try await saving(check) } catch { check("choices save and restore", false, "\(error)") }
+            await turnover(check)
+            do { try matchDecisions(check) } catch { check("a compilation's match decision saves", false, "\(error)") }
+            variousArtists(check)
+            queryRows(check)
+            print(failures == 0 ? "CompilationChecks: all passed" : "CompilationChecks: \(failures) failed")
+            exit(failures == 0 ? 0 : 1)
+        }
+    }
+
+    private static func rule(_ check: (String, Bool, String) -> Void) {
+        typealias B = CompilationBook
+        check("a Various Artists album artist is a compilation", B.isCompilation(albumArtist: "Various Artists", songArtists: ["Artist A", "Artist A"]), "")
+        check("a soundtrack album artist is a compilation", B.isCompilation(albumArtist: "Original Soundtrack", songArtists: ["Artist A", "Artist B"]), "")
+        let deluxe = Array(repeating: "Artist A", count: 23) + ["Artist B & Artist C", "Artist D", "Artist B & Artist C"]
+        check("one artist's album with a few guest tracks is not", !B.isCompilation(albumArtist: "Artist A", songArtists: deluxe), "")
+        check("a best-of by one artist is not", !B.isCompilation(albumArtist: "Artist A", songArtists: ["Artist A", "Artist A feat. Artist B", "Artist A"]), "")
+        check("a contributor as album artist with none of the songs is", B.isCompilation(albumArtist: "Artist A", songArtists: ["Artist B", "Artist C feat. Artist D"]), "")
+        check("the album's own name as album artist is", B.isCompilation(albumArtist: "Album One", songArtists: ["Artist A", "Artist B", "Artist C"]), "")
+        check("a shared album-artist credit covers its members",
+              !B.isCompilation(albumArtist: "Artist A, Artist B & Artist C", songArtists: ["Artist A", "Artist B", "Artist C", "Artist A, Artist B & Artist C"]), "")
+        check("a single other artist is not enough", !B.isCompilation(albumArtist: "Artist A", songArtists: ["Artist B", "Artist B", "Artist B"]), "")
+        check("no album artist uses the first song's artist", !B.isCompilation(albumArtist: "", songArtists: ["Artist A", "Artist A", "Artist B"]), "")
+        check("exactly half own songs is not", !B.isCompilation(albumArtist: "Artist A", songArtists: ["Artist A", "Artist B", "Artist C", "Artist A"]), "")
+
+        func row(_ artist: String, _ title: String, _ album: String, _ albumArtist: String) -> AppleMusicDetailRow {
+            AppleMusicDetailRow(artist: artist, title: title, album: album, albumArtist: albumArtist, genre: "", bpm: 0, dateAdded: nil)
+        }
+        let index = B.musicIndex([
+            row("Artist A", "Song 1", "Tribute One (Deluxe Edition)", "Various Artists"),
+            row("Artist A", "Song 1", "Tribute One (Deluxe Edition)", "Various Artists"),
+            row("Artist B", "Song 2", "Tribute One (Deluxe Edition)", "Various Artists"),
+            row("Artist C", "Song 3", "Songs", "Artist C"),
+            row("Artist D", "Song 4", "Songs", "Artist D"),
+            row("Artist E", "Song 5", "", "Artist E"),
+        ])
+        let tribute = index[TextNormalization.normalizeAlbumName("Tribute One")]
+        check("the index files edition names under the plain name", tribute?.count == 1, "\(index.keys.sorted())")
+        check("a song held twice counts once and the album artist is an artist key",
+              tribute?.first?.artistKeys == Set(["artist a", "artist b", "various artists"].map(TextNormalization.artistIdentityKey)), "\(String(describing: tribute))")
+        check("two albums sharing a name stay apart and neither is a compilation", index[TextNormalization.normalizeAlbumName("Songs")]?.map(\.isCompilation) == [false, false], "")
+        check("songs with no album are left out", index.count == 2, "\(index.count)")
+    }
+
+    private static func book(music: [String: [CompilationMusicAlbum]] = [:], choices: [String: CompilationChoiceVerdict] = [:]) -> CompilationBook {
+        CompilationBook(music: music, choices: choices, version: 1)
+    }
+
+    @MainActor
+    private static func decisions(_ check: (String, Bool, String) -> Void) async {
+        func album(_ name: String, _ albumArtist: String, _ artists: [String], _ comp: Bool) -> CompilationMusicAlbum {
+            CompilationMusicAlbum(album: name, albumArtist: albumArtist, artistKeys: Set((artists + [albumArtist]).map(TextNormalization.artistIdentityKey)), isCompilation: comp)
+        }
+        let norm = TextNormalization.normalizeAlbumName
+        let music: [String: [CompilationMusicAlbum]] = [
+            norm("Tribute One"): [album("Tribute One", "Various Artists", ["Artist A", "Artist B", "Artist C"], true)],
+            norm("Songs"): [album("Songs", "Artist D", ["Artist D"], false), album("Songs", "Artist E", ["Artist E"], false)],
+            norm("Covers"): [album("Covers", "Artist F", ["Artist F"], false)],
+        ]
+        let b = book(music: music)
+        check("Apple Music decides when an artist matches", b.decision(normalizedAlbum: norm("Tribute One"), artists: ["Artist B"]) == true, "")
+        check("no shared artist: Apple Music has no answer", b.decision(normalizedAlbum: norm("Tribute One"), artists: ["Artist Z"]) == nil, "")
+        check("an album credited to Various Artists matches any library album of the name", b.decision(normalizedAlbum: norm("Tribute One"), artists: ["Various Artists"]) == true, "")
+        check("an album not in the library has no answer", b.decision(normalizedAlbum: norm("Elsewhere"), artists: ["Artist A"]) == nil, "")
+        let withChoice = book(music: music, choices: [norm("Tribute One"): .never, norm("Elsewhere"): .always])
+        check("the person's Never beats Apple Music", withChoice.decision(normalizedAlbum: norm("Tribute One"), artists: ["Artist A"]) == false, "")
+        check("the person's Always applies with no library album", withChoice.decision(normalizedAlbum: norm("Elsewhere"), artists: ["Artist A"]) == true, "")
+        check("the automatic source names Apple Music", b.automaticSource(normalizedAlbum: norm("Songs"), artists: ["Artist D"]) == .appleMusic(false), "")
+        check("the automatic source falls back to the plays", b.automaticSource(normalizedAlbum: norm("Elsewhere"), artists: ["Artist A"]) == .plays, "")
+
+        typealias P = (artist: String, album: String, plays: Int)
+        let plays: [P] = [
+            ("Artist A", "Tribute One", 5),
+            ("Artist D", "Songs", 9), ("Artist E", "Songs", 2),
+            ("Artist G", "Mixtape", 3), ("Artist H", "Mixtape", 2), ("Artist I", "Mixtape", 1),
+            ("Artist F", "Covers", 4), ("Artist F feat. Artist J", "Covers", 1), ("Artist K", "Covers", 1), ("Artist L", "Covers", 1),
+            ("Artist M", "Duets", 4), ("Artist M & Artist N", "Duets", 2),
+        ]
+        let empty = TextNormalization.detectAlbumMerges(counted: plays, book: book())
+        check("with nothing known the plays rule is unchanged",
+              empty == [norm("Mixtape"): .compilation, norm("Covers"): .compilation, norm("Duets"): .primaryArtist(artist: "Artist M")], "\(empty)")
+        let merged = TextNormalization.detectAlbumMerges(counted: plays, book: b)
+        check("an Apple Music compilation merges even with one artist played", merged[norm("Tribute One")] == .compilation, "\(merged)")
+        check("same-name albums Apple Music keeps apart stay apart", merged[norm("Songs")] == nil, "\(merged)")
+        check("Apple Music's no stops a plays-only compilation", merged[norm("Covers")] == nil, "\(merged)")
+        check("albums not in the library still use the plays", merged[norm("Mixtape")] == .compilation && merged[norm("Duets")] == .primaryArtist(artist: "Artist M"), "\(merged)")
+        let chosen = TextNormalization.detectAlbumMerges(counted: plays, book: book(music: music, choices: [norm("Mixtape"): .never, norm("Duets"): .never, norm("Songs"): .always]))
+        check("Never stops a compilation but keeps a guest merge", chosen[norm("Mixtape")] == nil && chosen[norm("Duets")] == .primaryArtist(artist: "Artist M"), "\(chosen)")
+        check("Always merges an album Apple Music keeps apart", chosen[norm("Songs")] == .compilation, "\(chosen)")
+        let fromPairs = TextNormalization.detectAlbumMerges([("Artist A", "Tribute One (Deluxe Edition)")], book: b)
+        check("the plain list form uses the book and edition names", fromPairs[norm("Tribute One")] == .compilation, "\(fromPairs)")
+    }
+
+    @MainActor
+    private static func saving(_ check: (String, Bool, String) -> Void) async throws {
+        let container = try ModelContainer(for: Schema(AppSchema.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let old = Compilations.useForTesting(CompilationBook())
+        defer { Compilations.useForTesting(old) }
+        var heard = 0
+        let watch = NotificationCenter.historyOrNamesChanged.sink { note in if note.name == .compilationsDidChange { heard += 1 } }
+        defer { watch.cancel() }
+
+        try Compilations.setChoice(.always, album: "Album One (Deluxe Edition)", container: container)
+        try Compilations.setChoice(.never, album: "Album Two", container: container)
+        let key1 = Compilations.key(album: "Album One")
+        check("a choice is saved under the plain album name", Compilations.current.choices[key1] == .always, "\(Compilations.current.choices)")
+        check("screens are told, through the names-changed publisher", heard == 2, "\(heard)")
+        try Compilations.setChoice(.never, album: "Album One", container: container)
+        let rows = try ModelContext(container).fetch(FetchDescriptor<CompilationChoice>())
+        check("changing a choice keeps one row", rows.count == 2 && Compilations.current.choices[key1] == .never, "\(rows.count)")
+        try Compilations.setChoice(nil, album: "Album One", container: container)
+        let remaining = try ModelContext(container).fetch(FetchDescriptor<CompilationChoice>()).count
+        check("Automatic removes the row", Compilations.current.choices[key1] == nil && remaining == 1, "\(remaining)")
+
+        let context = ModelContext(container)
+        let records = [NativeBackupFormat.CompilationChoiceRecord(album: "Album Three", verdict: "always"),
+                       NativeBackupFormat.CompilationChoiceRecord(album: "Album Three (Remastered)", verdict: "never"),
+                       NativeBackupFormat.CompilationChoiceRecord(album: "Album Four", verdict: "bogus")]
+        try NativeBackupEngine.restoreCompilationChoices(nil, context: context)
+        let kept = try context.fetch(FetchDescriptor<CompilationChoice>()).count
+        check("an archive without choices leaves them alone", kept == 1, "\(kept)")
+        try NativeBackupEngine.restoreCompilationChoices(records, context: context)
+        NativeBackupEngine.reloadCompilationChoices(context: context)
+        let restored = Compilations.current.choices
+        check("a restore replaces the choices, one per album, skipping unreadable ones",
+              restored == [Compilations.key(album: "Album Three"): .always], "\(restored)")
+    }
+
+    /// Album turnover counts a compilation as one album under "Various Artists".
+    @MainActor
+    private static func turnover(_ check: (String, Bool, String) -> Void) async {
+        let norm = TextNormalization.normalizeAlbumName
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        var plays: [ScrobbleSnapshot] = []
+        func play(_ artist: String, _ album: String, _ track: String) {
+            plays.append(ScrobbleSnapshot(artistName: artist, albumName: album, trackName: track, imageURL: nil, playedAt: start.addingTimeInterval(Double(plays.count) * 3_600)))
+        }
+        // Two listen-throughs of a three-artist compilation, an album of one artist's own, and an Apple Music compilation played by one.
+        for _ in 0..<2 { play("Artist G", "Mixtape", "Song G"); play("Artist H", "Mixtape", "Song H"); play("Artist I", "Mixtape (Deluxe Edition)", "Song I") }
+        play("Artist A", "Album X", "Song 1"); play("Artist A", "Album X", "Song 2")
+        play("Artist A", "Tribute One", "Song 3")
+        // Two soundtracks whose names are close but which are different albums.
+        for artist in ["Artist J", "Artist K", "Artist N"] { play(artist, "Film One (Music From The Motion Picture)", "Song J") }
+        for artist in ["Artist L", "Artist M", "Artist O"] { play(artist, "Film Two (Music From The Motion Picture)", "Song L") }
+        let music = [norm("Tribute One"): [CompilationMusicAlbum(album: "Tribute One", albumArtist: "Various Artists",
+                                                                  artistKeys: Set(["artist a", "artist b", "various artists"]), isCompilation: true)]]
+        let b = book(music: music)
+        let va = TextNormalization.variousArtistsLabel
+
+        let filed = AlbumTurnoverEngine.filedByArtist(plays, book: b)
+        check("a compilation's plays are filed under Various Artists", filed[va]?.count == 13, "\(filed.mapValues(\.count))")
+        check("an artist's own album stays with the artist, and contributors keep nothing of the compilation",
+              filed["Artist A"]?.count == 2 && filed["Artist G"] == nil && filed["Artist H"] == nil, "\(filed.mapValues(\.count))")
+        let groups = AlbumTurnoverEngine.filedGroups(plays, book: b)
+        let mixtape = groups.first { norm($0.displayName) == norm("Mixtape") }
+        check("the compilation is one group, edition names together, under Various Artists",
+              mixtape?.artist == va && mixtape?.scrobbles.count == 6 && groups.count == 5, "\(groups.map { ($0.artist, $0.displayName, $0.scrobbles.count) })")
+        check("compilations with close names stay two albums", groups.filter { $0.displayName.hasPrefix("Film") }.map(\.scrobbles.count) == [3, 3], "")
+        let request = mixtape.flatMap { AlbumTurnoverEngine.tracklistRequest(group: $0, resolution: nil) }
+        check("its tracklist is asked for under Various Artists", request?.artist == va && request?.album == "Mixtape", "\(String(describing: request))")
+        let cycles = AlbumTurnoverEngine.computeCycles(scrobbles: mixtape?.scrobbles ?? [], canonicalTitles: ["Song G", "Song H", "Song I"])
+        check("a listen-through counts every artist's track", cycles.cycleDurationsDays.count == 2 && cycles.inProgressHeard == 0, "\(cycles.cycleDurationsDays)")
+
+        let never = book(music: music, choices: [norm("Mixtape"): .never])
+        let split = AlbumTurnoverEngine.filedGroups(plays, book: never)
+        check("Never files the plays under each artist again", !split.contains { $0.artist == va && norm($0.displayName) == norm("Mixtape") }
+              && split.filter { norm($0.displayName) == norm("Mixtape") }.count == 3, "\(split.map { ($0.artist, $0.displayName) })")
+
+        let old = Compilations.useForTesting(b)
+        defer { Compilations.useForTesting(old) }
+        let hidden = await AlbumTurnoverEngine.buildCandidates(scrobbles: plays, includeCompilations: false)
+        let shown = await AlbumTurnoverEngine.buildCandidates(scrobbles: plays, includeCompilations: true)
+        check("the turnover list leaves compilations out unless asked, and never lists a contributor's share",
+              hidden.map(\.displayName) == ["Album X"] && Set(shown.map(\.artist)) == [va, "Artist A"] && shown.count == 2,
+              "\(hidden.map(\.displayName)) \(shown.map { ($0.artist, $0.displayName) })")
+        let all = await AlbumTurnoverEngine.buildAllGroups(scrobbles: plays)
+        check("every group for the Overview count is filed the same way", all.count == 5 && all.filter { $0.artist == va }.count == 4, "\(all.map { ($0.artist, $0.displayName) })")
+
+        let page = AlbumTurnoverEngine.compilationGroups(album: "Mixtape", in: plays)
+        check("the album page builds the same group from the album's plays",
+              AlbumTurnoverEngine.findAlbumGroup(page, album: "Mixtape")?.scrobbles.count == mixtape?.scrobbles.count, "\(page.map { ($0.displayName, $0.scrobbles.count) })")
+        check("the page knows a contributor's album is a compilation",
+              AlbumTurnoverEngine.isCompilation(album: "Mixtape (Deluxe Edition)", in: plays) && !AlbumTurnoverEngine.isCompilation(album: "Album X", in: plays), "")
+
+        let names = AlbumTrackRows.playedNames(from: plays, artist: va, album: "Mixtape")
+        check("the track table knows each compilation track's own artist",
+              names[TextNormalization.normalizeTrackTitleFolded("Song H")]?.artist == "Artist H" && names.count == 3, "\(names)")
+    }
+
+    /// "Fix album match…" on a compilation saves on a row of its own, which backups keep under Various Artists.
+    @MainActor
+    private static func matchDecisions(_ check: (String, Bool, String) -> Void) throws {
+        let container = try ModelContainer(for: Schema(AppSchema.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = ModelContext(container)
+        let va = TextNormalization.variousArtistsLabel
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let plays = ["Artist G", "Artist H", "Artist I"].enumerated().map { index, artist in
+            ScrobbleSnapshot(artistName: artist, albumName: "Mixtape", trackName: "Song \(index)", imageURL: nil, playedAt: start.addingTimeInterval(Double(index) * 60))
+        }
+        let group = AlbumTurnoverEngine.buildAlbumGroups(from: plays, filedUnder: va)[0]
+        check("a compilation has no decision to begin with", AlbumTurnoverEngine.storedResolution(context: context, group: group) == nil, "")
+        try AlbumMatchFixEngine.applyManual(context: context, group: group, tracks: ["Song 0", "Song 1", "Song 2", "Song 3"])
+        let rows = try context.fetch(FetchDescriptor<Album>())
+        let artistRows = try context.fetchCount(FetchDescriptor<Artist>())
+        check("the decision makes one row for the compilation, with no artist row",
+              rows.count == 1 && rows[0].isCompilationRow && artistRows == 0, "\(rows.map(\.identityKey))")
+        if case .manual(let tracks)? = AlbumTurnoverEngine.storedResolution(context: context, group: group) {
+            check("and it is read back for the compilation", tracks.count == 4, "\(tracks)")
+        } else { check("and it is read back for the compilation", false, "") }
+        check("the turnover snapshot reads it too", AlbumTurnoverEngine.loadSnapshot(context: context).resolution(for: group) != nil, "")
+        try AlbumMatchFixEngine.applyObserved(context: context, group: group)
+        let stillOne = try context.fetch(FetchDescriptor<Album>()).count
+        check("a second decision reuses the row", stillOne == 1, "\(stillOne)")
+
+        let archive = try NativeBackupEngine.makeArchive(context: context)
+        check("a backup names Various Artists as its artist", archive.albums.map(\.artist) == [va], "\(archive.albums.map(\.artist))")
+        let other = try ModelContainer(for: Schema(AppSchema.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let otherContext = ModelContext(other)
+        try NativeBackupEngine.restore(archive, context: otherContext)
+        let restored = try otherContext.fetch(FetchDescriptor<Album>())
+        let restoredArtists = try otherContext.fetchCount(FetchDescriptor<Artist>())
+        check("a restore brings it back as the compilation's row, still with no artist row",
+              restored.count == 1 && restored[0].isCompilationRow && restoredArtists == 0
+                && AlbumTurnoverEngine.storedResolution(context: otherContext, group: group) != nil, "\(restored.map(\.identityKey)) artists=\(restoredArtists)")
+        try AlbumMatchFixEngine.resetToAutomatic(context: context, group: group)
+        check("Reset to automatic clears it", AlbumTurnoverEngine.storedResolution(context: context, group: group) == nil, "")
+    }
+
+    /// The real-data view: every compilation on the store copy, from the saved Apple Music read beside it.
+    @MainActor
+    /// The Various Artists page's figures and the artist page's "Appears on" split, on made-up plays.
+    private static func variousArtists(_ check: (String, Bool, String) -> Void) {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        var plays: [ScrobbleSnapshot] = []
+        func play(_ artist: String, _ album: String, _ hoursIn: Double) {
+            plays.append(ScrobbleSnapshot(artistName: artist, albumName: album, trackName: "Song \(plays.count)", imageURL: nil, playedAt: start.addingTimeInterval(hoursIn * 3_600)))
+        }
+        for _ in 0..<3 { play("Artist A", "Mixtape (Deluxe)", 1) }
+        play("Artist B", "Mixtape", 2)
+        play("Artist B", "Mixtape", 2)
+        play("Artist C", "Mixtape", 3)
+        play("Artist A", "Album X", 4)
+        play("Artist D", "Tribute One", 5)
+        play("Artist E", "Tribute One", 500)  // outside the period below
+        let range = DateRange(from: start, to: start.addingTimeInterval(100 * 3_600))
+        let comps: Set<String> = ["mixtape", "tribute one"]
+        let summary = VariousArtistsEngine.summary(plays: plays, range: range, compilations: comps)
+        check("the page counts only compilation plays in the period", summary.plays == 7, "\(summary.plays)")
+        check("contributors are ranked by plays, then name", summary.contributors.map(\.name) == ["Artist A", "Artist B", "Artist C", "Artist D"]
+              && summary.contributors.map(\.plays) == [3, 2, 1, 1], "\(summary.contributors)")
+        check("each compilation lists its own artists (edition names together)", summary.artistsByAlbum["mixtape"]?.map(\.plays) == [3, 2, 1]
+              && summary.artistsByAlbum["tribute one"]?.map(\.name) == ["Artist D"], "\(summary.artistsByAlbum)")
+        check("per-compilation artists add up to the page's plays", summary.artistsByAlbum.values.flatMap { $0 }.reduce(0) { $0 + $1.plays } == summary.plays, "")
+        check("no compilations, no figures", VariousArtistsEngine.summary(plays: plays, range: range, compilations: []).plays == 0, "")
+
+        func entry(_ rank: Int, _ name: String) -> TopChartEntry {
+            TopChartEntry(rank: rank, name: name, artist: "Artist A", album: nil, playcount: 10 - rank, timeListenedSeconds: nil, imageURL: nil,
+                          hasCompareRange: false, previousRank: nil, peakRank: rank, lastPlayedAt: start, loved: false, releaseDateResolution: .unknown)
+        }
+        let rows = [entry(1, "Album X"), entry(2, "Mixtape (Deluxe)"), entry(3, "Album Y"), entry(4, "Tribute One")]
+        let split = VariousArtistsEngine.splitAppearsOn(rows, compilations: comps)
+        check("an artist's compilations move to Appears on, in order", split.own.map(\.name) == ["Album X", "Album Y"]
+              && split.appearsOn.map(\.name) == ["Mixtape (Deluxe)", "Tribute One"], "\(split.own.map(\.name)) \(split.appearsOn.map(\.name))")
+        let ownRanks = VariousArtistsEngine.positions(split.own)
+        check("each list is numbered from 1 without gaps", split.own.map { ownRanks[$0.id] ?? 0 } == [1, 2]
+              && VariousArtistsEngine.positions(split.appearsOn).values.sorted() == [1, 2], "")
+        check("with no compilations nothing moves", VariousArtistsEngine.splitAppearsOn(rows, compilations: []).own.count == 4, "")
+    }
+
+    /// Query's album rows: a compilation is one row under Various Artists, and the fields that need an artist ask its artists.
+    private static func queryRows(_ check: (String, Bool, String) -> Void) {
+        let va = TextNormalization.variousArtistsLabel
+        let asOf = Date(timeIntervalSince1970: 1_700_100_000)
+        var plays: [ScrobbleSnapshot] = []
+        func play(_ artist: String, _ album: String, _ track: String) {
+            plays.append(ScrobbleSnapshot(artistName: artist, albumName: album, trackName: track, imageURL: nil, playedAt: asOf.addingTimeInterval(-Double(1_000 - plays.count) * 600)))
+        }
+        for _ in 0..<3 { play("Artist A", "Mixtape", "Song A") }
+        for _ in 0..<2 { play("Artist B", "Mixtape", "Song B") }
+        play("Artist C", "mixtape", "Song C")
+        play("Artist A", "Album X", "Song X")
+        play("Artist D", "Album Y", "Song Y")
+        let index = QueryCompilationIndex.build(plays, book: CompilationBook())
+        check("the index names the compilation and its artists, most played first", index.names == ["Mixtape", "mixtape"]
+              && index.rowName["mixtape"] == "Mixtape" && index.artists["Mixtape"] == ["Artist A", "Artist B", "Artist C"], "\(index)")
+
+        var releases = ReleaseDateEngine.Snapshot()
+        let info = ReleaseDateEngine.Snapshot.AlbumInfo(artistKey: TextNormalization.artistIdentityKey("Artist B"), override: nil, detected: "2001", resolved: true)
+        releases.albumsByIdentityKey[TextNormalization.albumIdentityKey(artist: "Artist B", album: "Mixtape")] = info
+        releases.albumsByNormalizedTitle["mixtape", default: []].append(info)
+        var snaps = QuerySnapshots()
+        snaps.releaseDates = releases
+
+        func evaluate(_ spec: QuerySpec) -> QueryResult? {
+            guard let validated = try? spec.validate(against: .standard) else { return nil }
+            let run = QueryRun(target: spec.target, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: snaps)
+            return QueryEngine.evaluate(validated, run: run)
+        }
+        // The index is cached by the plays and the book's version; these plays are made up, so the run builds its own.
+        var albums = QuerySpec(target: .album)
+        albums.sorts = [QuerySort(key: .field(QueryFieldRef("plays")), direction: .descending)]
+        let rows = evaluate(albums)?.rows.map { "\($0.entity.artist)|\($0.entity.name)" } ?? []
+        check("a compilation is one album row under Various Artists, the rest stay their artist's", rows == ["\(va)|Mixtape", "Artist A|Album X", "Artist D|Album Y"], "\(rows)")
+
+        let run = QueryRun(target: .album, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: snaps)
+        let mixtape = run.universe.entities.first { $0.name == "Mixtape" }
+        check("its plays are every artist's, every spelling together", mixtape.flatMap { run.universe.aggregates[$0.id]?.plays } == 6
+              && run.universe.entities.filter { $0.name.lowercased() == "mixtape" }.count == 1, "")
+        if let mixtape, let year = try? QueryFieldRegistry.standard.resolve(QueryFieldRef("releaseYear"), target: .album) {
+            let cell = run.cells(for: year, entities: [mixtape])[mixtape.id]
+            check("its release year comes from one of its artists' copies", cell == .value(.number(2001)), "\(String(describing: cell))")
+        } else {
+            check("its release year comes from one of its artists' copies", false, "no row or field")
+        }
+        check("fields that need an artist ask its artists, most played first", mixtape.map(run.lookupArtists) == ["Artist A", "Artist B", "Artist C"], "")
+
+        var byArtist = QuerySpec(target: .album)
+        byArtist.groups = [[QueryCondition("artist", .textIs, [.text(va)])]]
+        check("“Artist is Various Artists” finds it", evaluate(byArtist)?.rows.map(\.entity.name) == ["Mixtape"], "")
+        byArtist.groups = [[QueryCondition("artist", .textIs, [.text("Artist A")])]]
+        check("a contributor's name finds only the contributor's own albums", evaluate(byArtist)?.rows.map(\.entity.name) == ["Album X"], "")
+
+        let trackRun = QueryRun(target: .track, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: snaps)
+        let songB = trackRun.universe.entities.first { $0.name == "Song B" }
+        check("tracks keep their own artists", songB?.artist == "Artist B", "")
+        if let songB, let albumPlays = try? QueryFieldRegistry.standard.resolve(QueryFieldRef("albumPlays"), target: .track) {
+            let cell = trackRun.cells(for: albumPlays, entities: [songB])[songB.id]
+            check("a track's Album's plays counts the whole compilation", cell == .value(.number(6)), "\(String(describing: cell))")
+        }
+        let groups = TurnoverGroupCache().groups(for: plays, compilations: index.names)
+        check("turnover fields find the compilation's group under Various Artists", groups[va]?.first?.scrobbles.count == 6 && groups["Artist B"] == nil, "\(groups.mapValues { $0.map(\.displayName) })")
+
+        let playRun = QueryRun(target: .scrobble, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: snaps)
+        let firstPlay = playRun.universe.entities.last { $0.artist == "Artist B" }
+        check("a play's album is the compilation's row", firstPlay.flatMap { playRun.itemID(.album, ofPlay: $0.id) }?.artist == va, "")
+    }
+
+    @MainActor private static func dump(container: ModelContainer) async {
+        await Compilations.refreshMusic()
+        let book = Compilations.current
+        print("COMPILATION_DUMP music albums=\(book.music.values.reduce(0) { $0 + $1.count }) compilations=\(book.music.values.flatMap { $0 }.filter(\.isCompilation).count) choices=\(book.choices.count)")
+        guard let plays = try? await ScrobbleHistoryCache.shared.canonicalSnapshots(container: container) else { print("no plays"); return }
+        var counted: [String: Int] = [:]
+        for play in plays where !play.albumName.isEmpty { counted["\(play.artistName)\u{1F}\(play.albumName)", default: 0] += 1 }
+        let triples = counted.map { key, n -> (artist: String, album: String, plays: Int) in
+            let parts = key.split(separator: "\u{1F}", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            return (parts[0], parts[1], n)
+        }
+        let now = TextNormalization.detectAlbumMerges(counted: triples, book: book)
+        let before = TextNormalization.detectAlbumMerges(counted: triples, book: CompilationBook())
+        var byNorm: [String: (plays: Int, artists: Set<String>)] = [:]
+        for t in triples {
+            let n = TextNormalization.normalizeAlbumName(t.album)
+            byNorm[n, default: (0, [])].plays += t.plays
+            byNorm[n, default: (0, [])].artists.insert(t.artist)
+        }
+        func list(_ merges: [String: TextNormalization.AlbumMergeDecision]) -> [String] { merges.filter { $0.value == .compilation }.map(\.key).sorted() }
+        let nowList = list(now), beforeList = list(before)
+        print("COMPILATIONS now=\(nowList.count) plays=\(nowList.reduce(0) { $0 + (byNorm[$1]?.plays ?? 0) }) before=\(beforeList.count) plays=\(beforeList.reduce(0) { $0 + (byNorm[$1]?.plays ?? 0) })")
+        for n in nowList.sorted(by: { (byNorm[$0]?.plays ?? 0) > (byNorm[$1]?.plays ?? 0) }) {
+            let tag = beforeList.contains(n) ? "" : " NEW"
+            print("  COMP\t\(n)\t\(byNorm[n]?.plays ?? 0)\t\(byNorm[n]?.artists.count ?? 0)\(tag)")
+        }
+        for n in beforeList where !nowList.contains(n) { print("  DROPPED\t\(n)\t\(byNorm[n]?.plays ?? 0)") }
+        print("TOTAL plays=\(plays.count) withAlbum=\(triples.reduce(0) { $0 + $1.plays })")
+
+        // Album turnover: every play with an album lands in exactly one group, each compilation is one group under Various Artists,
+        // no artist keeps a share of one, and the album page builds the same group from the album's plays alone.
+        let va = TextNormalization.variousArtistsLabel
+        let groups = AlbumTurnoverEngine.filedGroups(plays, book: book)
+        let vaGroups = groups.filter { $0.artist == va }
+        let leftovers = groups.filter { $0.artist != va && nowList.contains(TextNormalization.normalizeAlbumName($0.displayName)) }
+        var pageMismatches = 0
+        for group in vaGroups {
+            let page = AlbumTurnoverEngine.compilationGroups(album: group.displayName, in: plays)
+            if AlbumTurnoverEngine.findAlbumGroup(page, album: group.displayName)?.scrobbles.count != group.scrobbles.count {
+                pageMismatches += 1
+                print("  PAGE_MISMATCH\t\(group.displayName)\t\(group.scrobbles.count)")
+            }
+        }
+        let unfiledPlays = AlbumTurnoverEngine.buildGroupsByArtist(scrobbles: plays).values.reduce(0) { $0 + $1.reduce(0) { $0 + $1.scrobbles.count } }
+        print("TURNOVER groups=\(groups.count) groupedPlays=\(groups.reduce(0) { $0 + $1.scrobbles.count }) unfiledGroupedPlays=\(unfiledPlays) vaGroups=\(vaGroups.count) vaPlays=\(vaGroups.reduce(0) { $0 + $1.scrobbles.count }) contributorLeftovers=\(leftovers.count) pageMismatches=\(pageMismatches)")
+        for group in vaGroups.sorted(by: { $0.scrobbles.count > $1.scrobbles.count }) {
+            print("  VA\t\(group.displayName)\t\(group.scrobbles.count)\t\(Set(group.scrobbles.map(\.artistName)).count)")
+            let names = Set(group.variants.map(TextNormalization.normalizeAlbumName))
+            if names.count > 1 { print("    NAMES\t\(names.sorted().joined(separator: " | "))") }
+        }
+
+        // The Various Artists page (all time) against Top Charts' rows, and every contributor's "Appears on" against the page.
+        let allTime = DateRange(from: .distantPast, to: Date())
+        let context = ModelContext(container)
+        guard let ranked = try? await TopChartsEngine.fetchRankings(container: container, durationContext: context, entity: .album, range: allTime,
+                                                                    limit: Int.max, includePeak: false),
+              let display = try? await ScrobbleHistoryCache.shared.displaySnapshots(container: container),
+              let library = try? await LibraryCompilations.shared.names(container: container) else { print("VAPAGE failed to load"); return }
+        let vaRows = ranked.filter { TextNormalization.isCompilationArtist($0.artist ?? "") }
+        let pageNames = Set(vaRows.map { TextNormalization.normalizeAlbumName($0.name) })
+        let summary = VariousArtistsEngine.summary(plays: display, range: allTime, compilations: pageNames)
+        var rowMismatches = 0
+        for row in vaRows {
+            let mine = summary.artistsByAlbum[TextNormalization.normalizeAlbumName(row.name)]?.reduce(0) { $0 + $1.plays } ?? 0
+            if mine != row.playcount { rowMismatches += 1; print("  VAPAGE_ROW_MISMATCH\t\(row.name)\t\(row.playcount)\t\(mine)") }
+        }
+        print("VAPAGE rows=\(vaRows.count) chartPlays=\(vaRows.reduce(0) { $0 + $1.playcount }) pagePlays=\(summary.plays) artists=\(summary.contributors.count) rowMismatches=\(rowMismatches) libraryCompilations=\(library.count) sameAsPage=\(library == pageNames)")
+        var appearsMismatches = 0, leftInOwn = 0, appearsRows = 0
+        for contributor in summary.contributors {
+            guard let rows = try? await TopChartsEngine.fetchScopedRankings(container: container, durationContext: context, entity: .album, artist: contributor.name,
+                                                                           range: allTime, compareRange: nil, metric: .scrobbles) else { continue }
+            let split = VariousArtistsEngine.splitAppearsOn(rows, compilations: library)
+            appearsRows += split.appearsOn.count
+            leftInOwn += split.own.filter { library.contains(TextNormalization.normalizeAlbumName($0.name)) }.count
+            let shown = split.appearsOn.reduce(0) { $0 + $1.playcount }
+            if shown != contributor.plays {
+                appearsMismatches += 1
+                print("  APPEARS_MISMATCH\t\(contributor.name)\t\(contributor.plays)\t\(shown)")
+            }
+        }
+        // Query's album rows (all time, the plays Query reads) against the Top Charts rows above.
+        if let canonical = try? await ScrobbleHistoryCache.shared.canonicalSnapshots(container: container) {
+            let run = QueryRun(target: .album, asOf: Date(), scrobbles: canonical, allTimeScrobbles: canonical, snapshots: .empty)
+            let aggregates = run.universe.aggregates
+            var vaByNorm: [String: Int] = [:]
+            var contributorRows = 0
+            for (id, aggregate) in aggregates {
+                let norm = TextNormalization.normalizeAlbumName(id.name)
+                if TextNormalization.isCompilationArtist(id.artist) { vaByNorm[norm, default: 0] += aggregate.plays }
+                else if library.contains(norm) { contributorRows += 1 }
+            }
+            var queryMismatches = 0
+            for row in vaRows where vaByNorm[TextNormalization.normalizeAlbumName(row.name)] != row.playcount {
+                queryMismatches += 1
+                print("  QUERY_MISMATCH\t\(row.name)\t\(row.playcount)\t\(vaByNorm[TextNormalization.normalizeAlbumName(row.name)] ?? 0)")
+            }
+            let vaRowsByNorm = Dictionary(grouping: aggregates.keys.filter { TextNormalization.isCompilationArtist($0.artist) }) { TextNormalization.normalizeAlbumName($0.name) }
+            print("QUERY oneRowPerCompilation=\(vaRowsByNorm.values.allSatisfy { $0.count == 1 }) albumRows=\(aggregates.count) vaRows=\(aggregates.keys.filter { TextNormalization.isCompilationArtist($0.artist) }.count) vaAlbums=\(vaByNorm.count) vaPlays=\(vaByNorm.values.reduce(0, +)) totalPlays=\(aggregates.values.reduce(0) { $0 + $1.plays }) contributorRowsLeft=\(contributorRows) mismatches=\(queryMismatches)")
+        }
+        print("APPEARSON artists=\(summary.contributors.count) rows=\(appearsRows) mismatches=\(appearsMismatches) compilationsLeftInOwn=\(leftInOwn)")
+    }
+}
+#endif

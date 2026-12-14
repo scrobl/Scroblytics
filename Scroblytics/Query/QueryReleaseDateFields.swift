@@ -13,7 +13,11 @@ extension QueryFieldRegistry {
         return Dictionary(uniqueKeysWithValues: entities.map { entity in
             switch entity.target {
             case .album:
-                return (entity.id, snapshot.albumResolution(artist: entity.artist, album: entity.name))
+                // A compilation's row asks each of its artists' album, most played first: the first date found, else still pending
+                // while any is, else unknown.
+                let answers = run.lookupArtists(entity).map { snapshot.albumResolution(artist: $0, album: entity.name) }
+                if let dated = answers.first(where: { $0.date != nil }) { return (entity.id, dated) }
+                return (entity.id, answers.contains(.pending) ? .pending : (answers.first ?? .pending))
             case .track:
                 let primary = ReleaseDateEngine.primaryAlbum(scrobbles: byEntity[entity.id] ?? [])
                 return (entity.id, snapshot.trackResolution(artist: entity.artist, track: entity.name, primaryAlbum: primary))

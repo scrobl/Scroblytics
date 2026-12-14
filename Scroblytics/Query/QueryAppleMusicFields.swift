@@ -11,10 +11,10 @@ extension QueryFieldRegistry {
         return run.memoized("appleMusicIndex") { AppleMusicDetailsIndexCache.index(for: file, scrobbles: run.allTimeScrobbles) }
     }
 
-    private static func musicRows(_ index: AppleMusicDetailsIndex, _ entity: QueryEntity) -> [AppleMusicDetailRow] {
+    private static func musicRows(_ index: AppleMusicDetailsIndex, _ entity: QueryEntity, _ run: QueryRun) -> [AppleMusicDetailRow] {
         switch entity.target {
         case .track: index.rows(artist: entity.artist, track: entity.name)
-        case .album: index.rows(artist: entity.artist, album: entity.name)
+        case .album: run.lookupArtists(entity).flatMap { index.rows(artist: $0, album: entity.name) }
         case .artist: index.rows(artist: entity.name)
         case .scrobble, .session: []
         }
@@ -54,7 +54,7 @@ extension QueryFieldRegistry {
         ) { run, _, entities in
             guard let index = musicIndex(run) else { return Dictionary(uniqueKeysWithValues: entities.map { ($0.id, QueryCell.missing) }) }
             return Dictionary(uniqueKeysWithValues: entities.map { entity in
-                guard let added = AppleMusicDetailsIndex.earliestAdded(musicRows(index, entity)) else { return (entity.id, QueryCell.missing) }
+                guard let added = AppleMusicDetailsIndex.earliestAdded(musicRows(index, entity, run)) else { return (entity.id, QueryCell.missing) }
                 return (entity.id, QueryCell.value(.date(added)))
             })
         },
@@ -65,7 +65,7 @@ extension QueryFieldRegistry {
         ) { run, _, entities in
             guard let index = musicIndex(run) else { return Dictionary(uniqueKeysWithValues: entities.map { ($0.id, QueryCell.missing) }) }
             return Dictionary(uniqueKeysWithValues: entities.map { entity in
-                guard let genre = AppleMusicDetailsIndex.commonGenre(musicRows(index, entity)) else { return (entity.id, QueryCell.missing) }
+                guard let genre = AppleMusicDetailsIndex.commonGenre(musicRows(index, entity, run)) else { return (entity.id, QueryCell.missing) }
                 return (entity.id, QueryCell.value(.text(genre)))
             })
         },

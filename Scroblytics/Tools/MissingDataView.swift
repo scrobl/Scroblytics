@@ -467,7 +467,9 @@ struct MissingDataView: View {
     /// `MissingDataField`'s `albumMatch` entry), so by construction this should always find one — but
     /// stay silent rather than crash if scrobbles changed underneath it since the list was built.
     private func openAlbumMatchFix(for row: MissingDataRow) {
-        let byArtist = turnoverGroupCache.groups(for: scrobbles ?? [], separating: AlbumTurnoverEngine.separateEditionKeys(context: modelContext))
+        let plays = scrobbles ?? []
+        let byArtist = turnoverGroupCache.groups(for: plays, separating: AlbumTurnoverEngine.separateEditionKeys(context: modelContext),
+                                                 compilations: QueryCompilationIndex.index(for: plays).names)
         guard let groups = byArtist[row.artist], let group = AlbumTurnoverEngine.findAlbumGroup(groups, album: row.name) else { return }
         let client = LastfmCredentialsStore.load().map { LastfmAPIClient(apiKey: $0.apiKey, username: $0.username) }
         albumMatchFixContext = AlbumMatchFixContext(group: group, album: row.name, client: client)

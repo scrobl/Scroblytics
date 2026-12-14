@@ -186,7 +186,8 @@ final class StaleRecordReviewModel {
 
         let albums = try context.fetch(FetchDescriptor<Album>())
         let liveAlbums = albums.filter { backing.albumPlays[$0.identityKey] != nil }
-        for album in albums where backing.albumPlays[album.identityKey] == nil {
+        // A compilation's own row is never credited with plays (they are credited to its artists), so it is never stale.
+        for album in albums where backing.albumPlays[album.identityKey] == nil && !album.isCompilationRow {
             let holds = Self.holds(album)
             guard !holds.isEmpty else { unusedAlbums.append(album); continue }
             let artist = album.artist?.name ?? ""

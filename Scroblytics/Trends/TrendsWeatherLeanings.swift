@@ -102,13 +102,16 @@ enum TrendsLeaningsEngine {
     static func prepare(scrobbles: [ScrobbleSnapshot], range: DateRange, target: QueryTarget, calendar: Calendar = AppCalendars.listening) -> Prepared {
         var prepared = Prepared()
         var index: [QueryEntityID: Int] = [:]
+        // Albums are Query's rows, so a compilation is one row under "Various Artists" and its drill finds it.
+        let compilations = target == .album ? QueryCompilationIndex.index(for: scrobbles) : .empty
         for play in scrobbles where play.playedAt >= range.from && play.playedAt <= range.to {
             let entity: QueryEntityID
             switch target {
             case .artist: entity = QueryEntityID(target: .artist, artist: play.artistName, name: play.artistName)
             case .album:
                 guard !play.albumName.isEmpty else { continue }
-                entity = QueryEntityID(target: .album, artist: play.artistName, name: play.albumName)
+                let row = compilations.albumRow(artist: play.artistName, album: play.albumName)
+                entity = QueryEntityID(target: .album, artist: row.artist, name: row.name)
             case .track, .scrobble, .session: entity = QueryEntityID(target: .track, artist: play.artistName, name: play.trackName)
             }
             let item: Int

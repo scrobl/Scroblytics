@@ -375,6 +375,11 @@ private struct EntityContextMenuItems: View {
             Divider()
         }
 
+        if target.kind == .album, let album = target.album, !Compilations.key(album: album).isEmpty {
+            CompilationChoiceMenu(album: album, artist: target.artist, errorMessage: $errorMessage)
+            Divider()
+        }
+
         if target.kind == .artist, let artistMapRouter, !TextNormalization.isCompilationArtist(target.artist) {
             Button("Show in Artist Map") { artistMapRouter.show(artist: target.artist) }
                 .help("Draws the Artist Map from this artist: the artists in your library that Last.fm says are most similar")
@@ -690,5 +695,46 @@ extension View {
             extraActions: extraActions,
             affordance: affordance
         ))
+    }
+}
+
+/// Compilation › Automatic / Always / Never, for an album's right-click menu and its page. The choice covers every edition name of the
+/// album (`Compilations.key`) and is the person's to make; Automatic says where the automatic answer comes from.
+struct CompilationChoiceMenu: View {
+    let album: String
+    let artist: String
+    @Binding var errorMessage: String?
+    @Environment(\.modelContext) private var modelContext
+
+    /// "automatic", "always" or "never", for the picker.
+    private var selection: Binding<String> {
+        Binding(
+            get: { Compilations.current.choices[Compilations.key(album: album)]?.rawValue ?? "automatic" },
+            set: { value in
+                do {
+                    try Compilations.setChoice(CompilationChoiceVerdict(rawValue: value), album: album, container: modelContext.container)
+                } catch {
+                    errorMessage = "Couldn't save the compilation choice: \(error.localizedDescription)"
+                }
+            }
+        )
+    }
+
+    static func automaticLabel(_ source: CompilationBook.Source) -> String {
+        switch source {
+        case .appleMusic(true): return "Automatic (Apple Music: compilation)"
+        case .appleMusic(false): return "Automatic (Apple Music: not a compilation)"
+        case .plays: return "Automatic (from your plays)"
+        }
+    }
+
+    var body: some View {
+        let source = Compilations.current.automaticSource(normalizedAlbum: Compilations.key(album: album), artists: [artist])
+        Picker("Compilation", selection: selection) {
+            Text(Self.automaticLabel(source)).tag("automatic")
+            Text("Always a Compilation").tag(CompilationChoiceVerdict.always.rawValue)
+            Text("Never: File Under Each Artist").tag(CompilationChoiceVerdict.never.rawValue)
+        }
+        .pickerStyle(.menu)
     }
 }

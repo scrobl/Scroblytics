@@ -390,7 +390,7 @@ enum TextNormalization {
         options: [.caseInsensitive]
     )
 
-    private static func splitCollabCredits(_ artist: String) -> [String] {
+    static func splitCollabCredits(_ artist: String) -> [String] {
         let ns = artist as NSString
         var parts: [String] = []
         var lastEnd = 0
@@ -432,12 +432,15 @@ enum TextNormalization {
     /// stable iteration order, so an explicit tiebreak is needed); it only
     /// affects which of two exactly-tied contributors is treated as "primary",
     /// a rare, low-stakes edge case.
-    static func detectAlbumMerges(_ scrobbles: [(artist: String, album: String)]) -> [String: AlbumMergeDecision] {
-        detectAlbumMerges(counted: scrobbles.lazy.map { (artist: $0.artist, album: $0.album, plays: 1) })
+    ///
+    /// Whether a name is a compilation is decided by `CompilationBook` first (the person's choice, then Apple Music's album artist);
+    /// the plays only decide for albums neither of those knows. See `CompilationBook.decision`.
+    static func detectAlbumMerges(_ scrobbles: [(artist: String, album: String)], book: CompilationBook = Compilations.current) -> [String: AlbumMergeDecision] {
+        detectAlbumMerges(counted: scrobbles.lazy.map { (artist: $0.artist, album: $0.album, plays: 1) }, book: book)
     }
 
     /// The same, for plays already added up per artist and album.
-    static func detectAlbumMerges(counted: some Sequence<(artist: String, album: String, plays: Int)>) -> [String: AlbumMergeDecision] {
+    static func detectAlbumMerges(counted: some Sequence<(artist: String, album: String, plays: Int)>, book: CompilationBook = Compilations.current) -> [String: AlbumMergeDecision] {
         var byNormAlbum: [String: [String: Int]] = [:]
         for s in counted {
             guard !s.album.isEmpty else { continue }
@@ -448,6 +451,11 @@ enum TextNormalization {
 
         var result: [String: AlbumMergeDecision] = [:]
         for (norm, byArtist) in byNormAlbum {
+            let known = book.decision(normalizedAlbum: norm, artists: byArtist.keys)
+            if known == true {
+                result[norm] = .compilation
+                continue
+            }
             guard byArtist.count >= 2 else { continue }
             let sorted = byArtist.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
             let primaryArtist = sorted[0].key
@@ -456,7 +464,7 @@ enum TextNormalization {
             }
             if unrelated.isEmpty {
                 result[norm] = .primaryArtist(artist: primaryArtist)
-            } else if unrelated.count >= minCompilationUnrelatedArtists {
+            } else if unrelated.count >= minCompilationUnrelatedArtists, known == nil {
                 result[norm] = .compilation
             }
         }

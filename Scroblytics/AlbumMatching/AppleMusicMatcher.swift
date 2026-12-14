@@ -101,7 +101,7 @@ enum AppleMusicMatcher {
                         set cArtist to artist of c
                         set cName to name of c
                     end try
-                    if cName is not "" and my trimText(cArtist) is targetArtist then
+                    if cName is not "" and (targetArtist is "" or my trimText(cArtist) is targetArtist) then
                         set cTrackNum to 0
                         set cDiscNum to 0
                         set cDuration to 0
@@ -125,8 +125,18 @@ enum AppleMusicMatcher {
         end run
         """
 
-        let output = try await runAppleScript(script, arguments: [artist.trimmingCharacters(in: .whitespaces), album.trimmingCharacters(in: .whitespaces)])
-        let candidates = parseCandidates(output)
+        // A compilation's songs are each by their own artist, so for one filed under "Various Artists" any artist's song counts.
+        let targetArtist = TextNormalization.isCompilationArtist(artist) ? "" : artist.trimmingCharacters(in: .whitespaces)
+        let output = try await runAppleScript(script, arguments: [targetArtist, album.trimmingCharacters(in: .whitespaces)])
+        var candidates = parseCandidates(output)
+        if targetArtist.isEmpty {
+            // With no artist to go by, only songs on an album of that name: the search also finds songs merely titled like it.
+            let wanted = TextNormalization.normalizeAlbumName(album)
+            candidates = candidates.filter {
+                let name = TextNormalization.normalizeAlbumName($0.album)
+                return name == wanted || TextNormalization.albumNamesSimilar(name, wanted)
+            }
+        }
         return groupIntoEditions(candidates, targetAlbum: album, observedTitles: observedTitles, playedByAlbumName: playedByAlbumName)
     }
 

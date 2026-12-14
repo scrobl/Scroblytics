@@ -79,6 +79,28 @@ enum ConsistencyChecks {
                 check("the Climbing template selects exactly the Climb engine’s tracks", queryIDs == engineIDs, "only template: \(queryIDs.subtracting(engineIDs).count), only engine: \(engineIDs.subtracting(queryIDs).count)")
             }
 
+            // Compilations: Query's album rows, the Various Artists page and Top Charts count every compilation the same.
+            do {
+                let ranked = try await TopChartsEngine.fetchRankings(container: container, durationContext: context, entity: .album, range: all,
+                                                                     limit: Int.max, includePeak: false)
+                let chartRows = ranked.filter { TextNormalization.isCompilationArtist($0.artist ?? "") }
+                var chart: [String: Int] = [:]
+                for row in chartRows { chart[TextNormalization.normalizeAlbumName(row.name), default: 0] += row.playcount }
+                let run = QueryRun(target: .album, asOf: Date(), scrobbles: canonical, allTimeScrobbles: canonical)
+                var query: [String: Int] = [:]
+                var contributorRows = 0
+                let library = run.compilations.names
+                for (id, aggregate) in run.universe.aggregates {
+                    if TextNormalization.isCompilationArtist(id.artist) { query[TextNormalization.normalizeAlbumName(id.name), default: 0] += aggregate.plays }
+                    else if library.contains(id.name) { contributorRows += 1 }
+                }
+                print("COMPILATIONS chart=\(chart.count) query=\(query.count) plays=\(chart.values.reduce(0, +))/\(query.values.reduce(0, +))")
+                check("Query's Various Artists rows count each compilation as Top Charts does", chart == query, "only chart: \(Set(chart.keys).subtracting(query.keys).count), only query: \(Set(query.keys).subtracting(chart.keys).count)")
+                check("no artist keeps a Query album row for a compilation", contributorRows == 0, "\(contributorRows)")
+                let vaRows = run.universe.aggregates.keys.filter { TextNormalization.isCompilationArtist($0.artist) }.count
+                check("each compilation is one Query row, whatever its spellings", vaRows == query.count, "\(vaRows) rows for \(query.count) compilations")
+            }
+
             // Error text: every case reads as a sentence, never as a Swift enum dump.
             let samples: [Error] = [
                 LastfmAPIError.api(code: 10, message: "Invalid API key"), LastfmAPIError.api(code: 29, message: "Rate limit"),

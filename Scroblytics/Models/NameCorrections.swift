@@ -420,9 +420,10 @@ extension NameCorrectionBook {
 }
 
 extension NotificationCenter {
-    /// Fires when plays were added or the person's name corrections changed: what a screen that shows names reloads on.
-    static var historyOrNamesChanged: Publishers.Merge<NotificationCenter.Publisher, NotificationCenter.Publisher> {
-        NotificationCenter.default.publisher(for: .scrobbleSyncDidComplete).merge(with: NotificationCenter.default.publisher(for: .nameCorrectionsDidChange))
+    /// Fires when plays were added, the person's name corrections changed, or which albums are compilations changed: what a screen that
+    /// shows names reloads on.
+    static var historyOrNamesChanged: Publishers.MergeMany<NotificationCenter.Publisher> {
+        Publishers.MergeMany([.scrobbleSyncDidComplete, .nameCorrectionsDidChange, .compilationsDidChange].map { NotificationCenter.default.publisher(for: $0) })
     }
 }
 

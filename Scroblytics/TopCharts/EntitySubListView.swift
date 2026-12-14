@@ -112,6 +112,9 @@ struct EntitySubListView: View {
     @State private var ascendingOverride: Bool?
     @State private var isLoading = true
     @State private var errorMessage: String?
+    /// The compilations (normalized names) among this artist's albums: listed apart under "Appears on". Empty everywhere else.
+    @State private var compilationNames: Set<String> = []
+    @State private var sectionRanks: [UUID: Int] = [:]
 
     init(entity: TopChartsEntity, artist: String, album: String?, range: DateRange, compareRange: DateRange?, metric: TopChartsMetric, isGridView: Bool, origin: DetailNavigationOrigin, rangeID: String? = nil) {
         self.rangeID = rangeID
@@ -156,6 +159,25 @@ struct EntitySubListView: View {
         entries.map { $0.metricValue(for: metric) }.max() ?? 1
     }
 
+    /// An artist's own Albums tab: compilations the artist is on are listed apart, and open as the whole compilation.
+    private var listsAppearsOn: Bool {
+        entity == .album && album == nil && !TextNormalization.isCompilationArtist(artist)
+    }
+
+    private var sections: (own: [TopChartEntry], appearsOn: [TopChartEntry]) {
+        VariousArtistsEngine.splitAppearsOn(sortedEntries, compilations: listsAppearsOn ? compilationNames : [])
+    }
+
+    /// Rank within each list, so the artist's own albums count 1, 2, 3… without gaps where a compilation was.
+    private static func sectionRanks(_ entries: [TopChartEntry], compilations: Set<String>) -> [UUID: Int] {
+        let split = VariousArtistsEngine.splitAppearsOn(entries, compilations: compilations)
+        return VariousArtistsEngine.positions(split.own).merging(VariousArtistsEngine.positions(split.appearsOn)) { a, _ in a }
+    }
+
+    private func isAppearsOn(_ entry: TopChartEntry) -> Bool {
+        listsAppearsOn && compilationNames.contains(TextNormalization.normalizeAlbumName(entry.name))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -193,29 +215,19 @@ struct EntitySubListView: View {
                 Text(errorMessage).foregroundStyle(.secondary)
             } else if entries.isEmpty {
                 Text("Nothing here yet.").foregroundStyle(.secondary)
-            } else if isGridView {
-                LazyVGrid(
-                    columns: [GridItem(
-                        .adaptive(
-                            minimum: AppArtworkSizing.tileMinimum,
-                            maximum: AppArtworkSizing.tileMaximum
-                        ),
-                        spacing: AppArtworkSizing.tileSpacing
-                    )],
-                    alignment: .leading,
-                    spacing: AppArtworkSizing.tileSpacing
-                ) {
-                    ForEach(sortedEntries) { entry in
-                        gridItem(for: entry)
-                    }
-                }
             } else {
-                let maxValue = maxMetricValue
-                VStack(spacing: 0) {
-                    ForEach(sortedEntries) { entry in
-                        row(for: entry, maxValue: maxValue)
-                        if entry.id != sortedEntries.last?.id { Divider() }
+                let split = sections
+                if !split.own.isEmpty { entryList(split.own) }
+                if !split.appearsOn.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Appears on").font(AppTypography.sectionTitle)
+                        Text("Compilations with songs by \(artist). The plays are \(artist)'s own; an album opens the whole compilation.")
+                            .font(AppTypography.compactMetadata)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    .padding(.top, split.own.isEmpty ? 0 : 12)
+                    entryList(split.appearsOn)
                 }
             }
         }
@@ -225,6 +237,10 @@ struct EntitySubListView: View {
             if sort == .trackOrder { Task { await loadTrackOrderIfNeeded() } }
         }
         .onReceive(NotificationCenter.historyOrNamesChanged) { _ in
+            Task { await load() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .compilationsDidChange)) { _ in
+            guard listsAppearsOn else { return }
             Task { await load() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .imageDidChange)) { notification in
@@ -243,6 +259,42 @@ struct EntitySubListView: View {
             guard sort == .releaseYear, didSaveReleaseDateEntity(note) else { return }
             Task { await load() }
         }
+    }
+
+    @ViewBuilder
+    private func entryList(_ list: [TopChartEntry]) -> some View {
+        if isGridView {
+            LazyVGrid(
+                columns: [GridItem(
+                    .adaptive(
+                        minimum: AppArtworkSizing.tileMinimum,
+                        maximum: AppArtworkSizing.tileMaximum
+                    ),
+                    spacing: AppArtworkSizing.tileSpacing
+                )],
+                alignment: .leading,
+                spacing: AppArtworkSizing.tileSpacing
+            ) {
+                ForEach(list) { entry in
+                    gridItem(for: entry)
+                }
+            }
+        } else {
+            let maxValue = maxMetricValue
+            VStack(spacing: 0) {
+                ForEach(list) { entry in
+                    row(for: entry, maxValue: maxValue)
+                    if entry.id != list.last?.id { Divider() }
+                }
+            }
+        }
+    }
+
+    /// Where an album row goes: a compilation the artist appears on opens as the whole compilation, under "Various Artists".
+    private func albumIdentity(for entry: TopChartEntry) -> AlbumIdentity {
+        isAppearsOn(entry)
+            ? AlbumIdentity(artist: TextNormalization.variousArtistsLabel, name: entry.name, imageURL: entry.imageURL)
+            : AlbumIdentity(from: entry)
     }
 
     private var defaultPlaylistName: String {
@@ -301,7 +353,7 @@ struct EntitySubListView: View {
     private func gridItem(for entry: TopChartEntry) -> some View {
         switch entity {
         case .album:
-            NavigationLink(value: AlbumIdentity(from: entry)) { gridContent(entry) }
+            NavigationLink(value: albumIdentity(for: entry)) { gridContent(entry) }
                 .drillDownHighlight()
                 .entityContextMenu(target: imageTarget(for: entry), currentImageURL: entry.imageURL, affordance: .gridTile(inset: 16))
         case .track:
@@ -368,7 +420,7 @@ struct EntitySubListView: View {
     private func row(for entry: TopChartEntry, maxValue: Int) -> some View {
         switch entity {
         case .album:
-            NavigationLink(value: AlbumIdentity(from: entry)) { rowContent(entry, maxValue: maxValue) }
+            NavigationLink(value: albumIdentity(for: entry)) { rowContent(entry, maxValue: maxValue) }
                 .drillDownHighlight()
                 .entityContextMenu(target: imageTarget(for: entry), currentImageURL: entry.imageURL)
         case .track:
@@ -394,7 +446,7 @@ struct EntitySubListView: View {
     private func rowContent(_ entry: TopChartEntry, maxValue: Int) -> some View {
         HStack(spacing: 12) {
             if sort == .mostPlayed {
-                positionLabel(entry.rank)
+                positionLabel(sectionRanks[entry.id] ?? entry.rank)
             } else if sort == .trackOrder {
                 let normalizedTitle = TextNormalization.normalizeTrackTitleFolded(entry.name)
                 positionLabel(trackOrderIndex[normalizedTitle].map { $0 + 1 })
@@ -493,7 +545,13 @@ struct EntitySubListView: View {
                 compareRange: compareRange,
                 metric: metric
             )
+            var names: Set<String> = []
+            if listsAppearsOn {
+                names = (try? await LibraryCompilations.shared.names(container: modelContext.container)) ?? []
+            }
             guard !Task.isCancelled, filterID == requestedFilterID else { return }
+            compilationNames = names
+            sectionRanks = names.isEmpty ? [:] : Self.sectionRanks(loadedEntries, compilations: names)
             entries = loadedEntries
         } catch {
             guard !Task.isCancelled, filterID == requestedFilterID else { return }

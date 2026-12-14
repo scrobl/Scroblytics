@@ -19,7 +19,7 @@ extension QueryFieldRegistry {
         run.memoized("lovedRatio.albums") {
             let snapshot = run.snapshots.turnover
             let lovedKeys = run.snapshots.lovedKeys
-            let byArtist = run.snapshots.turnoverGroups.groups(for: run.allTimeScrobbles, separating: snapshot.separateEditions)
+            let byArtist = run.snapshots.turnoverGroups.groups(for: run.allTimeScrobbles, separating: snapshot.separateEditions, compilations: run.compilations.names)
             var byGroup: [String: QueryCell] = [:]
             return Dictionary(uniqueKeysWithValues: run.universe.entities.compactMap { entity -> (QueryEntityID, QueryCell)? in
                 guard let group = byArtist[entity.artist].flatMap({ AlbumTurnoverEngine.findAlbumGroup($0, album: entity.name) })

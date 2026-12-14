@@ -125,7 +125,8 @@ extension QueryFieldRegistry {
     /// as the key `albumPlayCounts` and `albumPlayRanks` are filed under. nil when the track has no album.
     private static func trackAlbumKey(_ entity: QueryEntity, _ run: QueryRun) -> String? {
         guard let album = run.universe.aggregates[entity.id]?.album else { return nil }
-        return albumKey(artist: entity.id.artist, album: album)
+        let row = run.compilations.albumRow(artist: entity.id.artist, album: album)
+        return albumKey(artist: row.artist, album: row.name)
     }
 
     private static func albumKey(artist: String, album: String) -> String { artist + "\u{1F}" + album }
@@ -135,7 +136,8 @@ extension QueryFieldRegistry {
         run.memoized("albumPlayCounts.\(scope?.cacheKey ?? "-")") {
             var counts: [String: Int] = [:]
             for s in run.scopedScrobbles(scope) where !s.albumName.isEmpty {
-                counts[albumKey(artist: s.artistName, album: s.albumName), default: 0] += 1
+                let row = run.compilations.albumRow(artist: s.artistName, album: s.albumName)
+                counts[albumKey(artist: row.artist, album: row.name), default: 0] += 1
             }
             return counts
         }
@@ -250,7 +252,7 @@ extension QueryFieldRegistry {
                 Dictionary(uniqueKeysWithValues: entities.map { ($0.id, .value(.text($0.name))) })
             },
             QueryField(id: "artist", name: "Artist", group: .identity, type: .text, targets: [.album, .track, .scrobble],
-                       help: "The artist an album, track or play belongs to.") { _, _, entities in
+                       help: "The artist an album, track or play belongs to: “Various Artists” for a compilation’s album row.") { _, _, entities in
                 Dictionary(uniqueKeysWithValues: entities.map { ($0.id, .value(.text($0.artist))) })
             },
             QueryField(id: "trackAlbum", name: "Album", group: .identity, type: .text, targets: [.track],

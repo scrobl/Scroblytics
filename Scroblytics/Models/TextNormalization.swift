@@ -265,8 +265,16 @@ enum TextNormalization {
     /// The same title with every edition and recording note folded away, whatever the setting. For comparing one
     /// album's official tracklist with the titles you scrobbled for it (the two come from different services, which
     /// spell the same track differently), and for stored values.
+    /// Accents on Latin letters are ignored too ("Bésame" and "Besame" are one title): a tracklist and the titles scrobbled for it often
+    /// differ only there. Other scripts are left as they are (folding Japanese marks would merge different words).
     static func normalizeTrackTitleFolded(_ title: String) -> String {
-        normalizeTrackTitle(title, folding: .all)
+        normalizeTrackTitle(withoutLatinAccents(title), folding: .all)
+    }
+
+    /// "Bésame" → "Besame", "Ærøskøbing" → "AEroskobing"; letters of other scripts are unchanged.
+    static func withoutLatinAccents(_ s: String) -> String {
+        guard s.unicodeScalars.contains(where: { !$0.isASCII }) else { return s }
+        return s.applyingTransform(StringTransform("Latin-ASCII"), reverse: false) ?? s
     }
 
     static func normalizeTrackTitle(_ title: String, folding: TitleFolding) -> String {

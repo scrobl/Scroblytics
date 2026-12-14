@@ -144,9 +144,11 @@ enum ReleaseYearAuditActions {
         var descriptor = FetchDescriptor<Track>(predicate: #Predicate { $0.identityKey == key })
         descriptor.fetchLimit = 1
         if let exact = try? context.fetch(descriptor).first { return exact }
+        // Rows saved before accents were folded hold the plain form; newer ones the folded form.
         let normalized = TextNormalization.normalizeTrackTitle(name)
+        let folded = TextNormalization.normalizeTrackTitleFolded(name)
         let artistKey = TextNormalization.artistIdentityKey(artist)
-        let candidates = (try? context.fetch(FetchDescriptor<Track>(predicate: #Predicate { $0.normalizedTitle == normalized }))) ?? []
+        let candidates = (try? context.fetch(FetchDescriptor<Track>(predicate: #Predicate { $0.normalizedTitle == normalized || $0.normalizedTitle == folded }))) ?? []
         return candidates.first { $0.artist.map { TextNormalization.artistIdentityKey($0.name) } == artistKey }
     }
 

@@ -359,6 +359,13 @@ enum DetailChecks {
                 entries: [entry("Reprise", plays: 9, daysAgo: 1), entry("Reprise (Remastered)", plays: 2, daysAgo: 2)]
             )
             check("a title that appears twice on the tracklist is paired in order", twice[0].entry?.playcount == 9 && twice[2].entry?.playcount == 2 && twice[1].entry == nil, "\(twice.map { $0.entry?.playcount ?? -1 })")
+            let accents = AlbumTrackRows.merge(
+                tracklist: [.init(title: "Cancion Uno", heardThisCycle: true), .init(title: "Été", heardThisCycle: true)],
+                entries: [entry("Canción Uno", plays: 11, daysAgo: 1), entry("Ete", plays: 3, daysAgo: 2)]
+            )
+            check("a scrobbled title with accents matches the tracklist's spelling without them, and the other way", accents.map { $0.entry?.playcount ?? -1 } == [11, 3] && accents.allSatisfy { $0.kind == .listed }, "\(accents.map { $0.entry?.playcount ?? -1 })")
+            check("accents are only ignored on Latin letters", TextNormalization.normalizeTrackTitleFolded("がくせい") != TextNormalization.normalizeTrackTitleFolded("かくせい")
+                  && TextNormalization.normalizeTrackTitleFolded("Bésame Mucho") == "besame mucho", TextNormalization.normalizeTrackTitleFolded("Bésame Mucho"))
             // Two spellings of one listed song, tied, the plain one ranked first: the row gets the spelling it is listed under.
             let spellings = AlbumTrackRows.merge(
                 tracklist: [.init(title: "Song Seven [Mono Version]", heardThisCycle: true)],

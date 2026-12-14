@@ -359,6 +359,11 @@ enum CompilationChecks {
         let groups = TurnoverGroupCache().groups(for: plays, compilations: index.names)
         check("turnover fields find the compilation's group under Various Artists", groups[va]?.first?.scrobbles.count == 6 && groups["Artist B"] == nil, "\(groups.mapValues { $0.map(\.displayName) })")
 
+        let search = GlobalSearchEngine.makeCandidates(scrobbles: plays, imageLookup: [:])
+        let searchAlbums = search.albums.map { "\($0.subtitle ?? "")|\($0.title)|\($0.playCount)" }.sorted()
+        check("search lists a compilation once under Various Artists", searchAlbums == ["Artist A|Album X|1", "Artist D|Album Y|1", "\(va)|Mixtape|6"], "\(searchAlbums)")
+        check("search offers Various Artists as an artist", search.artists.contains { $0.title == va && $0.playCount == 6 }, "")
+
         let playRun = QueryRun(target: .scrobble, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: snaps)
         let firstPlay = playRun.universe.entities.last { $0.artist == "Artist B" }
         check("a play's album is the compilation's row", firstPlay.flatMap { playRun.itemID(.album, ofPlay: $0.id) }?.artist == va, "")
@@ -461,6 +466,10 @@ enum CompilationChecks {
                 print("  QUERY_MISMATCH\t\(row.name)\t\(row.playcount)\t\(vaByNorm[TextNormalization.normalizeAlbumName(row.name)] ?? 0)")
             }
             let vaRowsByNorm = Dictionary(grouping: aggregates.keys.filter { TextNormalization.isCompilationArtist($0.artist) }) { TextNormalization.normalizeAlbumName($0.name) }
+            let search = GlobalSearchEngine.makeCandidates(scrobbles: canonical, imageLookup: [:])
+            let searchVA = search.albums.filter { TextNormalization.isCompilationArtist($0.subtitle ?? "") }
+            let searchLeft = search.albums.filter { !TextNormalization.isCompilationArtist($0.subtitle ?? "") && library.contains(TextNormalization.normalizeAlbumName($0.title)) }.count
+            print("SEARCH vaAlbums=\(searchVA.count) vaPlays=\(searchVA.reduce(0) { $0 + $1.playCount }) contributorAlbumsLeft=\(searchLeft) totalAlbumPlays=\(search.albums.reduce(0) { $0 + $1.playCount })")
             print("QUERY oneRowPerCompilation=\(vaRowsByNorm.values.allSatisfy { $0.count == 1 }) albumRows=\(aggregates.count) vaRows=\(aggregates.keys.filter { TextNormalization.isCompilationArtist($0.artist) }.count) vaAlbums=\(vaByNorm.count) vaPlays=\(vaByNorm.values.reduce(0, +)) totalPlays=\(aggregates.values.reduce(0) { $0 + $1.plays }) contributorRowsLeft=\(contributorRows) mismatches=\(queryMismatches)")
         }
         print("APPEARSON artists=\(summary.contributors.count) rows=\(appearsRows) mismatches=\(appearsMismatches) compilationsLeftInOwn=\(leftInOwn)")

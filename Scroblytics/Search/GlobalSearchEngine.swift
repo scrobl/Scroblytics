@@ -70,6 +70,9 @@ enum GlobalSearchEngine {
         var artistGroups: [String: Group] = [:]
         var albumGroups: [String: Group] = [:]
         var trackGroups: [String: Group] = [:]
+        // A compilation is one album under "Various Artists", as in Top Charts and Query.
+        let compilations = QueryCompilationIndex.index(for: scrobbles)
+        let va = TextNormalization.variousArtistsLabel
 
         for scrobble in scrobbles {
             let artistKey = normalized(scrobble.artistName)
@@ -78,11 +81,19 @@ enum GlobalSearchEngine {
             artistGroups[artistKey] = artist
 
             if !scrobble.albumName.isEmpty {
-                let albumKey = artistKey + "\u{0}" + normalized(scrobble.albumName)
-                var album = albumGroups[albumKey] ?? Group(artist: scrobble.artistName, name: scrobble.albumName)
+                let row = compilations.albumRow(artist: scrobble.artistName, album: scrobble.albumName)
+                let albumKey = normalized(row.artist) + "\u{0}" + normalized(row.name)
+                var album = albumGroups[albumKey] ?? Group(artist: row.artist, name: row.name)
                 album.playCount += 1
-                if let imageURL = scrobble.imageURL { album.imageByAlbum[scrobble.albumName] = imageURL }
+                if let imageURL = scrobble.imageURL, album.imageByAlbum[row.name] == nil || scrobble.albumName == row.name {
+                    album.imageByAlbum[row.name] = imageURL
+                }
                 albumGroups[albumKey] = album
+                if row.artist == va {
+                    var various = artistGroups[normalized(va)] ?? Group(artist: va, name: va)
+                    various.playCount += 1
+                    artistGroups[normalized(va)] = various
+                }
             }
 
             let trackKey = artistKey + "\u{0}" + normalized(scrobble.trackName)

@@ -114,6 +114,14 @@ struct AlbumMatchFixView: View {
 
     private var observedTitles: [String] { AlbumTurnoverEngine.distinctObserved(effectiveGroup).titles }
 
+    /// "15 tracks · you've played 2 of them", like the Last.fm candidates, so a pasted list shows its matches.
+    private var pastedSubtitle: String {
+        let count = "\(manualTracks.count) track\(manualTracks.count == 1 ? "" : "s")"
+        let observedNorm = Set(observedTitles.map(TextNormalization.normalizeTrackTitleFolded))
+        let matched = manualTracks.filter { observedNorm.contains(TextNormalization.normalizeTrackTitleFolded($0)) }.count
+        return count + " · you've played \(matched) of them"
+    }
+
     // MARK: - Counting an edition on its own
 
     private var openedName: String { openedFrom ?? group.displayName }
@@ -198,7 +206,7 @@ struct AlbumMatchFixView: View {
                         selectableRow(
                             icon: "music.note.list",
                             title: "Pasted tracklist",
-                            subtitle: "\(manualTracks.count) track\(manualTracks.count == 1 ? "" : "s")",
+                            subtitle: pastedSubtitle,
                             isSelected: selection == .manualPaste,
                             isEnabled: true,
                             expanded: expandedManual,
@@ -207,7 +215,8 @@ struct AlbumMatchFixView: View {
                             selection = .manualPaste
                         }
                         if expandedManual {
-                            trackList(manualTracks.map { ($0, false) }, numbered: true)
+                            let observedNorm = Set(observedTitles.map(TextNormalization.normalizeTrackTitleFolded))
+                            trackList(manualTracks.map { ($0, observedNorm.contains(TextNormalization.normalizeTrackTitleFolded($0))) }, numbered: true)
                         }
                     }
                 }
@@ -269,7 +278,7 @@ struct AlbumMatchFixView: View {
             }
         }
         .sheet(isPresented: $showingPasteDialog) {
-            PastedTracklistDialog(initialText: manualText) { acceptedText, acceptedTracks in
+            PastedTracklistDialog(initialText: manualText, playedTitles: Set(observedTitles.map(TextNormalization.normalizeTrackTitleFolded))) { acceptedText, acceptedTracks in
                 manualText = acceptedText
                 manualTracks = acceptedTracks
                 selection = .manualPaste
@@ -624,13 +633,16 @@ struct AlbumMatchFixView: View {
 }
 
 private struct PastedTracklistDialog: View {
+    /// Folded titles of the tracks played on this album, to mark them in the preview.
+    var playedTitles: Set<String> = []
     let onAccept: (String, [String]) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var text: String
     @FocusState private var isEditorFocused: Bool
 
-    init(initialText: String, onAccept: @escaping (String, [String]) -> Void) {
+    init(initialText: String, playedTitles: Set<String> = [], onAccept: @escaping (String, [String]) -> Void) {
+        self.playedTitles = playedTitles
         self.onAccept = onAccept
         _text = State(initialValue: initialText)
     }
@@ -665,7 +677,7 @@ private struct PastedTracklistDialog: View {
                     Text("Preview")
                         .font(AppTypography.contentTitle)
                     Spacer()
-                    Text("\(parsedTracks.count) track\(parsedTracks.count == 1 ? "" : "s") detected")
+                    Text("\(parsedTracks.count) track\(parsedTracks.count == 1 ? "" : "s") detected · \(parsedTracks.filter { playedTitles.contains(TextNormalization.normalizeTrackTitleFolded($0)) }.count) played")
                         .font(AppTypography.supporting)
                         .foregroundStyle(.secondary)
                 }
@@ -685,8 +697,14 @@ private struct PastedTracklistDialog: View {
                                         .font(AppTypography.supportingDense)
                                         .foregroundStyle(.tertiary)
                                         .frame(width: 24, alignment: .trailing)
+                                    let played = playedTitles.contains(TextNormalization.normalizeTrackTitleFolded(track))
+                                    Image(systemName: played ? "checkmark.circle.fill" : "circle")
+                                        .font(AppTypography.supportingDense)
+                                        .foregroundStyle(played ? Color.green : .secondary)
+                                        .help(played ? "You've played this track" : "Not played under this album")
                                     Text(track)
                                         .font(AppTypography.supporting)
+                                        .foregroundStyle(played ? .primary : .secondary)
                                         .textSelection(.enabled)
                                     Spacer(minLength: 0)
                                 }

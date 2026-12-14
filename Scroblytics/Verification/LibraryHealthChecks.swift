@@ -398,6 +398,13 @@ enum LibraryHealthChecks {
     // MARK: - On a copy of a real store
 
     @MainActor
+    /// The heartbeat and the run loop share these on the main actor.
+    private final class FreezeWatch {
+        var worst = 0.0
+        var current = HealthCheck.sync
+        var worstCheck = HealthCheck.sync
+    }
+
     private static func dump(container: ModelContainer) {
         guard ProcessInfo.processInfo.environment["SCROBLYTICS_STORE_PATH"] != nil else {
             print("SCROBLYTICS_HEALTH_DUMP needs SCROBLYTICS_STORE_PATH on a copy of the store")
@@ -408,22 +415,20 @@ enum LibraryHealthChecks {
             let started = Date()
             var times: [String] = []
             // How long the window would have stopped responding: a 50 ms tick on the main actor, and how late it came.
-            var worst = 0.0
-            var current = HealthCheck.sync
-            var worstCheck = HealthCheck.sync
+            let watch = FreezeWatch()
             let heartbeat = Task { @MainActor in
                 var last = Date()
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(50))
                     let late = Date().timeIntervalSince(last) - 0.05
-                    if late > worst { worst = late; worstCheck = current }
+                    if late > watch.worst { watch.worst = late; watch.worstCheck = watch.current }
                     last = Date()
                 }
             }
             let limit = ProcessInfo.processInfo.environment["SCROBLYTICS_HEALTH_LIMIT"].flatMap(Int.init) ?? HealthState.defaultMostPlayed
             let runner = LibraryHealthRunner(container: container, mostPlayed: limit)
             for which in LibraryHealthRunner.runOrder {
-                current = which
+                watch.current = which
                 await Task.yield()
                 let from = Date()
                 let outcome = await runner.run(which)
@@ -437,7 +442,7 @@ enum LibraryHealthChecks {
             }
             heartbeat.cancel()
             times.forEach { print($0) }
-            print("longest freeze \(worst.formatted(.number.precision(.fractionLength(2)))) s, during \(worstCheck.rawValue)")
+            print("longest freeze \(watch.worst.formatted(.number.precision(.fractionLength(2)))) s, during \(watch.worstCheck.rawValue)")
             print("total \(Date().timeIntervalSince(started).formatted(.number.precision(.fractionLength(1)))) s")
             await store.runAll(container: container)
             print(store.report.headline(checkedAt: store.state.lastCheckedAt))

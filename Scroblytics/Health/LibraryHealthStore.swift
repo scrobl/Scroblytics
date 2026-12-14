@@ -74,6 +74,16 @@ final class LibraryHealthStore {
         save()
     }
 
+    /// Counts the library gaps again from the saved Library Gaps result (no Music read), after gaps were accepted or an acceptance
+    /// undone. Only when the check has an answer to update.
+    func refreshLibraryGaps(container: ModelContainer, runner: LibraryHealthRunner? = nil) async {
+        load(container: container)
+        guard running == nil, let record = state[.libraryGaps], record.status == .found || record.status == .clean else { return }
+        guard let outcome = try? await (runner ?? makeRunner(container)).savedLibraryGaps() else { return }
+        state.record(.libraryGaps, outcome, at: Date(), fullRun: false)
+        save()
+    }
+
     private func makeRunner(_ container: ModelContainer) -> LibraryHealthRunner {
         LibraryHealthRunner(container: container, mostPlayed: state.mostPlayedLimit)
     }
@@ -151,7 +161,12 @@ final class LibraryHealthStore {
                 $0.kind = .all
                 $0.why = .likely
             }
-        case .libraryGaps, .playlists, .goals, .sync, .backup, .historyRecheck, .originChanged:
+        case .libraryGaps:
+            // The finding is about the gaps still open, not the accepted ones.
+            change(LibraryGapsView.Options.self, LibraryGapsView.toolId, .init()) {
+                if $0.filter == .accepted { $0.filter = .all }
+            }
+        case .playlists, .goals, .sync, .backup, .historyRecheck, .originChanged:
             break
         }
         try? context.save()

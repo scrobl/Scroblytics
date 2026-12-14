@@ -437,14 +437,20 @@ final class LibraryHealthRunner {
         // The same check as the tool's Check button, so both show one answer. It reads Music itself unless a stand-in is given.
         let library = try await music()
         _ = try await LibraryGapsRunner.run(container: container, library: library)
+        return try await savedLibraryGaps()
+    }
+
+    /// The library gaps finding from the saved Library Gaps result, without reading Music: used after the person accepts gaps in
+    /// the tool, so the row drops them at once.
+    func savedLibraryGaps() async throws -> HealthOutcome {
         let store = LibraryPresenceStore(modelContainer: container)
         let records = try await store.records()
         // Ones the person has already said are fine to be missing aren't news.
-        let confirmed = try await store.confirmedKeys()
+        let accepted = try await store.acceptedKeys()
         let usage = try await LibraryGapsRunner.scrobbledUsage(container: container)
         let top = usage.sorted { $0.plays != $1.plays ? $0.plays > $1.plays : $0.matchKey < $1.matchKey }.prefix(limit)
         let items = top.compactMap { track -> HealthItem? in
-            guard let record = records[track.matchKey], !confirmed.contains(track.matchKey) else { return nil }
+            guard let record = records[track.matchKey], !accepted.contains(track.matchKey) else { return nil }
             let what: String
             switch record.status {
             case .removed: what = "Removed from your library"

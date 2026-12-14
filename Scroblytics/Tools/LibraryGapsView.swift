@@ -11,7 +11,7 @@ struct LibraryGapsView: View {
     let navigation: DetailNavigationCoordinator
 
     enum Filter: String, Codable, CaseIterable, Identifiable {
-        case all, removed, neverInLibrary, unavailable, uncertain
+        case all, removed, neverInLibrary, unavailable, uncertain, accepted
         var id: Self { self }
         var label: String {
             switch self {
@@ -20,15 +20,22 @@ struct LibraryGapsView: View {
             case .neverInLibrary: "Never in library"
             case .unavailable: "Unavailable"
             case .uncertain: "Uncertain"
+            case .accepted: "Accepted"
             }
         }
-        func matches(_ status: LibraryGapStatus) -> Bool {
+        /// Accepted tracks are listed only under Accepted; every other view leaves them out.
+        func matches(_ row: LibraryGapRow) -> Bool {
+            let status = row.record.status
+            guard status.isGap else { return false }
+            if self == .accepted { return row.isAccepted }
+            if row.isAccepted { return false }
             switch self {
-            case .all: status.isGap
-            case .removed: status == .removed
-            case .neverInLibrary: status == .neverInLibrary
-            case .unavailable: status == .unavailable
-            case .uncertain: status == .uncertain
+            case .all: return true
+            case .removed: return status == .removed
+            case .neverInLibrary: return status == .neverInLibrary
+            case .unavailable: return status == .unavailable
+            case .uncertain: return status == .uncertain
+            case .accepted: return false
             }
         }
     }
@@ -74,7 +81,7 @@ struct LibraryGapsView: View {
         }
     }
 
-    private static let toolId = "libraryGaps"
+    static let toolId = "libraryGaps"
     /// A refresh on open is skipped if the saved check is newer than this.
     private static let autoRefreshAfter: TimeInterval = 3600
     /// "Today at 3:05 PM", "Yesterday at …", otherwise the date and time.
@@ -95,8 +102,9 @@ struct LibraryGapsView: View {
     /// False from a sync until the scrobbled tracks have been read again. The list waits for it: before then the app can't
     /// tell which saved statuses still belong to a scrobbled track, and would briefly show ones that no longer do.
     @State private var usageLoaded = false
-    /// `LibraryGapsEngine.key`s of the tracks the user has confirmed.
-    @State private var confirmedKeys: Set<String> = []
+    /// `LibraryGapsEngine.key`s of the tracks the person has accepted.
+    @State private var acceptedKeys: Set<String> = []
+    @State private var confirmingAcceptAll = false
     @State private var lastCheck: (checkedAt: Date, libraryTrackCount: Int, trackedCount: Int)?
     @State private var isLoading = true
     @State private var isChecking = false
@@ -112,12 +120,12 @@ struct LibraryGapsView: View {
             // A status whose track has no scrobbles any more (corrected or removed on Last.fm) isn't a gap in anything
             // you've played; the next check deletes it.
             if u == nil, usageLoaded { return nil }
-            return LibraryGapRow(record: record, plays: u?.plays ?? 0, lastPlayed: u?.lastPlayed, isConfirmed: confirmedKeys.contains(record.matchKey))
+            return LibraryGapRow(record: record, plays: u?.plays ?? 0, lastPlayed: u?.lastPlayed, isAccepted: acceptedKeys.contains(record.matchKey))
         }
     }
 
     private var visibleRows: [LibraryGapRow] {
-        let rows = gapRows.filter { options.filter.matches($0.record.status) }
+        let rows = gapRows.filter { options.filter.matches($0) }
         switch options.sort {
         case .plays: return rows.sorted { ($0.plays, $1.record.artist, $1.record.track) > ($1.plays, $0.record.artist, $0.record.track) }
         case .lastPlayed: return rows.sorted { ($0.lastPlayed ?? .distantPast) > ($1.lastPlayed ?? .distantPast) }
@@ -229,7 +237,9 @@ struct LibraryGapsView: View {
     }
 
     private var headline: some View {
-        let rows = gapRows
+        let all = gapRows
+        let rows = all.filter { !$0.isAccepted }
+        let accepted = all.count - rows.count
         let count = { (status: LibraryGapStatus) in rows.filter { $0.record.status == status }.count }
         let plays = rows.reduce(0) { $0 + $1.plays }
         return ToolHeadlineCard("APPLE MUSIC LIBRARY") {
@@ -240,6 +250,9 @@ struct LibraryGapsView: View {
                     Label("\(count(.neverInLibrary).formatted()) never in library", systemImage: "circle.dashed")
                     Label("\(count(.unavailable).formatted()) unavailable", systemImage: "icloud.slash")
                     Label("\(count(.uncertain).formatted()) uncertain", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    if accepted > 0 {
+                        Label("\(accepted.formatted()) accepted", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+                    }
                 }
                 .font(AppTypography.contentTitle)
                 if let lastCheck {
@@ -254,9 +267,26 @@ struct LibraryGapsView: View {
     }
 
     private var summaryRow: some View {
-        Text("\(visibleRows.count.formatted()) \(visibleRows.count == 1 ? "track" : "tracks")")
-            .font(AppTypography.metadata.monospacedDigit())
-            .foregroundStyle(.secondary)
+        let rows = visibleRows
+        return HStack(spacing: 10) {
+            Text("\(rows.count.formatted()) \(rows.count == 1 ? "track" : "tracks")")
+                .font(AppTypography.metadata.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            if options.filter != .accepted, !rows.isEmpty {
+                Button(rows.count == 1 ? "Accept…" : "Accept All \(rows.count.formatted())…") { confirmingAcceptAll = true }
+                    .help("Mark every track listed here as fine to be missing from your library. Your scrobbles are kept.")
+            }
+        }
+        .confirmationDialog(
+            rows.count == 1 ? "Accept 1 track as not in your library?" : "Accept \(rows.count.formatted()) tracks as not in your library?",
+            isPresented: $confirmingAcceptAll, titleVisibility: .visible
+        ) {
+            Button(rows.count == 1 ? "Accept" : "Accept All") { Task { await acceptAll(rows) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("They move to Accepted, lose the “not in your library” mark, and Library health stops counting them. Nothing changes in Music or on Last.fm, and your scrobbles are kept. You can undo each one under Accepted. If one comes back to your library and later goes missing again, it is listed again.")
+        }
     }
 
     // MARK: List
@@ -268,9 +298,7 @@ struct LibraryGapsView: View {
             ContentUnavailableView(
                 options.filter == .all ? "No gaps" : "Nothing here",
                 systemImage: "checkmark.circle",
-                description: Text(options.filter == .all
-                    ? "Everything you’ve scrobbled is in your Apple Music library."
-                    : "No tracks match this view.")
+                description: Text(emptyText)
             )
             .frame(maxWidth: .infinity, minHeight: 200)
         } else if options.groupByArtist {
@@ -279,6 +307,17 @@ struct LibraryGapsView: View {
             card {
                 ForEach(rows) { row in gapRow(row, showArtist: true) }
             }
+        }
+    }
+
+    private var emptyText: String {
+        switch options.filter {
+        case .all:
+            acceptedKeys.isEmpty
+                ? "Everything you’ve scrobbled is in your Apple Music library."
+                : "Everything you’ve scrobbled is in your Apple Music library, or accepted as missing."
+        case .accepted: "Nothing accepted yet. Use the check-circle button on a row, or Accept All, for songs you know aren’t in your library."
+        default: "No tracks match this view."
         }
     }
 
@@ -326,7 +365,7 @@ struct LibraryGapsView: View {
             onOpen: {
                 navigation.goToTrack(TrackIdentity(artist: row.record.artist, name: row.record.track, album: nil, imageURL: nil))
             },
-            onToggleConfirmed: { Task { await setConfirmed(!row.isConfirmed, row: row) } }
+            onToggleAccepted: { Task { await setAccepted(!row.isAccepted, row: row) } }
         )
     }
 
@@ -339,7 +378,7 @@ struct LibraryGapsView: View {
         let store = LibraryPresenceStore(modelContainer: modelContainer)
         do {
             records = try await store.records()
-            confirmedKeys = try await store.confirmedKeys()
+            acceptedKeys = try await store.acceptedKeys()
             lastCheck = try await store.lastCheck()
             if !usageLoaded, lastCheck != nil {
                 let loaded = try await LibraryGapsRunner.scrobbledUsage(container: modelContainer)
@@ -368,11 +407,28 @@ struct LibraryGapsView: View {
         }
     }
 
-    private func setConfirmed(_ confirmed: Bool, row: LibraryGapRow) async {
+    private func setAccepted(_ accepted: Bool, row: LibraryGapRow) async {
         let store = LibraryPresenceStore(modelContainer: modelContainer)
-        _ = try? await store.setConfirmed(confirmed, artist: row.record.artist, track: row.record.track)
+        do {
+            try await store.setAccepted(accepted, artist: row.record.artist, track: row.record.track)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
         await reload()
         await gapBadges.load(container: modelContainer, force: true)
+        await LibraryHealthStore.shared.refreshLibraryGaps(container: modelContainer)
+    }
+
+    private func acceptAll(_ rows: [LibraryGapRow]) async {
+        let store = LibraryPresenceStore(modelContainer: modelContainer)
+        do {
+            try await store.accept(rows.map { ($0.record.artist, $0.record.track) })
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        await reload()
+        await gapBadges.load(container: modelContainer, force: true)
+        await LibraryHealthStore.shared.refreshLibraryGaps(container: modelContainer)
     }
 }
 
@@ -382,11 +438,9 @@ private struct GapRowView: View {
     let row: LibraryGapRow
     let showArtist: Bool
     let onOpen: () -> Void
-    let onToggleConfirmed: () -> Void
+    let onToggleAccepted: () -> Void
 
     private var record: LibraryPresenceRecord { row.record }
-    /// Only an Uncertain track can be confirmed; a confirmed one (now Never in library or Removed) can be undone.
-    private var canConfirm: Bool { record.status == .uncertain }
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -398,15 +452,15 @@ private struct GapRowView: View {
             }
             .buttonStyle(.borderless)
             .help("Search for this track in Apple Music")
-            if row.isConfirmed || canConfirm {
-                Button(action: onToggleConfirmed) {
-                    Image(systemName: row.isConfirmed ? "arrow.uturn.backward" : "checkmark.circle")
-                }
-                .buttonStyle(.borderless)
-                .help(row.isConfirmed
-                    ? "Undo — list this track as Uncertain again"
-                    : "Confirm — I’ve checked: this track isn’t in my library. It moves to Never in library (or Removed) and gets the “not in library” mark.")
+            Button(action: onToggleAccepted) {
+                Image(systemName: row.isAccepted ? "arrow.uturn.backward" : "checkmark.circle")
             }
+            .buttonStyle(.borderless)
+            .help(row.isAccepted
+                ? "Undo — list this track with the other gaps again"
+                : record.status == .uncertain
+                    ? "Accept — I’ve checked: the near match is a different recording, and this track isn’t in my library. It moves to Accepted and loses the “not in library” mark. Your scrobbles are kept."
+                    : "Accept — I know this track isn’t in my library. It moves to Accepted and loses the “not in library” mark. Your scrobbles are kept.")
         }
         .padding(.vertical, 8).padding(.horizontal, 4)
         .entityContextMenu(

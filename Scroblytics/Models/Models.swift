@@ -573,13 +573,13 @@ final class LibraryPresenceEntry {
     }
 }
 
-/// The user's answer to an Uncertain Library Gaps row: "that Music track isn't this one — this track isn't in my
-/// library." `nearMatch` is the text of the near match they confirmed against; while a confirmation exists, checks
-/// leave the track's near match cleared, so it stays Never in library (or Removed) rather than going back to
-/// Uncertain. A check that finds the track in the library deletes it. Kept apart from `LibraryPresenceEntry`: that
-/// table is rebuilt from Music on every check, while a confirmation is the user's own decision — it's included in
-/// native backups. (The type and backup key keep the names of the "dismissal" this replaced; a record with no
-/// `nearMatch` is one of those, and means nothing.)
+/// A Library Gaps track the person has accepted isn't in their library ("I know, keep the history"): it leaves the
+/// tool's main list, loses the "not in your library" mark and isn't counted by Library health. `nearMatch` is set when
+/// the track was Uncertain: the near match they accepted against, restored if they undo it; while an acceptance exists,
+/// checks leave the track's near match cleared, so it stays Never in library (or Removed). A check that finds the track
+/// back in the library (playable) deletes it, so a later removal is raised again. Kept apart from `LibraryPresenceEntry`:
+/// that table is rebuilt from Music on every check, while an acceptance is the person's own decision — it's included
+/// in native backups. (The type and backup key keep the name of the "dismissal" this began as.)
 @Model
 final class LibraryGapDismissal {
     /// `LibraryGapsEngine.key(artist:track:)`.

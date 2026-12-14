@@ -50,8 +50,10 @@ struct LibraryGapRow: Identifiable, Sendable {
     let record: LibraryPresenceRecord
     let plays: Int
     let lastPlayed: Date?
-    /// The user confirmed this track isn't in the library (it was Uncertain), so it shows as Never in library or Removed.
-    var isConfirmed = false
+    /// The person accepted that this track isn't in the library: it leaves the main list (it's under Accepted), loses the
+    /// "not in your library" mark, and Library health stops counting it. An accepted Uncertain track shows as Never in
+    /// library or Removed.
+    var isAccepted = false
     var id: String { record.matchKey }
 }
 
@@ -93,7 +95,7 @@ enum LibraryGapsEngine {
     /// has just gone missing was last seen present.
     nonisolated static func check(
         usage: [LibraryTrackUsage], apple: AppleMusicSnapshot,
-        existing: [String: LibraryPresenceRecord], previousCheck: Date?, now: Date, confirmed: Set<String> = []
+        existing: [String: LibraryPresenceRecord], previousCheck: Date?, now: Date, accepted: Set<String> = []
     ) -> [LibraryPresenceRecord] {
         func key(_ t: AppleMusicSnapshot.Track) -> String { LibraryGapsEngine.key(artist: t.artist, track: t.name) }
         // A key is "no longer available" only if EVERY copy of it in the library is greyed out.
@@ -119,8 +121,8 @@ enum LibraryGapsEngine {
                 if old?.inLibrary == true { record.lastSeenAt = previousCheck ?? old?.firstCheckedAt }
                 record.inLibrary = false
                 record.cloudStatus = nil
-                // A track the user confirmed isn't the near match stays that way, so it doesn't go back to Uncertain.
-                record.nearMatch = confirmed.contains(u.matchKey)
+                // An accepted track stays settled: it doesn't go back to Uncertain when Music has something close.
+                record.nearMatch = accepted.contains(u.matchKey)
                     ? nil
                     : nearIndex.nearest(artist: u.artist, track: u.track).map { "“\($0.track)” by \($0.artist)" }
             }
@@ -189,11 +191,13 @@ actor LibraryPresenceStore {
                 }
             }
         }
-        // A confirmation says "it isn't in my library, and that's fine": once the track is back it no longer applies,
-        // so if it goes missing again it needs reviewing again.
-        // The old "dismissals" (no stored near match) mean nothing any more and are removed here too.
-        let returned = Set(changed.filter(\.inLibrary).map(\.matchKey))
-        for item in try modelContext.fetch(FetchDescriptor<LibraryGapDismissal>()) where item.nearMatch == nil || returned.contains(item.matchKey) {
+        // Accepting says "it isn't in my library, and that's fine": once the track is back (playable, not greyed out)
+        // it no longer applies, so if it goes missing again it is raised again. An acceptance for a track that has no
+        // saved status (its scrobbles are gone, or it came from an old backup) describes nothing and is removed too.
+        let returned = Set(changed.filter { $0.status == .present }.map(\.matchKey))
+        let saved = Set(try modelContext.fetch(FetchDescriptor<LibraryPresenceEntry>()).map(\.matchKey))
+            .subtracting(removing).union(changed.map(\.matchKey))
+        for item in try modelContext.fetch(FetchDescriptor<LibraryGapDismissal>()) where returned.contains(item.matchKey) || !saved.contains(item.matchKey) {
             modelContext.delete(item)
         }
         if let check = try modelContext.fetch(FetchDescriptor<LibraryPresenceCheck>()).first {
@@ -206,54 +210,71 @@ actor LibraryPresenceStore {
         try modelContext.save()
     }
 
-    /// `LibraryGapsEngine.key`s of the tracks the user has confirmed aren't in the library. Records with no stored near
-    /// match are the retired "dismissals" and don't count.
-    func confirmedKeys() throws -> Set<String> {
-        Set(try modelContext.fetch(FetchDescriptor<LibraryGapDismissal>()).filter { $0.nearMatch != nil }.map(\.matchKey))
+    /// `LibraryGapsEngine.key`s of the tracks the person has accepted aren't in the library.
+    func acceptedKeys() throws -> Set<String> {
+        Set(try modelContext.fetch(FetchDescriptor<LibraryGapDismissal>()).map(\.matchKey))
     }
 
-    /// Confirms an Uncertain track isn't in the library (`true`) — its near match is cleared, so it shows as Never in
-    /// library or Removed, and later checks keep it that way — or undoes that (`false`), restoring the near match.
-    /// Returns false when there was nothing to do: not Uncertain, or no longer a saved row.
+    /// Accepts gaps (any status but in the library): an Uncertain one's near match is set aside, so it shows as Never in
+    /// library or Removed and later checks keep it that way. One save for the lot. Returns how many were newly accepted;
+    /// a track that isn't a saved gap, or is already accepted, is skipped.
     @discardableResult
-    func setConfirmed(_ confirmed: Bool, artist: String, track: String) throws -> Bool {
+    func accept(_ tracks: [(artist: String, track: String)]) throws -> Int {
+        let keys = Set(tracks.map { LibraryGapsEngine.key(artist: $0.artist, track: $0.track) })
+        guard !keys.isEmpty else { return 0 }
+        var entries: [String: LibraryPresenceEntry] = [:]
+        for entry in try modelContext.fetch(FetchDescriptor<LibraryPresenceEntry>()) where keys.contains(entry.matchKey) {
+            entries[entry.matchKey] = entry
+        }
+        var done = try acceptedKeys()
+        var count = 0
+        for (artist, track) in tracks {
+            let key = LibraryGapsEngine.key(artist: artist, track: track)
+            guard !done.contains(key), let entry = entries[key] else { continue }
+            let unavailable = entry.inLibrary && entry.cloudStatus != nil
+            guard !entry.inLibrary || unavailable else { continue }
+            modelContext.insert(LibraryGapDismissal(matchKey: key, artist: artist, track: track, dismissedAt: .now, nearMatch: entry.inLibrary ? nil : entry.nearMatch))
+            if !entry.inLibrary { entry.nearMatch = nil }
+            done.insert(key)
+            count += 1
+        }
+        if count > 0 { try modelContext.save() }
+        return count
+    }
+
+    /// Accepts one gap (`true`) or undoes it (`false`): the track goes back to the main list, with its near match
+    /// restored if it was Uncertain. Returns false when there was nothing to do.
+    @discardableResult
+    func setAccepted(_ accepted: Bool, artist: String, track: String) throws -> Bool {
+        if accepted { return try accept([(artist, track)]) == 1 }
         let key = LibraryGapsEngine.key(artist: artist, track: track)
-        var entryDescriptor = FetchDescriptor<LibraryPresenceEntry>(predicate: #Predicate { $0.matchKey == key })
-        entryDescriptor.fetchLimit = 1
-        guard let entry = try modelContext.fetch(entryDescriptor).first else { return false }
         var descriptor = FetchDescriptor<LibraryGapDismissal>(predicate: #Predicate { $0.matchKey == key })
         descriptor.fetchLimit = 1
-        let existing = try modelContext.fetch(descriptor).first
-        if confirmed {
-            guard !entry.inLibrary, let near = entry.nearMatch else { return false }
-            if let existing {
-                existing.nearMatch = near
-            } else {
-                modelContext.insert(LibraryGapDismissal(matchKey: key, artist: artist, track: track, dismissedAt: .now, nearMatch: near))
-            }
-            entry.nearMatch = nil
-        } else if let existing {
-            if !entry.inLibrary, entry.nearMatch == nil { entry.nearMatch = existing.nearMatch }
-            modelContext.delete(existing)
+        guard let existing = try modelContext.fetch(descriptor).first else { return false }
+        var entryDescriptor = FetchDescriptor<LibraryPresenceEntry>(predicate: #Predicate { $0.matchKey == key })
+        entryDescriptor.fetchLimit = 1
+        if let entry = try modelContext.fetch(entryDescriptor).first, !entry.inLibrary, entry.nearMatch == nil {
+            entry.nearMatch = existing.nearMatch
         }
+        modelContext.delete(existing)
         try modelContext.save()
         return true
     }
 }
 
 extension Notification.Name {
-    /// The saved Library Gaps status or confirmations changed outside the tool itself (a backup restore).
+    /// The saved Library Gaps status or acceptances changed outside the tool itself (a backup restore).
     static let libraryGapsDidChange = Notification.Name("LibraryGapsDidChange")
 }
 
 @ModelActor
 private actor LibraryGapBadgeReader {
     /// Keys of tracks to mark: not in the library (never there or removed) or greyed out in Music — not the
-    /// uncertain ones, which are probably present under another name. A track the user has confirmed keeps its mark;
-    /// confirming only stops Library Gaps asking about it.
+    /// uncertain ones, which are probably present under another name, and not the ones the person has accepted.
     func gapKeys() throws -> Set<String> {
+        let accepted = Set(try modelContext.fetch(FetchDescriptor<LibraryGapDismissal>()).map(\.matchKey))
         var keys = Set<String>()
-        for entry in try modelContext.fetch(FetchDescriptor<LibraryPresenceEntry>()) {
+        for entry in try modelContext.fetch(FetchDescriptor<LibraryPresenceEntry>()) where !accepted.contains(entry.matchKey) {
             let missing = !entry.inLibrary && entry.nearMatch == nil
             let unavailable = entry.inLibrary && entry.cloudStatus != nil
             if missing || unavailable { keys.insert(entry.matchKey) }
@@ -324,11 +345,11 @@ enum LibraryGapsRunner {
         let store = LibraryPresenceStore(modelContainer: container)
         let existing = try await store.records()
         let previous = try await store.lastCheck()?.checkedAt
-        let confirmed = try await store.confirmedKeys()
+        let accepted = try await store.acceptedKeys()
         let t3 = Date()
         let now = Date()
         let (changed, tracked, orphans) = await Task.detached(priority: .userInitiated) {
-            let all = LibraryGapsEngine.check(usage: usage, apple: apple, existing: existing, previousCheck: previous, now: now, confirmed: confirmed)
+            let all = LibraryGapsEngine.check(usage: usage, apple: apple, existing: existing, previousCheck: previous, now: now, accepted: accepted)
             return (LibraryGapsEngine.changes(from: all, existing: existing), all.count, LibraryGapsEngine.orphanKeys(existing: existing, usage: usage))
         }.value
         let t4 = Date()
@@ -354,7 +375,7 @@ enum LibraryGapsRunner {
 #if DEBUG
 /// Verification hook: `SCROBLYTICS_LIBGAPS_DUMP=/path/out.txt` (with SCROBLYTICS_STORE_PATH on a COPY of the store)
 /// runs the check three times against live Music — plain; after pretending the top never-seen track used to be in
-/// the library; after confirming an Uncertain one — and writes counts, timings and the gap rows.
+/// the library; after accepting an Uncertain one — and writes counts, timings and the gap rows.
 enum LibraryGapsDebugEval {
     @MainActor
     static func runHeadlessIfRequested(container: ModelContainer) {
@@ -443,8 +464,7 @@ enum LibraryGapsDebugEval {
                     out.append("QUERY ERROR: \(error)")
                 }
 
-                // Confirm: an Uncertain track is confirmed as not in the library. The saved table may also hold the old
-                // "dismissals" (no stored near match), which must mean nothing.
+                // Accept: an Uncertain track is accepted as not in the library.
                 let context = container.mainContext
                 func tableCount() throws -> Int { try context.fetch(FetchDescriptor<LibraryGapDismissal>()).count }
                 func queryNotInLibrary() async throws -> Set<String> {
@@ -467,7 +487,7 @@ enum LibraryGapsDebugEval {
                     await badge.load(container: container, force: true)
                     return badge.keys
                 }
-                out.append("OLD dismissals in the table: \(try tableCount()); counted as confirmed: \(try await store.confirmedKeys().count) (expected 0)")
+                out.append("ACCEPTED before: \(try await store.acceptedKeys().count) (table \(try tableCount()))")
                 if let victim = records.values.first(where: { $0.status == .uncertain }) {
                     let originalNear = victim.nearMatch
                     let expectedAfter: LibraryGapStatus = victim.lastSeenAt != nil ? .removed : .neverInLibrary
@@ -476,40 +496,36 @@ enum LibraryGapsDebugEval {
                     let beforeQuery = try await queryNotInLibrary()
                     out.append("UNCERTAIN victim: \(victim.artist) — \(victim.track) near=\(originalNear ?? "nil") | in badge=\(beforeBadge.contains(victim.matchKey)) in Query notInLibrary=\(beforeQuery.contains(victim.matchKey)) (expected false false)")
 
-                    let accepted = try await store.setConfirmed(true, artist: victim.artist, track: victim.track)
+                    let accepted = try await store.setAccepted(true, artist: victim.artist, track: victim.track)
                     var now = try await store.records()[victim.matchKey]!
                     let after = try await statusCounts()
                     let afterBadge = await badgeKeys()
                     let afterQuery = try await queryNotInLibrary()
-                    out.append("CONFIRM accepted=\(accepted) status=\(now.status.rawValue) (expected \(expectedAfter.rawValue)) nearMatch=\(now.nearMatch ?? "nil") | in badge=\(afterBadge.contains(victim.matchKey)) in Query notInLibrary=\(afterQuery.contains(victim.matchKey)) (expected true true)")
-                    out.append("COUNTS shift: uncertain \(before[.uncertain] ?? 0)->\(after[.uncertain] ?? 0), \(expectedAfter.rawValue) \(before[expectedAfter] ?? 0)->\(after[expectedAfter] ?? 0), total gaps \(before.values.reduce(0, +))->\(after.values.reduce(0, +)); badge keys +\(afterBadge.count - beforeBadge.count) (expected -1, +1, same total, +1)")
-                    out.append("LIST under All: \(LibraryGapsView.Filter.all.matches(now.status)) under its own filter: \(LibraryGapsView.Filter.allCases.filter { $0 != .all && $0.matches(now.status) }.map(\.label))")
-                    let unknownKeyAccepted = try await store.setConfirmed(true, artist: "no such artist", track: "no such track")
-                    var settledAccepted: Bool?
-                    if let settled = try await store.records().values.first(where: { $0.status == .neverInLibrary }) {
-                        settledAccepted = try await store.setConfirmed(true, artist: settled.artist, track: settled.track)
-                    }
-                    out.append("CONFIRM refused: unknown track=\(unknownKeyAccepted) never-in-library track=\(String(describing: settledAccepted)) (expected false, Optional(false))")
+                    out.append("ACCEPT accepted=\(accepted) status=\(now.status.rawValue) (expected \(expectedAfter.rawValue)) nearMatch=\(now.nearMatch ?? "nil") | in badge=\(afterBadge.contains(victim.matchKey)) in Query notInLibrary=\(afterQuery.contains(victim.matchKey)) (expected false true)")
+                    out.append("COUNTS shift: uncertain \(before[.uncertain] ?? 0)->\(after[.uncertain] ?? 0), \(expectedAfter.rawValue) \(before[expectedAfter] ?? 0)->\(after[expectedAfter] ?? 0), total gaps \(before.values.reduce(0, +))->\(after.values.reduce(0, +)); badge keys +\(afterBadge.count - beforeBadge.count) (expected -1, +1, same total, +0)")
+                    let unknownKeyAccepted = try await store.setAccepted(true, artist: "no such artist", track: "no such track")
+                    let again = try await store.setAccepted(true, artist: victim.artist, track: victim.track)
+                    out.append("ACCEPT refused: unknown track=\(unknownKeyAccepted) already accepted=\(again) (expected false, false)")
 
                     summarize("RUN3", try await LibraryGapsRunner.run(container: container))
                     now = try await store.records()[victim.matchKey]!
-                    out.append("SURVIVES a re-check: status=\(now.status.rawValue) confirmed=\(try await store.confirmedKeys() == [victim.matchKey]) (expected \(expectedAfter.rawValue), true)")
+                    out.append("SURVIVES a re-check: status=\(now.status.rawValue) accepted=\(try await store.acceptedKeys().contains(victim.matchKey)) (expected \(expectedAfter.rawValue), true)")
 
                     // Native backup round trip.
                     let document = try NativeBackupEngine.makeDocument(context: context)
                     let (archive, summary) = try NativeBackupEngine.inspect(document: document)
                     let archived = archive.dismissedLibraryGaps ?? []
                     out.append("BACKUP archive holds \(archived.count) record(s), victim near match kept=\(archived.first { LibraryGapsEngine.key(artist: $0.artist, track: $0.track) == victim.matchKey }?.nearMatch == originalNear) summary=\(summary.description)")
-                    try await store.setConfirmed(false, artist: victim.artist, track: victim.track)
+                    try await store.setAccepted(false, artist: victim.artist, track: victim.track)
                     now = try await store.records()[victim.matchKey]!
-                    out.append("UNDO: status=\(now.status.rawValue) near match restored=\(now.nearMatch == originalNear) in badge=\(await badgeKeys().contains(victim.matchKey)) confirmed=\(try await store.confirmedKeys().isEmpty) (expected uncertain, true, false, true)")
+                    out.append("UNDO: status=\(now.status.rawValue) near match restored=\(now.nearMatch == originalNear) in badge=\(await badgeKeys().contains(victim.matchKey)) accepted=\(try await store.acceptedKeys().contains(victim.matchKey)) (expected uncertain, true, false, false)")
                     try NativeBackupEngine.restoreDismissedLibraryGaps(archive.dismissedLibraryGaps, context: context)
-                    out.append("BACKUP restored: confirmed=\(try await store.confirmedKeys() == [victim.matchKey])")
+                    out.append("BACKUP restored: accepted=\(try await store.acceptedKeys().contains(victim.matchKey))")
                     summarize("RUN3b", try await LibraryGapsRunner.run(container: container))
                     now = try await store.records()[victim.matchKey]!
                     out.append("BACKUP restore then a check -> status=\(now.status.rawValue) (expected \(expectedAfter.rawValue))")
                     try NativeBackupEngine.restoreDismissedLibraryGaps(nil, context: context)
-                    out.append("BACKUP old archive (nil) keeps confirmations: \(try await store.confirmedKeys() == [victim.matchKey])")
+                    out.append("BACKUP old archive (nil) keeps acceptances: \(try await store.acceptedKeys().contains(victim.matchKey))")
                     if var json = try JSONSerialization.jsonObject(with: document.data) as? [String: Any] {
                         json.removeValue(forKey: "dismissedLibraryGaps")
                         let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
@@ -517,32 +533,31 @@ enum LibraryGapsDebugEval {
                         out.append("BACKUP archive without the field decodes: \(String(describing: old.dismissedLibraryGaps))")
                     }
                     try NativeBackupEngine.restoreDismissedLibraryGaps([], context: context)
-                    out.append("BACKUP archive with none clears: \(try await store.confirmedKeys().isEmpty)")
+                    out.append("BACKUP archive with none clears: \(try await store.acceptedKeys().isEmpty)")
 
-                    // Retired dismissals (no near match) mean nothing, and a check removes them.
+                    // Acceptances for tracks with no saved status describe nothing, and a check removes them.
                     context.insert(LibraryGapDismissal(matchKey: "old-1", artist: "x", track: "y", dismissedAt: .now))
-                    context.insert(LibraryGapDismissal(matchKey: "old-2", artist: "x", track: "z", dismissedAt: .now))
                     try context.save()
-                    out.append("RETIRED dismissals ignored: confirmed=\(try await store.confirmedKeys().count) table=\(try tableCount()) (expected 0, 2)")
                     summarize("RUN3c", try await LibraryGapsRunner.run(container: container))
-                    out.append("RETIRED dismissals purged by a check: table=\(try tableCount()) (expected 0)")
+                    out.append("STRAY acceptance purged by a check: table=\(try tableCount()) (expected 0)")
 
-                    // A confirmation ends when the track turns up in the library.
-                    try await store.setConfirmed(true, artist: victim.artist, track: victim.track)
+                    // An acceptance ends when the track turns up in the library.
+                    try await store.setAccepted(true, artist: victim.artist, track: victim.track)
                     var back = try await store.records()[victim.matchKey]!
                     back.inLibrary = true
                     try await store.apply(changed: [back], checkedAt: (try await store.lastCheck())!.checkedAt, libraryTrackCount: 0, trackedCount: 0)
-                    out.append("TRACK back in the library: confirmation cleared=\(try await store.confirmedKeys().isEmpty) table=\(try tableCount())")
+                    out.append("TRACK back in the library: acceptance cleared=\(try await store.acceptedKeys().isEmpty) table=\(try tableCount())")
                     summarize("RUN3d (missing again)", try await LibraryGapsRunner.run(container: container))
                     now = try await store.records()[victim.matchKey]!
                     out.append("MISSING again -> status=\(now.status.rawValue) (expected uncertain: it needs reviewing again)")
-                    try await store.setConfirmed(true, artist: victim.artist, track: victim.track)
+                    try await store.setAccepted(true, artist: victim.artist, track: victim.track)
                 }
                 do {
                     let badge = LibraryGapBadgeStore()
                     await badge.load(container: container, force: true)
                     records = try await store.records()
-                    let expected = Set(records.values.filter { $0.status == .removed || $0.status == .neverInLibrary || $0.status == .unavailable }.map(\.matchKey))
+                    let accepted = try await store.acceptedKeys()
+                    let expected = Set(records.values.filter { ($0.status == .removed || $0.status == .neverInLibrary || $0.status == .unavailable) && !accepted.contains($0.matchKey) }.map(\.matchKey))
                     out.append("BADGE keys=\(badge.keys.count) expected=\(expected.count) equal=\(badge.keys == expected) (uncertain excluded=\(records.values.filter { $0.status == .uncertain }.allSatisfy { !badge.keys.contains($0.matchKey) }))")
                     if let sample = records.values.first(where: { badge.keys.contains($0.matchKey) }), let present = records.values.first(where: { $0.status == .present }) {
                         out.append("BADGE gap track -> \(badge.isGap(artist: sample.artist, track: sample.track)); present track -> \(badge.isGap(artist: present.artist, track: present.track))")

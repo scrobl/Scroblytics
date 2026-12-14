@@ -274,7 +274,7 @@ enum NativeBackupEngine {
 
         var description: String {
             var text = "\(albums) album edits · \(tracks) track edits · \(customImages) images · \(flaggedTracks) flagged tracks · \(savedQueries) saved queries"
-            if dismissedLibraryGaps > 0 { text += " · \(dismissedLibraryGaps) confirmed library gaps" }
+            if dismissedLibraryGaps > 0 { text += " · \(dismissedLibraryGaps) accepted library gaps" }
             if lovedAuditDecisions > 0 { text += " · \(lovedAuditDecisions) loved-audit decisions" }
             if releaseYearDecisions > 0 { text += " · \(releaseYearDecisions) release-year decisions" }
             if tagRules > 0 { text += " · \(tagRules) tag rules" }

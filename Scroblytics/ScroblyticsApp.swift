@@ -238,6 +238,7 @@ struct ScroblyticsApp: App {
         GoalsChecks.runHeadlessIfRequested(container: modelContainer)
         AutoPlaylistChecks.runHeadlessIfRequested(container: modelContainer)
         LibraryHealthChecks.runHeadlessIfRequested(container: modelContainer)
+        LibraryGapsChecks.runHeadlessIfRequested()
         BackupCoverageChecks.runHeadlessIfRequested()
         ReleaseYearAuditChecks.runHeadlessIfRequested(container: modelContainer)
         SongsWithoutAlbumsChecks.runHeadlessIfRequested(container: modelContainer)

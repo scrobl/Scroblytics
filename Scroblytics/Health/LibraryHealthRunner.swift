@@ -43,8 +43,8 @@ final class LibraryHealthRunner {
 
     /// The order the checks run in: the quick ones first, so the page fills in while the slower ones read.
     static let runOrder: [HealthCheck] = [
-        .sync, .historyRecheck, .backup, .playlists, .goals, .oddNames, .originChanged, .duplicates, .releaseDate, .albumMatch,
-        .mergedEditions, .unscrobbled, .loved, .releaseYear, .noAlbum, .libraryGaps,
+        .sync, .historyRecheck, .backup, .playlists, .goals, .oddNames, .staleRecords, .originChanged, .duplicates, .releaseDate, .albumMatch,
+        .mergedEditions, .songLengths, .albumPictures, .unscrobbled, .loved, .releaseYear, .noAlbum, .libraryGaps,
     ]
 
     func run(_ check: HealthCheck) async -> HealthOutcome {
@@ -58,10 +58,13 @@ final class LibraryHealthRunner {
             case .playlists: return try playlists()
             case .goals: return try await goals()
             case .oddNames: return try await oddNames()
+            case .staleRecords: return await staleRecords()
             case .duplicates: return try await duplicates()
             case .releaseDate: return try await releaseDate()
             case .albumMatch: return try await albumMatch()
             case .mergedEditions: return try await mergedEditions()
+            case .songLengths: return try await songLengths()
+            case .albumPictures: return try await albumPictures()
             case .unscrobbled: return try await unscrobbled()
             case .loved: return try await loved()
             case .releaseYear: return try await releaseYear()
@@ -105,6 +108,40 @@ final class LibraryHealthRunner {
     private static func number(_ count: Int) -> String { count.formatted() }
     private static func plural(_ count: Int, _ one: String, _ many: String) -> String { "\(count.formatted()) \(count == 1 ? one : many)" }
     private static func day(_ date: Date) -> String { date.formatted(.dateTime.month(.abbreviated).day().year()) }
+
+    /// The stale records the review sheet shows (Library › Review Stale Records…), worked out the same way.
+    private func staleRecords() async -> HealthOutcome {
+        let review = StaleRecordReviewModel()
+        await review.refresh(container: container)
+        if let message = review.errorMessage { return .failed(message) }
+        return Self.staleRecords(review.plan)
+    }
+
+    /// The finding for a stale records plan: what Apply in the review sheet would change, so the row is clean when there is nothing to
+    /// do. Replaced entries whose saved details can move come first, then entries that hold nothing (removed when the sheet is applied).
+    /// Saved details with no likely replacement are only mentioned: nothing shows them, they are kept in case the music is played again
+    /// under that name, and forgetting them is the person's choice in the sheet.
+    static func staleRecords(_ plan: StaleRecordPlan) -> HealthOutcome {
+        var items = plan.items.map { item -> HealthItem in
+            let kind = item.kind == .album ? "Album" : "Song"
+            var detail = "\(kind) · \(item.holds.joined(separator: ", "))"
+            if let next = item.candidates.first { detail += " · now likely “\(next.title)”" }
+            return HealthItem(key: "move|\(item.kind)|\(item.staleKey)", title: "\(item.staleArtist) — \(item.staleTitle)", detail: detail)
+        }
+        items += plan.unusedLabels.map {
+            HealthItem(key: "unused|\($0)", title: $0, detail: "Holds nothing; removed when the review is applied")
+        }
+        var parts: [String] = []
+        if !plan.items.isEmpty { parts.append(plural(plan.items.count, "replaced entry has saved details to move", "replaced entries have saved details to move")) }
+        if !plan.unusedLabels.isEmpty { parts.append(plural(plan.unusedLabels.count, "unused entry can be removed", "unused entries can be removed")) }
+        var note = "Entries are replaced when a name changes, usually after a correction on Last.fm. Review Stale Records moves saved details "
+            + "to the entry that replaced each one and removes the unused ones."
+        if !plan.leftAlone.isEmpty {
+            note += " The review also lists \(plural(plan.leftAlone.count, "entry", "entries")) with saved details and nothing like it played now; "
+                + "they aren’t counted here, and the review can forget them if you like."
+        }
+        return .of(HealthFindings(items: items, subtitle: parts.joined(separator: "; "), note: note))
+    }
 
     // MARK: Setup and data safety
 
@@ -335,6 +372,49 @@ final class LibraryHealthRunner {
             subtitle: "An edition with tracks of its own is being counted with the standard album",
             note: "Only albums whose tracklist has been looked up can be judged."
         ))
+    }
+
+    /// The songs played most, by the same identity Missing Data's rows have.
+    static func mostPlayedTracks(_ plays: [ScrobbleSnapshot], limit: Int) -> Set<QueryEntityID> {
+        var counts: [QueryEntityID: Int] = [:]
+        for play in plays where !play.trackName.isEmpty {
+            counts[QueryEntityID(target: .track, artist: play.artistName, name: play.trackName), default: 0] += 1
+        }
+        let top = counts.sorted { $0.value != $1.value ? $0.value > $1.value : ($0.key.artist, $0.key.name) < ($1.key.artist, $1.key.name) }
+        return Set(top.prefix(limit).map(\.key))
+    }
+
+    /// Missing Data's Duration field: songs looked up with no length found (those still waiting aren't counted).
+    private func songLengths() async throws -> HealthOutcome {
+        let rows = await missingData("duration", target: .track)
+        let top = Self.mostPlayedTracks(try await plays(), limit: limit)
+        let found = rows.filter { $0.bucket == .missing && top.contains($0.id) }
+        return .of(HealthFindings(
+            items: Self.items(found),
+            subtitle: "Their plays add no time to Time listened, \(HealthState.among(mostPlayed, "songs").lowercased())",
+            note: "Songs still waiting to be looked up aren’t counted. You can set a length on the song’s page, or from Missing Data."
+        ))
+    }
+
+    /// Missing Data's Images field, for albums whose picture lookup has already run and found nothing (the background lookup is still
+    /// working on the others). A compilation counts once every artist's copy of it has been looked up.
+    private func albumPictures() async throws -> HealthOutcome {
+        let plays = try await plays()
+        let rows = await missingData("images", target: .album)
+        let top = Self.mostPlayedAlbums(plays, limit: limit)
+        let compilations = QueryCompilationIndex.index(for: plays)
+        let found = rows.filter { $0.bucket == .missing && top.contains($0.id) && pictureLookedUp(artist: $0.artist, album: $0.name, compilations: compilations) }
+        return .of(HealthFindings(
+            items: Self.items(found),
+            subtitle: "No picture was found for them, \(HealthState.among(mostPlayed, "albums").lowercased())",
+            note: "Albums whose picture is still being looked up aren’t counted. You can choose a picture from the album’s page."
+        ))
+    }
+
+    private func pictureLookedUp(artist: String, album: String, compilations: QueryCompilationIndex) -> Bool {
+        let artists = TextNormalization.isCompilationArtist(artist) ? (compilations.artists[album] ?? []) : [artist]
+        guard !artists.isEmpty else { return false }
+        return artists.allSatisfy { ReleaseDateEngine.albumRow(context: context, artist: $0, album: album)?.imageResolvedAt != nil }
     }
 
     // MARK: Checks that read Music

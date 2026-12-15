@@ -363,7 +363,14 @@ struct ContentView: View {
                 if staleReview.shouldAutoPresent { showingStaleReview = true }
             }
         }
-        .sheet(isPresented: $showingStaleReview) {
+        .onReceive(NotificationCenter.default.publisher(for: .staleRecordReviewRequested)) { _ in
+            showingStaleReview = true
+            Task { await staleReview.refresh(container: modelContainer) }
+        }
+        // Library health counts the same entries, so its row follows what the review did.
+        .sheet(isPresented: $showingStaleReview, onDismiss: {
+            Task { await LibraryHealthStore.shared.recheck(.staleRecords, container: modelContainer) }
+        }) {
             StaleRecordReviewView(model: staleReview, modelContainer: modelContainer) { showingStaleReview = false }
         }
         .onReceive(NotificationCenter.default.publisher(for: DurationEngine.progressNotification)) { notification in

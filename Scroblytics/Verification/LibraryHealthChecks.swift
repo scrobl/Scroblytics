@@ -26,6 +26,7 @@ enum LibraryHealthChecks {
                 if !ok { failures += 1 }
             }
             rules(check)
+            do { try await staleRecords(check) } catch { check("stale records are counted on a made-up library", false, "\(error)") }
             do {
                 try await report(check, snapshots: environment["SCROBLYTICS_HEALTH_SNAPSHOT"])
             } catch {
@@ -34,6 +35,89 @@ enum LibraryHealthChecks {
             print(failures == 0 ? "LibraryHealthChecks: all passed" : "LibraryHealthChecks: \(failures) failed")
             exit(failures == 0 ? 0 : 1)
         }
+    }
+
+    // MARK: - Stale records
+
+    /// The stale records check on a made-up library: it counts exactly the entries the review sheet offers to move, leaves out the ones
+    /// holding nothing and the ones with nowhere to go, and is clean once the review is applied.
+    @MainActor private static func staleRecords(_ check: (String, Bool, String) -> Void) async throws {
+        let container = try ModelContainer(for: Schema(AppSchema.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let now = Date()
+        let artist = Artist(normalizedName: TextNormalization.artistIdentityKey("Artist B"), name: "Artist B")
+        context.insert(artist)
+        func album(_ title: String) -> Album {
+            let row = Album(identityKey: TextNormalization.albumIdentityKey(artist: "Artist B", album: title), title: title,
+                            normalizedTitle: TextNormalization.normalizeAlbumName(title), artist: nil)
+            context.insert(row)
+            return row
+        }
+        func track(_ title: String) -> Track {
+            let row = Track(identityKey: TextNormalization.lovedKey(artist: "Artist B", track: title), title: title,
+                            normalizedTitle: TextNormalization.normalizeTrackTitle(title), artist: nil)
+            context.insert(row)
+            return row
+        }
+        // What is played now: the album and song under their corrected names.
+        for index in 0..<3 {
+            context.insert(Scrobble(artistName: "Artist B", albumName: "Big Album Again", trackName: "Song One (Remastered)", imageURL: nil,
+                                    playedAt: now.addingTimeInterval(-Double(index) * 3_600), lastConfirmedAt: now))
+        }
+        let liveAlbum = album("Big Album Again")
+        let liveTrack = track("Song One (Remastered)")
+        // Replaced entries: two holding something you saved, one holding nothing, one with nothing like it played now.
+        let oldAlbum = album("Big Album")
+        oldAlbum.releaseDateOverride = "2001"
+        let oldTrack = track("Song one")
+        oldTrack.bpmOverride = 120
+        let unused = track("Song gone")
+        let orphan = track("Something else entirely")
+        orphan.durationOverrideSeconds = 200
+        try context.save()
+        for row in [liveAlbum, oldAlbum] { row.artist = artist }
+        for row in [liveTrack, oldTrack, unused, orphan] { row.artist = artist }
+        try context.save()
+        await ScrobbleHistoryCache.shared.invalidate()
+
+        let runner = LibraryHealthRunner(container: container, music: nil, musicOpen: { false })
+        let review = StaleRecordReviewModel()
+        await review.refresh(container: container)
+        let offered = Set(review.plan.items.map(\.staleTitle))
+        check("the review offers the two replaced entries with saved details", offered == ["Big Album", "Song one"]
+              && review.plan.leftAlone.count == 1 && review.plan.unusedLabels.count == 1, "\(offered) \(review.plan.leftAlone) \(review.plan.unusedLabels)")
+        guard case .found(let findings) = await runner.run(.staleRecords) else {
+            check("stale records: the check finds them", false, "")
+            return
+        }
+        check("stale records: the check counts what Apply would change, the moves first", findings.items.count == 3 && !findings.urgent
+              && Set(findings.items.prefix(2).map(\.title)) == ["Artist B — Big Album", "Artist B — Song one"]
+              && findings.items.last?.title == "Artist B — Song gone (track)", "\(findings.items.map(\.title))")
+        check("…saying how many of each", findings.subtitle == "2 replaced entries have saved details to move; 1 unused entry can be removed", findings.subtitle)
+        check("…and mentions the entry with nowhere to go without counting it", findings.note?.contains("lists 1 entry with saved details") == true, findings.note ?? "")
+        check("…saying what each holds and where it would go",
+              findings.items.contains { $0.detail == "Album · release date · now likely “Big Album Again”" }
+              && findings.items.contains { $0.detail == "Song · BPM · now likely “Song One (Remastered)”" }, "\(findings.items.map(\.detail))")
+        check("its row is worth a look and opens the review", HealthCheck.staleRecords.tool == nil && !HealthCheck.staleRecords.needsMusic, "")
+
+        check("forgetting is off unless asked for", !review.forgetLeftAlone, "")
+        review.apply(container: container)
+        let after = await runner.run(.staleRecords)
+        check("once the review is applied the check is clean, though the entry left as is remains", after == .clean
+              && orphan.modelContext != nil && orphan.durationOverrideSeconds == 200, "\(after)")
+        var onlyLeft = StaleRecordPlan()
+        onlyLeft.leftAlone = ["Artist B — Something else entirely (duration)"]
+        check("entries with nowhere to go alone don't flag the check", LibraryHealthRunner.staleRecords(onlyLeft) == .clean, "")
+
+        await review.refresh(container: container)
+        check("the review still lists it", review.plan.leftAlone.count == 1 && review.plan.items.isEmpty, "\(review.plan.leftAlone)")
+        review.forgetLeftAlone = true
+        review.apply(container: container)
+        let remaining = (try? context.fetch(FetchDescriptor<Track>()))?.map(\.title).sorted() ?? []
+        check("asked to, the review forgets it and nothing else", remaining == ["Song One (Remastered)"] && liveTrack.bpmOverride == 120, "\(remaining)")
+        await review.refresh(container: container)
+        check("…and then has nothing more to list", review.plan.isEmpty && review.plan.leftAlone.isEmpty, "")
+        check("…and the saved details moved to the entries played now", liveAlbum.releaseDateOverride == "2001" && liveTrack.bpmOverride == 120, "")
     }
 
     // MARK: - Rules
@@ -104,7 +188,7 @@ enum LibraryHealthChecks {
         let ids = LibraryHealthRunner.runOrder
         check("every check is run once", Set(ids).count == HealthCheck.allCases.count && ids.count == HealthCheck.allCases.count, "")
         check("every finding has a tool or an action of its own",
-              HealthCheck.allCases.allSatisfy { $0.tool != nil || [.sync, .backup, .historyRecheck, .originChanged].contains($0) }, "")
+              HealthCheck.allCases.allSatisfy { $0.tool != nil || [.sync, .backup, .historyRecheck, .originChanged, .staleRecords].contains($0) }, "")
         check("“among” names the amount", HealthState.among(500, "albums") == "Among your 500 most-played albums" && HealthState.among(0, "songs") == "Among all your songs", "")
         let old = Data(#"{"records":{},"setAside":{}}"#.utf8)
         check("results saved before the setting existed still load, at 500",
@@ -187,6 +271,11 @@ enum LibraryHealthChecks {
         origin.cityName = "City A"
         origin.countryName = "Country A"
         context.insert(origin)
+        // Song lengths: "Song one" was looked up and none was found; "Song two" has one; the others are still waiting.
+        context.insert(TrackDurationCacheEntry(cacheKey: DurationEngine.cacheKey(artist: "Artist A", track: "Song one"), seconds: nil, cachedAt: now))
+        context.insert(TrackDurationCacheEntry(cacheKey: DurationEngine.cacheKey(artist: "Artist A", track: "Song two"), seconds: 200, cachedAt: now))
+        // Pictures: "Album one" was looked up and none was found; "MidDle words" is still waiting for its lookup.
+        album.imageResolvedAt = now
         // Set once both are in the database, which is what keeps the link.
         album.artist = artist
         undated.artist = artist
@@ -244,6 +333,12 @@ enum LibraryHealthChecks {
         expect(.oddNames, 1)
         expect(.releaseDate, 1)
         expect(.mergedEditions, 0)
+        expect(.songLengths, 1)
+        expect(.albumPictures, 1)
+        check("the song with no length is the one looked up, not those still waiting", state1[.songLengths]?.examples.map(\.title) == ["Song one — Artist A"],
+              "\(state1[.songLengths]?.examples ?? [])")
+        check("the album with no picture is the one looked up, not the one still waiting", state1[.albumPictures]?.examples.map(\.title) == ["Album one — Artist A"],
+              "\(state1[.albumPictures]?.examples ?? [])")
         expect(.unscrobbled, 1)
         expect(.loved, 1)
         expect(.releaseYear, 1)
@@ -352,7 +447,13 @@ enum LibraryHealthChecks {
         LibraryHealthStore.prepare(.albumMatch, container: container)
         let match = ToolFilterSettingsStore.load(MissingDataView.Options.self, toolId: MissingDataView.toolId, context: context, default: MissingDataView.defaultOptions)
         check("and on uncertain album matches", match.fieldID == "albumMatch" && MissingDataField.all.contains { $0.id == match.fieldID }, "\(match)")
-        check("the other field names exist too", ["releaseDate", "mergedEditions"].allSatisfy { id in MissingDataField.all.contains { $0.id == id } }, "")
+        check("the other field names exist too", ["releaseDate", "mergedEditions", "duration", "images"].allSatisfy { id in MissingDataField.all.contains { $0.id == id } }, "")
+        LibraryHealthStore.prepare(.songLengths, container: container)
+        let lengths = ToolFilterSettingsStore.load(MissingDataView.Options.self, toolId: MissingDataView.toolId, context: context, default: MissingDataView.defaultOptions)
+        check("song lengths open Missing Data on songs' durations", lengths.fieldID == "duration" && lengths.target == .track, "\(lengths)")
+        LibraryHealthStore.prepare(.albumPictures, container: container)
+        let pictures = ToolFilterSettingsStore.load(MissingDataView.Options.self, toolId: MissingDataView.toolId, context: context, default: MissingDataView.defaultOptions)
+        check("album pictures open it on albums' images", pictures.fieldID == "images" && pictures.target == .album, "\(pictures)")
 
         if let snapshots { try await snapshot(store: store, container: container, folder: snapshots, runner: runner(mostPlayed: store.state.mostPlayedLimit)) }
     }

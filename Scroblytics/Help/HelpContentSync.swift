@@ -137,11 +137,11 @@ extension HelpContent {
             summary: "What they are and what the review sheet does.",
             blocks: [
                 .paragraph("Sync only ever adds albums and tracks to your library; it never removes one when its plays go away. If a scrobble is corrected on Last.fm (a retitled album, a changed artist credit, a renamed track), the corrected plays create new entries, and anything you saved on the old entry — a match decision, a release-date, duration or BPM override, a custom image — is left stranded on it."),
-                .paragraph("A **stale record** is an album or track entry that no current scrobble produces. After each sync the app looks for them. The review sheet opens by itself when there are new proposals, and you can open it any time from the toolbar Sync menu or **Library › Review Stale Records…**."),
+                .paragraph("A **stale record** is an album or track entry that no current scrobble produces. After each sync the app looks for them. The review sheet opens by itself when there are new proposals, and you can open it any time from the toolbar Sync menu or **Library › Review Stale Records…**. [Library health](help://tool-library-health) lists the ones Apply would change."),
                 .heading("What it proposes"),
                 .bullets([
                     "**Move** saved data from a stale entry to a likely replacement: same artist (or one credit containing the other as whole words) and a matching or contained title. Up to 5 candidates are offered when there is more than one.",
-                    "Stale entries that hold saved data but have no plausible replacement are listed and left as they are.",
+                    "Stale entries that hold saved data but have no plausible replacement are listed and left as they are, in case that music is played again under the same name (the next sync then uses the same entry, and what you saved shows again). Tick **Also forget the saved details** to remove them instead; it is off by default and can’t be undone.",
                     "Stale entries that hold nothing can be **removed** (the option is on by default).",
                 ]),
                 .paragraph("Nothing changes until you press **Apply**. Applying copies only fields the new entry doesn’t already have, drops the old values for fields it does, and deletes the old entry. Your scrobbles are never touched. **Cancel** dismisses the current set of proposals so the sheet doesn’t reopen for them."),

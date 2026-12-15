@@ -7,7 +7,8 @@ import Foundation
 /// One thing the report checks, in the order the report lists them within a group.
 enum HealthCheck: String, CaseIterable, Codable, Identifiable, Sendable {
     case unscrobbled, playlists, backup, sync, historyRecheck, duplicates, loved, releaseDate, releaseYear, albumMatch, mergedEditions,
-         oddNames, originChanged, noAlbum, libraryGaps, goals
+         songLengths, albumPictures,
+         oddNames, staleRecords, originChanged, noAlbum, libraryGaps, goals
 
     var id: String { rawValue }
 
@@ -24,7 +25,10 @@ enum HealthCheck: String, CaseIterable, Codable, Identifiable, Sendable {
         case .releaseYear: "Release year differs from Apple Music"
         case .albumMatch: "Uncertain album matches"
         case .mergedEditions: "Editions that may be merged by mistake"
+        case .songLengths: "Songs with no length"
+        case .albumPictures: "Albums with no picture"
         case .oddNames: "Oddly spelled names"
+        case .staleRecords: "Saved details left on replaced entries"
         case .originChanged: "Artist origins that changed"
         case .noAlbum: "Songs with no album"
         case .libraryGaps: "Played songs not in your library"
@@ -46,7 +50,10 @@ enum HealthCheck: String, CaseIterable, Codable, Identifiable, Sendable {
         case .releaseYear: "release years"
         case .albumMatch: "album matches"
         case .mergedEditions: "album editions"
+        case .songLengths: "song lengths"
+        case .albumPictures: "album pictures"
         case .oddNames: "name spellings"
+        case .staleRecords: "stale records"
         case .originChanged: "artist origins"
         case .noAlbum: "songs without albums"
         case .libraryGaps: "library gaps"
@@ -68,7 +75,10 @@ enum HealthCheck: String, CaseIterable, Codable, Identifiable, Sendable {
         case .releaseYear: "Release years"
         case .albumMatch: "Album matches"
         case .mergedEditions: "Album editions"
+        case .songLengths: "Song lengths"
+        case .albumPictures: "Album pictures"
         case .oddNames: "Name spellings"
+        case .staleRecords: "Stale records"
         case .originChanged: "Artist origins"
         case .noAlbum: "Songs without albums"
         case .libraryGaps: "Library gaps"
@@ -90,7 +100,10 @@ enum HealthCheck: String, CaseIterable, Codable, Identifiable, Sendable {
         case .releaseYear: "Albums whose year differs from Apple Music’s"
         case .albumMatch: "Most-played albums whose Last.fm match is uncertain"
         case .mergedEditions: "Editions with tracks of their own counted with the standard album"
+        case .songLengths: "Most-played songs whose length couldn’t be found, so they add no time listened"
+        case .albumPictures: "Most-played albums whose picture couldn’t be found"
         case .oddNames: "Names that look oddly capitalized or spaced"
+        case .staleRecords: "Things you saved on an album or song that no play uses any more"
         case .originChanged: "Most-played artists whose place changed after a new lookup"
         case .noAlbum: "Songs with no album in Music or in your scrobbles"
         case .libraryGaps: "Most-played songs that aren’t in your library"
@@ -102,8 +115,8 @@ enum HealthCheck: String, CaseIterable, Codable, Identifiable, Sendable {
     var needsMusic: Bool {
         switch self {
         case .unscrobbled, .loved, .releaseYear, .noAlbum, .libraryGaps: true
-        case .playlists, .backup, .sync, .historyRecheck, .duplicates, .releaseDate, .albumMatch, .mergedEditions, .oddNames, .originChanged,
-             .goals: false
+        case .playlists, .backup, .sync, .historyRecheck, .duplicates, .releaseDate, .albumMatch, .mergedEditions, .songLengths,
+             .albumPictures, .oddNames, .staleRecords, .originChanged, .goals: false
         }
     }
 
@@ -209,7 +222,7 @@ struct HealthState: Codable, Sendable, Equatable {
     var mostPlayedLimit: Int { mostPlayed ?? Self.defaultMostPlayed }
 
     /// The checks that only look at the most-played music.
-    static let limitedChecks: [HealthCheck] = [.releaseDate, .albumMatch, .libraryGaps, .originChanged]
+    static let limitedChecks: [HealthCheck] = [.releaseDate, .albumMatch, .songLengths, .albumPictures, .libraryGaps, .originChanged]
 
     /// Forgets what a check found, so its next answer has nothing to be compared with and marks nothing as new (after the amount of
     /// music it looks at was changed, its findings differ for that reason alone).

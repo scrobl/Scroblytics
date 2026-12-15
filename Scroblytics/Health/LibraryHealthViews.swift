@@ -15,13 +15,13 @@ extension HealthCheck {
         case .playlists: .autoPlaylists
         case .duplicates: .duplicateScrobbles
         case .loved: .lovedStatusAudit
-        case .releaseDate, .albumMatch, .mergedEditions: .missingData
+        case .releaseDate, .albumMatch, .mergedEditions, .songLengths, .albumPictures: .missingData
         case .releaseYear: .releaseYearAudit
         case .oddNames: .nameCorrections
         case .noAlbum: .songsWithoutAlbums
         case .libraryGaps: .libraryGaps
         case .goals: .goals
-        case .backup, .sync, .historyRecheck, .originChanged: nil
+        case .backup, .sync, .historyRecheck, .originChanged, .staleRecords: nil
         }
     }
 }
@@ -365,6 +365,9 @@ struct LibraryHealthReportView: View {
                 .buttonStyle(.borderedProminent)
         } else if check == .backup {
             BackupSettingsLink()
+        } else if check == .staleRecords {
+            Button("Review Stale Records…") { NotificationCenter.default.post(name: .staleRecordReviewRequested, object: nil) }
+                .buttonStyle(.borderedProminent)
         } else if check == .historyRecheck {
             Button("Check Whole History") {
                 NotificationCenter.default.post(name: .syncRecheckRequested, object: nil)

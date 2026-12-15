@@ -114,8 +114,11 @@ struct StaleRecordPlan {
     /// Stranded rows that hold nothing at all — safe to remove, listed for the confirmation.
     var unusedLabels: [String] = []
     var deleteUnused: (ModelContext) -> Void = { _ in }
-    /// Stranded rows that DO hold saved data but have no plausible replacement — left alone.
+    /// Stranded rows that DO hold saved data but have no plausible replacement — left alone unless the person asks to forget them.
     var leftAlone: [String] = []
+    /// Removes the `leftAlone` rows, and with them what was saved on them. Custom pictures they held are returned, for the caller to
+    /// delete once the removal is saved.
+    var deleteLeftAlone: (ModelContext) -> [String] = { _ in [] }
 
     var isEmpty: Bool { items.isEmpty && unusedLabels.isEmpty }
     /// Changes when the set of proposed moves changes, so a dismissed review doesn't reappear until there's
@@ -125,10 +128,17 @@ struct StaleRecordPlan {
     }
 }
 
+extension Notification.Name {
+    /// Opens the stale records review sheet (Library health's button).
+    static let staleRecordReviewRequested = Notification.Name("StaleRecordReviewRequested")
+}
+
 @MainActor @Observable
 final class StaleRecordReviewModel {
     var plan = StaleRecordPlan()
     var removeUnused = true
+    /// Off unless the person ticks it: forgetting saved details can't be undone.
+    var forgetLeftAlone = false
     private(set) var isRefreshing = false
     private(set) var hasLoaded = false
     var errorMessage: String?
@@ -169,12 +179,28 @@ final class StaleRecordReviewModel {
             item.perform(item.chosen, context)
         }
         if removeUnused { plan.deleteUnused(context) }
+        let pictures = forgetLeftAlone ? plan.deleteLeftAlone(context) : []
         do { try context.save() } catch {
             context.rollback()
             errorMessage = "Couldn't save: \(error)"
             return
         }
+        Self.removePictureFiles(pictures, context: context)
+        forgetLeftAlone = false
         plan = StaleRecordPlan()
+    }
+
+    /// Deletes the custom picture files of forgotten entries, unless something still saved uses the same file.
+    private static func removePictureFiles(_ names: [String], context: ModelContext) {
+        guard !names.isEmpty else { return }
+        var inUse = Set<String>()
+        inUse.formUnion(((try? context.fetch(FetchDescriptor<Album>())) ?? []).compactMap(\.customImageFilename))
+        inUse.formUnion(((try? context.fetch(FetchDescriptor<Track>())) ?? []).compactMap(\.customImageFilename))
+        inUse.formUnion(((try? context.fetch(FetchDescriptor<Artist>())) ?? []).compactMap(\.customImageFilename))
+        inUse.formUnion(((try? context.fetch(FetchDescriptor<AlbumImageOverride>())) ?? []).map(\.filename))
+        for name in Set(names) where !inUse.contains(name) {
+            try? FileManager.default.removeItem(at: ImageStore.customImagesDirectory().appendingPathComponent(name))
+        }
     }
 
     // MARK: - Plan
@@ -183,6 +209,8 @@ final class StaleRecordReviewModel {
         var plan = StaleRecordPlan()
         var unusedAlbums: [Album] = []
         var unusedTracks: [Track] = []
+        var aloneAlbums: [Album] = []
+        var aloneTracks: [Track] = []
 
         let albums = try context.fetch(FetchDescriptor<Album>())
         let liveAlbums = albums.filter { backing.albumPlays[$0.identityKey] != nil }
@@ -202,7 +230,11 @@ final class StaleRecordReviewModel {
                 return (backing.albumPlays[a.0.identityKey] ?? 0) > (backing.albumPlays[b.0.identityKey] ?? 0)
             }
             .prefix(5)
-            guard !candidates.isEmpty else { plan.leftAlone.append("\(artist) — \(album.title) (\(holds.joined(separator: ", ")))"); continue }
+            guard !candidates.isEmpty else {
+                plan.leftAlone.append("\(artist) — \(album.title) (\(holds.joined(separator: ", ")))")
+                aloneAlbums.append(album)
+                continue
+            }
             let live = candidates.map(\.0)
             plan.items.append(StaleRecordItem(
                 kind: .album, staleKey: album.identityKey, staleArtist: artist, staleTitle: album.title, holds: holds,
@@ -235,7 +267,11 @@ final class StaleRecordReviewModel {
                 return (backing.trackPlays[a.0.identityKey] ?? 0) > (backing.trackPlays[b.0.identityKey] ?? 0)
             }
             .prefix(5)
-            guard !candidates.isEmpty else { plan.leftAlone.append("\(artist) — \(track.title) (\(holds.joined(separator: ", ")))"); continue }
+            guard !candidates.isEmpty else {
+                plan.leftAlone.append("\(artist) — \(track.title) (\(holds.joined(separator: ", ")))")
+                aloneTracks.append(track)
+                continue
+            }
             let live = candidates.map(\.0)
             plan.items.append(StaleRecordItem(
                 kind: .track, staleKey: track.identityKey, staleArtist: artist, staleTitle: track.title, holds: holds,
@@ -256,6 +292,12 @@ final class StaleRecordReviewModel {
         plan.deleteUnused = { context in
             for album in unusedAlbums { context.delete(album) }
             for track in unusedTracks { context.delete(track) }
+        }
+        plan.deleteLeftAlone = { context in
+            let pictures = aloneAlbums.compactMap(\.customImageFilename) + aloneTracks.compactMap(\.customImageFilename)
+            for album in aloneAlbums { context.delete(album) }
+            for track in aloneTracks { context.delete(track) }
+            return pictures
         }
         return plan
     }

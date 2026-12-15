@@ -9,7 +9,7 @@ struct StaleRecordReviewView: View {
 
     private var approvedCount: Int { model.plan.items.filter(\.approved).count }
     private var hasAnythingToApply: Bool {
-        approvedCount > 0 || (model.removeUnused && !model.plan.unusedLabels.isEmpty)
+        approvedCount > 0 || (model.removeUnused && !model.plan.unusedLabels.isEmpty) || (model.forgetLeftAlone && !model.plan.leftAlone.isEmpty)
     }
 
     var body: some View {
@@ -123,7 +123,16 @@ struct StaleRecordReviewView: View {
     private var leftAloneSection: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Saved data with no likely replacement (left as is)").font(AppTypography.contentTitle)
+            Text("Nothing plays under these names any more, so nothing shows what was saved on them. They are kept in case that music is played again under the same name.")
+                .font(AppTypography.compactMetadata).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             ForEach(model.plan.leftAlone, id: \.self) { Text($0).font(AppTypography.compactMetadata).foregroundStyle(.secondary) }
+            let count = model.plan.leftAlone.count
+            Toggle(isOn: $model.forgetLeftAlone) {
+                Text("Also forget the saved details on \(count == 1 ? "this entry" : "these \(count) entries")")
+            }
+            .padding(.top, 4)
+            .help("Removes these entries and what was saved on them when you press Apply. This can't be undone.")
         }
     }
 }

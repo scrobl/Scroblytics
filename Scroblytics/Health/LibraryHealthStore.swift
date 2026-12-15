@@ -133,10 +133,16 @@ final class LibraryHealthStore {
                 $0.show = .all
                 $0.musicFilter = .all
             }
-        case .releaseDate, .albumMatch, .mergedEditions:
+        case .releaseDate, .albumMatch, .mergedEditions, .songLengths, .albumPictures:
             change(MissingDataView.Options.self, MissingDataView.toolId, MissingDataView.defaultOptions) {
-                $0.fieldID = check == .releaseDate ? "releaseDate" : check == .albumMatch ? "albumMatch" : "mergedEditions"
-                $0.target = .album
+                $0.fieldID = switch check {
+                case .releaseDate: "releaseDate"
+                case .albumMatch: "albumMatch"
+                case .songLengths: "duration"
+                case .albumPictures: "images"
+                default: "mergedEditions"
+                }
+                $0.target = check == .songLengths ? .track : .album
                 $0.sort = .plays
             }
         case .releaseYear:
@@ -166,7 +172,7 @@ final class LibraryHealthStore {
             change(LibraryGapsView.Options.self, LibraryGapsView.toolId, .init()) {
                 if $0.filter == .accepted { $0.filter = .all }
             }
-        case .playlists, .goals, .sync, .backup, .historyRecheck, .originChanged:
+        case .playlists, .goals, .sync, .backup, .historyRecheck, .originChanged, .staleRecords:
             break
         }
         try? context.save()

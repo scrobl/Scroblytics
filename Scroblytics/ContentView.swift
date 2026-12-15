@@ -496,6 +496,10 @@ struct ContentView: View {
         case .staleRecordReview:
             showingStaleReview = true
             Task { await staleReview.refresh(container: modelContainer) }
+        case .libraryHealth:
+            // The report the Tools page's Library health card opens, on top of the Tools page so Back returns there.
+            selectTab(.tools)
+            toolsNavigation.path.append(LibraryHealthRoute())
         case .navigate(let destination):
             navigate(to: destination)
         }

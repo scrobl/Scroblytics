@@ -45,7 +45,7 @@ extension HelpContent {
             title: "Library health",
             summary: "One check of your history, albums, library and backups, with the tool that fixes each thing.",
             blocks: [
-                .paragraph("The **Library health** card at the top of the Tools tab says how things stand. Press **Run First Check** the first time, then **Review** (or **View**) to open the report. The report keeps its results, checks again by itself when you open it on a later day, and has **Check Again** for whenever you like. A full check of a large library takes about half a minute. The card is hidden while you search the tools."),
+                .paragraph("The **Library health** card at the top of the Tools tab says how things stand. Press **Run First Check** the first time, then **Review** (or **View**) to open the report; **Library › Library Health…** in the menu bar opens it from anywhere. The report keeps its results, checks again by itself when you open it on a later day, and has **Check Again** for whenever you like. A full check of a large library takes about half a minute. The card is hidden while you search the tools."),
                 .paragraph("Every check is listed, each in a coloured group:"),
                 .bullets([
                     "**Needs attention** (red): something with a deadline or that has stopped working: plays Apple Music made that can still be sent to Last.fm, a playlist that stopped updating, an overdue or failed backup, an import or full resync that stopped part way.",

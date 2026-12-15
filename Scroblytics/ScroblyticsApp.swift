@@ -10,7 +10,7 @@ final class WindowCommandState {
     }
 
     enum Command {
-        case search, ask, sync, fullResync, staleRecordReview
+        case search, ask, sync, fullResync, staleRecordReview, libraryHealth
         case navigate(Destination)
     }
 
@@ -23,6 +23,7 @@ final class WindowCommandState {
     func requestSync() { perform(.sync) }
     func requestFullResync() { perform(.fullResync) }
     func requestStaleRecordReview() { perform(.staleRecordReview) }
+    func requestLibraryHealth() { perform(.libraryHealth) }
     func setSyncing(_ isSyncing: Bool) { self.isSyncing = isSyncing }
 
     func navigate(to destination: Destination) {
@@ -437,6 +438,8 @@ private struct LibraryCommands: Commands {
             Button("Full Resync") { windowCommands?.requestFullResync() }
                 .disabled(windowCommands?.isSyncing != false || Connectivity.shared.isOffline)
             Button("Review Stale Records…") { windowCommands?.requestStaleRecordReview() }
+                .disabled(windowCommands == nil)
+            Button("Library Health…") { windowCommands?.requestLibraryHealth() }
                 .disabled(windowCommands == nil)
             Divider()
             Button("Ask Library…") { windowCommands?.requestAsk() }

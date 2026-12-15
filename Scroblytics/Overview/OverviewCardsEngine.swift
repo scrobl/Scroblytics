@@ -178,7 +178,8 @@ enum ReleaseAnniversaryEngine {
         }
 
         var results: [ReleaseAnniversary] = []
-        for album in combined(AlbumPlays.group(scrobbles), releaseDates: releaseDates, minimumPlays: minimumPlays) {
+        let compilations = QueryCompilationIndex.index(for: scrobbles)
+        for album in combined(AlbumPlays.group(scrobbles), releaseDates: releaseDates, compilations: compilations, minimumPlays: minimumPlays) {
             guard !album.date.hasSuffix("-01-01"), let released = Int(album.date.prefix(4)),
                   let celebrated = days[String(album.date.suffix(5))] else { continue }
             let years = calendar.component(.year, from: celebrated) - released
@@ -210,10 +211,12 @@ enum ReleaseAnniversaryEngine {
     /// album name: three or more unrelated artists make it a various-artists album, whose dates may differ by a few days; otherwise (two
     /// artists, or one artist and its featured credits) they must carry the very same date, and featured credits are filed under the main
     /// artist rather than as "Various Artists".
-    private static func combined(_ groups: [AlbumPlays.Group], releaseDates: ReleaseDateEngine.Snapshot, minimumPlays: Int) -> [DatedAlbum] {
+    private static func combined(
+        _ groups: [AlbumPlays.Group], releaseDates: ReleaseDateEngine.Snapshot, compilations: QueryCompilationIndex, minimumPlays: Int
+    ) -> [DatedAlbum] {
         let merges = TextNormalization.detectAlbumMerges(counted: groups.lazy.map { (artist: $0.artist, album: $0.album, plays: $0.plays) })
         func date(of group: AlbumPlays.Group) -> String? {
-            guard let date = releaseDates.albumResolution(artist: group.artist, album: group.album).date, date.count == 10 else { return nil }
+            guard let date = releaseDates.albumResolution(artist: group.artist, album: group.album, compilations: compilations).date, date.count == 10 else { return nil }
             return date
         }
         // By album name; a name the rule above can't compare (nothing left once normalized) is nobody else's.

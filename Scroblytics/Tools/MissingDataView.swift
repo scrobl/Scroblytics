@@ -518,7 +518,10 @@ struct MissingDataView: View {
             let primary = ReleaseDateEngine.primaryAlbum(scrobbles: matchingScrobbles)
             let override = trackRow?.releaseDateOverride(forAlbum: primary)
             let detected = override == nil
-                ? ReleaseDateEngine.cachedTrackDate(context: modelContext, artist: row.artist, track: row.name, primaryAlbum: primary) : nil
+                ? ReleaseDateEngine.cachedTrackDate(
+                    context: modelContext, artist: row.artist, track: row.name, primaryAlbum: primary,
+                    compilations: QueryCompilationIndex.index(for: scrobbles ?? [])
+                ) : nil
             releaseDateEditContext = ReleaseDateEditContext(target: .track(artist: row.artist, track: row.name), detected: detected, override: override)
         case .artist:
             return

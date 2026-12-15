@@ -13,14 +13,15 @@ extension QueryFieldRegistry {
         return Dictionary(uniqueKeysWithValues: entities.map { entity in
             switch entity.target {
             case .album:
-                // A compilation's row asks each of its artists' album, most played first: the first date found, else still pending
-                // while any is, else unknown.
-                let answers = run.lookupArtists(entity).map { snapshot.albumResolution(artist: $0, album: entity.name) }
-                if let dated = answers.first(where: { $0.date != nil }) { return (entity.id, dated) }
-                return (entity.id, answers.contains(.pending) ? .pending : (answers.first ?? .pending))
+                // A compilation's row takes its date from its Various Artists row and its artists' albums (`compilationResolution`).
+                guard TextNormalization.isCompilationArtist(entity.artist) else {
+                    return (entity.id, snapshot.albumResolution(artist: entity.artist, album: entity.name))
+                }
+                let members = run.lookupArtists(entity).map { (artist: $0, album: entity.name) }
+                return (entity.id, snapshot.compilationResolution(row: entity.name, members: members))
             case .track:
                 let primary = ReleaseDateEngine.primaryAlbum(scrobbles: byEntity[entity.id] ?? [])
-                return (entity.id, snapshot.trackResolution(artist: entity.artist, track: entity.name, primaryAlbum: primary))
+                return (entity.id, snapshot.trackResolution(artist: entity.artist, track: entity.name, primaryAlbum: primary, compilations: run.compilations))
             case .artist, .scrobble, .session:
                 preconditionFailure("release date fields are not offered for artists or single plays")
             }

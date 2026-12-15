@@ -224,9 +224,12 @@ final class TrackDetailModel {
         )
         let scrobbles = (try? context.fetch(descriptor).filter { TextNormalization.artistIdentityKey($0.artistName) == artistKey && NameKeys.same($0.trackName, track) }.map(\.snapshot)) ?? []
         let album = ReleaseDateEngine.primaryAlbum(scrobbles: scrobbles)
+        // A compilation keeps its date on its Various Artists row, so the whole history says which albums are compilations.
+        let history = (try? await ScrobbleHistoryCache.shared.canonicalSnapshots(container: context.container)) ?? []
+        let compilations = album == nil ? .empty : QueryCompilationIndex.index(for: history)
         let date = await ReleaseDateEngine.resolveTrackDateAwaiting(
             context: context, musicBrainz: MusicBrainzAPIClient(), deezer: DeezerAPIClient(),
-            artist: artist, track: track, primaryAlbum: album
+            artist: artist, track: track, primaryAlbum: album, compilations: compilations
         )
         guard !Task.isCancelled, identity.id == requested.id else { return }
         primaryAlbum = album

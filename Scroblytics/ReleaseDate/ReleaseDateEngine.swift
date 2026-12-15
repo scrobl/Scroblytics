@@ -49,6 +49,15 @@ enum ReleaseDateEngine {
             if let detected { return .date(detected) }
             return resolved ? .unknown : .pending
         }
+
+        /// `Snapshot.compilationResolution`'s rule, over rows already found (nil = no row). Shared with the detail pages, which read
+        /// the rows from the database rather than from a snapshot.
+        nonisolated static func combined(compilation: Snapshot.AlbumInfo?, members: [Snapshot.AlbumInfo?]) -> Resolution {
+            let rows = [compilation] + members
+            if let override = rows.lazy.compactMap({ $0?.override }).first { return .date(override) }
+            if let detected = rows.lazy.compactMap({ $0?.detected }).first { return .date(detected) }
+            return members.contains { $0 == nil || $0?.resolved == false } ? .pending : .unknown
+        }
     }
 
     /// An immutable, read-only copy of every row release-date resolution reads, so the
@@ -77,21 +86,48 @@ enum ReleaseDateEngine {
         /// case-variant fallback) followed by `Resolution.classify`. A missing row is
         /// `.pending`, exactly as `resolveAlbumDateLookup` reports it.
         nonisolated func albumResolution(artist: String, album: String) -> Resolution {
-            var info = albumsByIdentityKey[TextNormalization.albumIdentityKey(artist: artist, album: album)]
-            if info == nil {
-                let artistKey = TextNormalization.artistIdentityKey(artist)
-                info = albumsByNormalizedTitle[TextNormalization.normalizeAlbumName(album)]?.first { $0.artistKey == artistKey }
-            }
-            guard let info else { return .pending }
+            guard let info = info(artist: artist, album: album) else { return .pending }
             return .classify(override: info.override, detected: info.detected, resolved: info.resolved)
+        }
+
+        /// The row `albumRow(context:artist:album:)` would find, or nil. A Various Artists row has no artist of its own, so its
+        /// case-variant fallback also takes a row without one.
+        nonisolated func info(artist: String, album: String) -> AlbumInfo? {
+            if let exact = albumsByIdentityKey[TextNormalization.albumIdentityKey(artist: artist, album: album)] { return exact }
+            let artistKey = TextNormalization.artistIdentityKey(artist)
+            let compilation = TextNormalization.isCompilationArtist(artist)
+            return albumsByNormalizedTitle[TextNormalization.normalizeAlbumName(album)]?.first {
+                $0.artistKey == artistKey || (compilation && $0.artistKey.isEmpty)
+            }
+        }
+
+        /// The date of a play of `album` by `artist`: for a compilation, `compilationResolution` over its Various Artists row and
+        /// its artists' rows (this artist's own spelling first); otherwise this artist's album.
+        nonisolated func albumResolution(artist: String, album: String, compilations: QueryCompilationIndex) -> Resolution {
+            guard let row = compilations.rowName[album] else { return albumResolution(artist: artist, album: album) }
+            let others = (compilations.artists[row] ?? []).filter { $0 != artist }.map { (artist: $0, album: row) }
+            return compilationResolution(row: row, members: [(artist: artist, album: album)] + others)
+        }
+
+        /// A compilation's date. Its page keeps the person's own date and its own lookup on the Various Artists row, so that row
+        /// counts with the rows of the artists on it (`members`, most played first): a person's date on any of them first (the
+        /// Various Artists row's before the others), then a looked-up date in the same order, then still pending while any artist's
+        /// row is, else unknown. A Various Artists row that doesn't exist yet (its page never opened) is left out, not pending.
+        nonisolated func compilationResolution(row: String, members: [(artist: String, album: String)]) -> Resolution {
+            Resolution.combined(
+                compilation: info(artist: TextNormalization.variousArtistsLabel, album: row),
+                members: members.map { info(artist: $0.artist, album: $0.album) }
+            )
         }
 
         /// Mirrors `cachedTrackDate`: track override > the primary album's resolution >
         /// (no album at all) the track's own cache row.
-        nonisolated func trackResolution(artist: String, track: String, primaryAlbum: String?) -> Resolution {
+        nonisolated func trackResolution(
+            artist: String, track: String, primaryAlbum: String?, compilations: QueryCompilationIndex = .empty
+        ) -> Resolution {
             let key = TextNormalization.lovedKey(artist: artist, track: track)
             if let override = trackOverrides[key], TrackDateScope.applies(storedAlbum: trackOverrideAlbums[key], to: primaryAlbum) { return .date(override) }
-            if let primaryAlbum { return albumResolution(artist: artist, album: primaryAlbum) }
+            if let primaryAlbum { return albumResolution(artist: artist, album: primaryAlbum, compilations: compilations) }
             if let cached = trackCache[key] { return cached.map { .date($0) } ?? .unknown }
             return .pending
         }
@@ -280,12 +316,15 @@ enum ReleaseDateEngine {
     /// no primary album is known at all. Never blocks for the album/no-album
     /// paths (matches `cachedAlbumDate`'s lazy contract); the rare direct
     /// track case also enqueues rather than fetching inline.
-    static func cachedTrackDate(context: ModelContext, artist: String, track: String, primaryAlbum: String?) -> String? {
+    static func cachedTrackDate(
+        context: ModelContext, artist: String, track: String, primaryAlbum: String?, compilations: QueryCompilationIndex = .empty
+    ) -> String? {
         let trackKey = TextNormalization.lovedKey(artist: artist, track: track)
         if let trackRow = fetchTrackRow(context: context, identityKey: trackKey), let override = trackRow.releaseDateOverride(forAlbum: primaryAlbum) {
             return override
         }
         if let primaryAlbum {
+            if let date = compilationDate(context: context, artist: artist, album: primaryAlbum, compilations: compilations) { return date }
             return cachedAlbumDate(context: context, artist: artist, album: primaryAlbum)
         }
         var descriptor = FetchDescriptor<TrackReleaseDateCacheEntry>(predicate: #Predicate { $0.cacheKey == trackKey })
@@ -304,13 +343,14 @@ enum ReleaseDateEngine {
     /// a primary album exists (the common case).
     static func resolveTrackDateAwaiting(
         context: ModelContext, musicBrainz: MusicBrainzAPIClient, deezer: DeezerAPIClient,
-        artist: String, track: String, primaryAlbum: String?
+        artist: String, track: String, primaryAlbum: String?, compilations: QueryCompilationIndex = .empty
     ) async -> String? {
         let trackKey = TextNormalization.lovedKey(artist: artist, track: track)
         if let trackRow = fetchTrackRow(context: context, identityKey: trackKey), let override = trackRow.releaseDateOverride(forAlbum: primaryAlbum) {
             return override
         }
         if let primaryAlbum {
+            if let date = compilationDate(context: context, artist: artist, album: primaryAlbum, compilations: compilations) { return date }
             return await resolveAlbumDateAwaiting(context: context, musicBrainz: musicBrainz, deezer: deezer, artist: artist, album: primaryAlbum)
         }
         var descriptor = FetchDescriptor<TrackReleaseDateCacheEntry>(predicate: #Predicate { $0.cacheKey == trackKey })
@@ -325,6 +365,20 @@ enum ReleaseDateEngine {
         }
         descriptor.fetchLimit = 1
         return (try? context.fetch(descriptor).first)?.date
+    }
+
+    /// The date a play of `album` by `artist` takes from its compilation (`Resolution.combined` over the Various Artists row and the
+    /// rows of the artists on it, this artist's own spelling first), read from the database; nil when `album` isn't a compilation or
+    /// none of those rows has a date yet (the caller then resolves the artist's own album as for any album).
+    static func compilationDate(context: ModelContext, artist: String, album: String, compilations: QueryCompilationIndex) -> String? {
+        guard let row = compilations.rowName[album] else { return nil }
+        func info(_ artist: String, _ album: String) -> Snapshot.AlbumInfo? {
+            albumRow(context: context, artist: artist, album: album).map {
+                Snapshot.AlbumInfo(artistKey: "", override: $0.releaseDateOverride, detected: $0.releaseDateDetected, resolved: $0.releaseDateResolvedAt != nil)
+            }
+        }
+        let others = (compilations.artists[row] ?? []).filter { $0 != artist }.map { info($0, row) }
+        return Resolution.combined(compilation: info(TextNormalization.variousArtistsLabel, row), members: [info(artist, album)] + others).date
     }
 
     // MARK: - Warmer
@@ -501,8 +555,10 @@ enum ReleaseDateEngine {
         let normalizedAlbum = TextNormalization.normalizeAlbumName(album)
         let descriptor = FetchDescriptor<Album>(predicate: #Predicate { $0.normalizedTitle == normalizedAlbum })
         let artistKey = TextNormalization.artistIdentityKey(artist)
+        let compilation = TextNormalization.isCompilationArtist(artist)
         return (try? context.fetch(descriptor))?.first {
-            guard let candidateArtist = $0.artist else { return false }
+            // A Various Artists row has no artist of its own.
+            guard let candidateArtist = $0.artist else { return compilation }
             return TextNormalization.artistIdentityKey(candidateArtist.name) == artistKey
         }
     }

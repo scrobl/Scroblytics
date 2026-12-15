@@ -252,9 +252,10 @@ enum CollagePeriodEngine {
         separateEditions: Set<String> = []
     ) -> [ChartTopperPeriod] {
         var aggregates: [BucketKey: Aggregate] = [:]
+        let compilations = QueryCompilationIndex.index(for: scrobbles)
 
         for row in scrobbles {
-            guard let releaseDate = resolvedReleaseDate(for: row, entity: entity, snapshot: releaseDates),
+            guard let releaseDate = resolvedReleaseDate(for: row, entity: entity, snapshot: releaseDates, compilations: compilations),
                   let date = ReleaseDateEngine.periodStart(of: releaseDate),
                   let periodStart = bucketStart(date, period: period) else { continue }
 
@@ -382,7 +383,8 @@ enum CollagePeriodEngine {
     private nonisolated static func resolvedReleaseDate(
         for row: ScrobbleSnapshot,
         entity: TopChartsEntity,
-        snapshot: ReleaseDateEngine.Snapshot
+        snapshot: ReleaseDateEngine.Snapshot,
+        compilations: QueryCompilationIndex
     ) -> String? {
         guard !row.albumName.isEmpty else { return nil }
         switch entity {
@@ -390,10 +392,11 @@ enum CollagePeriodEngine {
             return snapshot.trackResolution(
                 artist: row.artistName,
                 track: row.trackName,
-                primaryAlbum: row.albumName
+                primaryAlbum: row.albumName,
+                compilations: compilations
             ).date
         case .artist, .album:
-            return snapshot.albumResolution(artist: row.artistName, album: row.albumName).date
+            return snapshot.albumResolution(artist: row.artistName, album: row.albumName, compilations: compilations).date
         }
     }
 

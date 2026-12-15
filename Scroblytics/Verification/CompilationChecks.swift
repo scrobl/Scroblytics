@@ -342,6 +342,7 @@ enum CompilationChecks {
             check("its release year comes from one of its artists' copies", false, "no row or field")
         }
         check("fields that need an artist ask its artists, most played first", mixtape.map(run.lookupArtists) == ["Artist A", "Artist B", "Artist C"], "")
+        releaseDatesFromVariousArtists(plays: plays, index: index, check)
 
         var byArtist = QuerySpec(target: .album)
         byArtist.groups = [[QueryCondition("artist", .textIs, [.text(va)])]]
@@ -367,6 +368,53 @@ enum CompilationChecks {
         let playRun = QueryRun(target: .scrobble, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: snaps)
         let firstPlay = playRun.universe.entities.last { $0.artist == "Artist B" }
         check("a play's album is the compilation's row", firstPlay.flatMap { playRun.itemID(.album, ofPlay: $0.id) }?.artist == va, "")
+    }
+
+    /// A date set on a compilation's page is kept on its Various Artists row: the album row, its tracks and each play's album take it,
+    /// before any date on an artist's own copy.
+    private static func releaseDatesFromVariousArtists(plays: [ScrobbleSnapshot], index: QueryCompilationIndex, _ check: (String, Bool, String) -> Void) {
+        let va = TextNormalization.variousArtistsLabel
+        let asOf = plays.last?.playedAt ?? Date()
+        func info(_ artist: String, override: String? = nil, detected: String? = nil, resolved: Bool = true) -> (String, ReleaseDateEngine.Snapshot.AlbumInfo) {
+            let artistKey = TextNormalization.isCompilationArtist(artist) ? "" : TextNormalization.artistIdentityKey(artist)
+            return (TextNormalization.albumIdentityKey(artist: artist, album: "Mixtape"), .init(artistKey: artistKey, override: override, detected: detected, resolved: resolved))
+        }
+        func snapshot(_ rows: [(String, ReleaseDateEngine.Snapshot.AlbumInfo)]) -> ReleaseDateEngine.Snapshot {
+            var s = ReleaseDateEngine.Snapshot()
+            for (key, row) in rows { s.albumsByIdentityKey[key] = row; s.albumsByNormalizedTitle["mixtape", default: []].append(row) }
+            return s
+        }
+        func years(_ releases: ReleaseDateEngine.Snapshot) -> (album: QueryCell?, track: QueryCell?) {
+            var snaps = QuerySnapshots()
+            snaps.releaseDates = releases
+            guard let albumYear = try? QueryFieldRegistry.standard.resolve(QueryFieldRef("releaseYear"), target: .album),
+                  let trackYear = try? QueryFieldRegistry.standard.resolve(QueryFieldRef("releaseYear"), target: .track) else { return (nil, nil) }
+            let albums = QueryRun(target: .album, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: snaps)
+            let tracks = QueryRun(target: .track, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: snaps)
+            let row = albums.universe.entities.first { $0.artist == va && $0.name == "Mixtape" }
+            let song = tracks.universe.entities.first { $0.name == "Song B" }
+            return (row.flatMap { albums.cells(for: albumYear, entities: [$0])[$0.id] }, song.flatMap { tracks.cells(for: trackYear, entities: [$0])[$0.id] })
+        }
+
+        // The case found on real data: the person's date on the Various Artists row, the artists' own copies looked up with nothing found.
+        let edited = snapshot([info(va, override: "1999", detected: "1999-05-31"), info("Artist A"), info("Artist B"), info("Artist C")])
+        let found = years(edited)
+        check("a date set on a compilation's page is its album row's date", found.album == .value(.number(1999)), "\(String(describing: found.album))")
+        check("…and its tracks' date", found.track == .value(.number(1999)), "\(String(describing: found.track))")
+        check("…and a play's album date", edited.albumResolution(artist: "Artist C", album: "mixtape", compilations: index) == .date("1999"), "")
+
+        let both = snapshot([info(va, detected: "1999-05-31"), info("Artist B", override: "2002")])
+        check("a person's date on an artist's copy comes before the compilation's looked-up date", both.compilationResolution(row: "Mixtape", members: [("Artist A", "Mixtape"), ("Artist B", "Mixtape")]) == .date("2002"), "")
+        let looked = snapshot([info(va, detected: "1999-05-31"), info("Artist A"), info("Artist B"), info("Artist C")])
+        check("the compilation's own lookup counts when no artist's copy has a date", years(looked).album == .value(.number(1999)), "")
+        let noPage = snapshot([info("Artist A"), info("Artist B"), info("Artist C")])
+        check("with no Various Artists row and nothing found, the date is unknown, not still being looked up",
+              noPage.compilationResolution(row: "Mixtape", members: [("Artist A", "Mixtape"), ("Artist B", "Mixtape"), ("Artist C", "Mixtape")]) == .unknown, "")
+        let waiting = snapshot([info(va, override: nil, detected: nil, resolved: false), info("Artist A"), info("Artist B", resolved: false)])
+        check("while an artist's copy is still being looked up it is pending",
+              waiting.compilationResolution(row: "Mixtape", members: [("Artist A", "Mixtape"), ("Artist B", "Mixtape")]) == .pending, "")
+        check("an album that isn't a compilation keeps its artist's own date", edited.albumResolution(artist: "Artist A", album: "Album X", compilations: index) == .pending
+              && snapshot([info(va, override: "1999")]).trackResolution(artist: "Artist A", track: "Song X", primaryAlbum: "Album X", compilations: index) == .pending, "")
     }
 
     @MainActor private static func dump(container: ModelContainer) async {

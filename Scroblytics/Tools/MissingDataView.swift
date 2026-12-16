@@ -395,7 +395,8 @@ struct MissingDataView: View {
             let result = try await AppleMusicMatcher.findTrackDurations(requests)
             let currentDurations = DurationEngine.loadSnapshot(context: modelContext)
             let trackRows = try modelContext.fetch(FetchDescriptor<Track>())
-            let tracksByKey = Dictionary(uniqueKeysWithValues: trackRows.map { ($0.identityKey, $0) })
+            // Keyed with spacing folded, like the request keys, so a song shown under a name corrected for spacing finds its row.
+            let tracksByKey = Dictionary(trackRows.map { (NameKeys.foldedKey($0.identityKey), $0) }, uniquingKeysWith: { first, _ in first })
             var importedCount = 0
             var changedWhileImportingCount = 0
 
@@ -510,10 +511,7 @@ struct MissingDataView: View {
                 detected: override == nil ? current?.releaseDateDetected : nil, override: override
             )
         case .track, .scrobble, .session:
-            let key = TextNormalization.lovedKey(artist: row.artist, track: row.name)
-            var descriptor = FetchDescriptor<Track>(predicate: #Predicate<Track> { $0.identityKey == key })
-            descriptor.fetchLimit = 1
-            let trackRow = try? modelContext.fetch(descriptor).first
+            let trackRow = TrackRows.first(artist: row.artist, track: row.name, context: modelContext)
             let matchingScrobbles = (scrobbles ?? []).filter { $0.artistName == row.artist && $0.trackName == row.name }
             let primary = ReleaseDateEngine.primaryAlbum(scrobbles: matchingScrobbles)
             let override = trackRow?.releaseDateOverride(forAlbum: primary)
@@ -530,19 +528,15 @@ struct MissingDataView: View {
 
     private func openBPMEdit(for row: MissingDataRow) {
         let key = BPMEngine.cacheKey(artist: row.artist, track: row.name)
-        var descriptor = FetchDescriptor<Track>(predicate: #Predicate<Track> { $0.identityKey == key })
-        descriptor.fetchLimit = 1
-        let override = (try? modelContext.fetch(descriptor).first)?.bpmOverride
+        let override = TrackRows.first(artist: row.artist, track: row.name, context: modelContext)?.bpmOverride
         var detected: BPMEngine.Resolved?
         if override == nil, case .value(let resolved) = BPMEngine.loadSnapshot(context: modelContext).resolution(forKey: key) { detected = resolved }
         bpmEditContext = BPMEditContext(artist: row.artist, track: row.name, detected: detected, override: override)
     }
 
     private func openDurationEdit(for row: MissingDataRow) {
-        let key = TextNormalization.lovedKey(artist: row.artist, track: row.name)
-        var descriptor = FetchDescriptor<Track>(predicate: #Predicate<Track> { $0.identityKey == key })
-        descriptor.fetchLimit = 1
-        let trackRow = try? modelContext.fetch(descriptor).first
+        let key = DurationEngine.cacheKey(artist: row.artist, track: row.name)
+        let trackRow = TrackRows.first(artist: row.artist, track: row.name, context: modelContext)
         let override = trackRow?.durationOverrideSeconds
         var detected: Int?
         if override == nil {

@@ -125,7 +125,7 @@ enum ReleaseDateEngine {
         nonisolated func trackResolution(
             artist: String, track: String, primaryAlbum: String?, compilations: QueryCompilationIndex = .empty
         ) -> Resolution {
-            let key = TextNormalization.lovedKey(artist: artist, track: track)
+            let key = NameKeys.foldedKey(TextNormalization.lovedKey(artist: artist, track: track))
             if let override = trackOverrides[key], TrackDateScope.applies(storedAlbum: trackOverrideAlbums[key], to: primaryAlbum) { return .date(override) }
             if let primaryAlbum { return albumResolution(artist: artist, album: primaryAlbum, compilations: compilations) }
             if let cached = trackCache[key] { return cached.map { .date($0) } ?? .unknown }
@@ -146,13 +146,15 @@ enum ReleaseDateEngine {
             snapshot.albumsByNormalizedTitle[album.normalizedTitle, default: []].append(info)
         }
         for track in (try? context.fetch(FetchDescriptor<Track>())) ?? [] {
+            // Keyed with spacing folded, so a song shown under a name corrected for spacing finds its date.
             if let override = track.releaseDateOverride {
-                snapshot.trackOverrides[track.identityKey] = override
-                if let album = track.releaseDateOverrideAlbum, !album.isEmpty { snapshot.trackOverrideAlbums[track.identityKey] = album }
+                let key = NameKeys.foldedKey(track.identityKey)
+                snapshot.trackOverrides[key] = override
+                if let album = track.releaseDateOverrideAlbum, !album.isEmpty { snapshot.trackOverrideAlbums[key] = album }
             }
         }
         for entry in (try? context.fetch(FetchDescriptor<TrackReleaseDateCacheEntry>())) ?? [] {
-            snapshot.trackCache[entry.cacheKey] = .some(entry.date)
+            snapshot.trackCache[NameKeys.foldedKey(entry.cacheKey)] = .some(entry.date)
         }
         return snapshot
     }
@@ -320,7 +322,7 @@ enum ReleaseDateEngine {
         context: ModelContext, artist: String, track: String, primaryAlbum: String?, compilations: QueryCompilationIndex = .empty
     ) -> String? {
         let trackKey = TextNormalization.lovedKey(artist: artist, track: track)
-        if let trackRow = fetchTrackRow(context: context, identityKey: trackKey), let override = trackRow.releaseDateOverride(forAlbum: primaryAlbum) {
+        if let trackRow = TrackRows.first(artist: artist, track: track, context: context), let override = trackRow.releaseDateOverride(forAlbum: primaryAlbum) {
             return override
         }
         if let primaryAlbum {
@@ -346,7 +348,7 @@ enum ReleaseDateEngine {
         artist: String, track: String, primaryAlbum: String?, compilations: QueryCompilationIndex = .empty
     ) async -> String? {
         let trackKey = TextNormalization.lovedKey(artist: artist, track: track)
-        if let trackRow = fetchTrackRow(context: context, identityKey: trackKey), let override = trackRow.releaseDateOverride(forAlbum: primaryAlbum) {
+        if let trackRow = TrackRows.first(artist: artist, track: track, context: context), let override = trackRow.releaseDateOverride(forAlbum: primaryAlbum) {
             return override
         }
         if let primaryAlbum {
@@ -565,12 +567,6 @@ enum ReleaseDateEngine {
 
     private static func fetchAlbumRow(context: ModelContext, identityKey: String) -> Album? {
         var descriptor = FetchDescriptor<Album>(predicate: #Predicate { $0.identityKey == identityKey })
-        descriptor.fetchLimit = 1
-        return try? context.fetch(descriptor).first
-    }
-
-    private static func fetchTrackRow(context: ModelContext, identityKey: String) -> Track? {
-        var descriptor = FetchDescriptor<Track>(predicate: #Predicate { $0.identityKey == identityKey })
         descriptor.fetchLimit = 1
         return try? context.fetch(descriptor).first
     }

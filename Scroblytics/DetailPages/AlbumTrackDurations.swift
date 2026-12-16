@@ -13,9 +13,12 @@ private actor AlbumTrackDurationReader {
             if let seconds = entry.seconds { result[entry.cacheKey] = seconds }
         }
         // A correction wins over the lookup, the same precedence the duration engine uses everywhere.
-        let corrected = (try? modelContext.fetch(FetchDescriptor<Track>(predicate: #Predicate { keys.contains($0.identityKey) }))) ?? []
+        // Every corrected track (few), keyed with spacing folded like `keys`, so a row stored under a spelling with a double or non-breaking
+        // space is found too.
+        let corrected = (try? modelContext.fetch(FetchDescriptor<Track>(predicate: #Predicate { $0.durationOverrideSeconds != nil }))) ?? []
         for track in corrected {
-            if let seconds = track.durationOverrideSeconds { result[track.identityKey] = seconds }
+            let key = NameKeys.foldedKey(track.identityKey)
+            if keys.contains(key), let seconds = track.durationOverrideSeconds { result[key] = seconds }
         }
         return result
     }

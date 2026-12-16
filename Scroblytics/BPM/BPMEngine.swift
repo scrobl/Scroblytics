@@ -98,38 +98,44 @@ enum BPMEngine {
 
     nonisolated static let missRetryDays = 90
 
+    /// Spacing is folded (`NameKeys.foldedKey`), so a name corrected for spacing and its original share one key.
     nonisolated static func cacheKey(artist: String, track: String) -> String {
-        TextNormalization.lovedKey(artist: artist, track: track)
+        NameKeys.foldedKey(TextNormalization.lovedKey(artist: artist, track: track))
     }
 
     nonisolated static func loadSnapshot(context: ModelContext, now: Date = Date()) -> Snapshot {
         var snapshot = Snapshot()
         let staleBefore = now.addingTimeInterval(-Double(missRetryDays) * 86400)
+        // Entries saved before keys were folded for spacing keep their original key, so keys are folded here as well.
         for entry in (try? context.fetch(FetchDescriptor<TrackBPMCacheEntry>())) ?? [] {
+            let key = NameKeys.foldedKey(entry.cacheKey)
             if let bpm = entry.bpm {
-                snapshot.cached[entry.cacheKey] = Resolved(
+                snapshot.cachedMisses.remove(key)
+                snapshot.cached[key] = Resolved(
                     bpm: bpm, source: entry.source.flatMap(BPMSource.init(rawValue:)) ?? .getSongBPM,
                     timeSignature: entry.timeSignature, musicalKey: entry.musicalKey
                 )
-            } else if entry.cachedAt >= staleBefore {
-                snapshot.cachedMisses.insert(entry.cacheKey)
+            } else if entry.cachedAt >= staleBefore, snapshot.cached[key] == nil {
+                snapshot.cachedMisses.insert(key)
             }
         }
         for track in (try? context.fetch(FetchDescriptor<Track>())) ?? [] {
-            if let bpm = track.bpmOverride { snapshot.overrides[track.identityKey] = bpm }
+            if let bpm = track.bpmOverride { snapshot.overrides[NameKeys.foldedKey(track.identityKey)] = bpm }
         }
-        snapshot.music = AppleMusicDetailsStorage.tempoMap()
+        snapshot.music = NameKeys.foldedKeys(AppleMusicDetailsStorage.tempoMap())
         return snapshot
     }
 
     /// One track's state from two small keyed reads — for a detail page, which shouldn't load the whole cache.
-    nonisolated static func resolution(context: ModelContext, key: String, now: Date = Date()) -> Resolution {
+    nonisolated static func resolution(context: ModelContext, artist: String, track: String, now: Date = Date()) -> Resolution {
         var snapshot = Snapshot()
-        var track = FetchDescriptor<Track>(predicate: #Predicate { $0.identityKey == key })
-        track.fetchLimit = 1
-        if let bpm = (try? context.fetch(track).first)?.bpmOverride { snapshot.overrides[key] = bpm }
-        if let bpm = AppleMusicDetailsStorage.tempoMap()[key] { snapshot.music[key] = bpm }
-        var entry = FetchDescriptor<TrackBPMCacheEntry>(predicate: #Predicate { $0.cacheKey == key })
+        let key = cacheKey(artist: artist, track: track)
+        let row = TrackRows.first(artist: artist, track: track, context: context)
+        if let bpm = row?.bpmOverride { snapshot.overrides[key] = bpm }
+        if let bpm = NameKeys.foldedKeys(AppleMusicDetailsStorage.tempoMap())[key] { snapshot.music[key] = bpm }
+        // A lookup saved before keys were folded for spacing is under the song's stored spelling.
+        let storedKey = row?.identityKey ?? key
+        var entry = FetchDescriptor<TrackBPMCacheEntry>(predicate: #Predicate { $0.cacheKey == key || $0.cacheKey == storedKey })
         entry.fetchLimit = 1
         if let cached = try? context.fetch(entry).first {
             if let bpm = cached.bpm {

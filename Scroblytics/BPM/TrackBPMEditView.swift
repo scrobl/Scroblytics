@@ -83,15 +83,14 @@ struct TrackBPMEditView: View {
     private func reset() { apply(nil, failure: "reset") }
 
     private func apply(_ bpm: Double?, failure verb: String) {
-        let key = BPMEngine.cacheKey(artist: artist, track: track)
-        var descriptor = FetchDescriptor<Track>(predicate: #Predicate { $0.identityKey == key })
-        descriptor.fetchLimit = 1
+        // Every stored spelling of the song (its name may be shown corrected for spacing), so a reset leaves none behind.
+        let rows = TrackRows.matching(artist: artist, track: track, context: modelContext)
         do {
-            guard let existing = try modelContext.fetch(descriptor).first else {
+            guard !rows.isEmpty else {
                 errorMessage = "No local Track row exists yet for this track."
                 return
             }
-            existing.bpmOverride = bpm
+            for row in rows { row.bpmOverride = bpm }
             try modelContext.save()
             onSaved()
             dismiss()

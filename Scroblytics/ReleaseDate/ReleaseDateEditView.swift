@@ -105,15 +105,14 @@ struct ReleaseDateEditView: View {
             }
             existing.releaseDateOverride = date
         case .track(let artist, let track):
-            let key = TextNormalization.lovedKey(artist: artist, track: track)
-            var descriptor = FetchDescriptor<Track>(predicate: #Predicate { $0.identityKey == key })
-            descriptor.fetchLimit = 1
-            guard let existing = try modelContext.fetch(descriptor).first else {
-                throw ReleaseDateEditError.entityNotFound
+            // Every stored spelling of the song (its name may be shown corrected for spacing), so a reset leaves none behind.
+            let rows = TrackRows.matching(artist: artist, track: track, context: modelContext)
+            guard !rows.isEmpty else { throw ReleaseDateEditError.entityNotFound }
+            for row in rows {
+                row.releaseDateOverride = date
+                // A date typed on the song's own page is for the song, on whichever album it is played.
+                row.releaseDateOverrideAlbum = nil
             }
-            existing.releaseDateOverride = date
-            // A date typed on the song's own page is for the song, on whichever album it is played.
-            existing.releaseDateOverrideAlbum = nil
         }
         try modelContext.save()
     }

@@ -43,8 +43,9 @@ enum DurationEngine {
     /// recording/DJ mix/podcast can legitimately run long, matching
     /// `Track.durationOverrideSeconds`'s own doc comment) but Deezer-resolved
     /// values are trusted as-is too — no cap applied.
+    /// Spacing is folded (`NameKeys.foldedKey`), so a name corrected for spacing and its original share one key.
     nonisolated static func cacheKey(artist: String, track: String) -> String {
-        TextNormalization.lovedKey(artist: artist, track: track)
+        NameKeys.foldedKey(TextNormalization.lovedKey(artist: artist, track: track))
     }
 
     /// Cache-or-fetch for the Deezer-resolved value ONLY — does not consult
@@ -87,14 +88,12 @@ enum DurationEngine {
         context: ModelContext, client: DeezerAPIClient, artist: String, track: String, album: String?
     ) async throws -> Int? {
         let key = cacheKey(artist: artist, track: track)
-        var descriptor = FetchDescriptor<Track>(predicate: #Predicate { $0.identityKey == key })
-        descriptor.fetchLimit = 1
-        if let existingTrack = try context.fetch(descriptor).first, let override = existingTrack.durationOverrideSeconds {
+        if let override = TrackRows.first(artist: artist, track: track, context: context)?.durationOverrideSeconds {
             return override
         }
         // A length found online wins unless the person chose Apple Music's (Settings › Sync); either way Music's length fills in where
         // nothing is cached, without a lookup.
-        let music = AppleMusicDetailsStorage.durationMap()[key]
+        let music = NameKeys.foldedKeys(AppleMusicDetailsStorage.durationMap())[key]
         if AppleMusicDetailsStore.lengthWinsEnabled, let seconds = music { return seconds }
         var cached = FetchDescriptor<TrackDurationCacheEntry>(predicate: #Predicate { $0.cacheKey == key })
         cached.fetchLimit = 1
@@ -154,13 +153,21 @@ enum DurationEngine {
     /// Read-only: never enqueues and never starts the warmer.
     nonisolated static func loadSnapshot(context: ModelContext) -> Snapshot {
         var snapshot = Snapshot()
+        // Keys are folded for spacing (`cacheKey`); entries saved before that keep their original key, so they are folded here too. Where
+        // two spellings both have an entry, a length found beats a miss.
         for entry in (try? context.fetch(FetchDescriptor<TrackDurationCacheEntry>())) ?? [] {
-            if let seconds = entry.seconds { snapshot.cachedSeconds[entry.cacheKey] = seconds } else { snapshot.cachedMisses.insert(entry.cacheKey) }
+            let key = NameKeys.foldedKey(entry.cacheKey)
+            if let seconds = entry.seconds {
+                snapshot.cachedSeconds[key] = seconds
+                snapshot.cachedMisses.remove(key)
+            } else if snapshot.cachedSeconds[key] == nil {
+                snapshot.cachedMisses.insert(key)
+            }
         }
         for track in (try? context.fetch(FetchDescriptor<Track>())) ?? [] {
-            if let seconds = track.durationOverrideSeconds { snapshot.overrides[track.identityKey] = seconds }
+            if let seconds = track.durationOverrideSeconds { snapshot.overrides[NameKeys.foldedKey(track.identityKey)] = seconds }
         }
-        snapshot.music = AppleMusicDetailsStorage.durationMap()
+        snapshot.music = NameKeys.foldedKeys(AppleMusicDetailsStorage.durationMap())
         snapshot.musicWins = AppleMusicDetailsStore.lengthWinsEnabled
         return snapshot
     }

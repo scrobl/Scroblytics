@@ -173,9 +173,7 @@ final class TrackDetailModel {
         let requested = identity
         isLoadingDuration = true
         let key = DurationEngine.cacheKey(artist: requested.artist, track: requested.name)
-        var descriptor = FetchDescriptor<Track>(predicate: #Predicate<Track> { $0.identityKey == key })
-        descriptor.fetchLimit = 1
-        let loadedOverride = (try? context.fetch(descriptor).first)?.durationOverrideSeconds
+        let loadedOverride = TrackRows.first(artist: requested.artist, track: requested.name, context: context)?.durationOverrideSeconds
         let snapshot = ScrobbleSnapshot(
             artistName: requested.artist, albumName: requested.album ?? "", trackName: requested.name,
             imageURL: requested.imageURL, playedAt: .distantPast
@@ -192,18 +190,15 @@ final class TrackDetailModel {
     func loadBPM() {
         guard let context else { return }
         let requested = identity
-        let key = BPMEngine.cacheKey(artist: requested.artist, track: requested.name)
-        var descriptor = FetchDescriptor<Track>(predicate: #Predicate<Track> { $0.identityKey == key })
-        descriptor.fetchLimit = 1
-        overrideBPM = (try? context.fetch(descriptor).first)?.bpmOverride
-        var state = BPMEngine.resolution(context: context, key: key)
+        overrideBPM = TrackRows.first(artist: requested.artist, track: requested.name, context: context)?.bpmOverride
+        var state = BPMEngine.resolution(context: context, artist: requested.artist, track: requested.name)
         if state == .pending {
             let snapshot = ScrobbleSnapshot(
                 artistName: requested.artist, albumName: requested.album ?? "", trackName: requested.name,
                 imageURL: requested.imageURL, playedAt: .distantPast
             )
             _ = BPMEngine.resolveBPMLookup(context: context, scrobbles: [snapshot])
-            state = BPMEngine.resolution(context: context, key: key)
+            state = BPMEngine.resolution(context: context, artist: requested.artist, track: requested.name)
         }
         resolvedBPM = state.resolved
         isLoadingBPM = state == .pending && !ConnectivityGate.isOffline
@@ -239,10 +234,7 @@ final class TrackDetailModel {
 
     func releaseDateOverride() -> String? {
         guard let context else { return nil }
-        let key = TextNormalization.lovedKey(artist: identity.artist, track: identity.name)
-        var descriptor = FetchDescriptor<Track>(predicate: #Predicate<Track> { $0.identityKey == key })
-        descriptor.fetchLimit = 1
-        return (try? context.fetch(descriptor).first)?.releaseDateOverride(forAlbum: primaryAlbum)
+        return TrackRows.first(artist: identity.artist, track: identity.name, context: context)?.releaseDateOverride(forAlbum: primaryAlbum)
     }
 
     /// A real write to the person's Last.fm account, so a failure is shown rather than swallowed.

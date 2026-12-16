@@ -83,6 +83,25 @@ struct NameCorrectionSnapshot: Sendable, Equatable {
     }
 }
 
+/// A song's stored `Track` rows. A song's name can be shown corrected for spacing while its row keeps the original spelling, so when the
+/// exact key finds nothing this looks among the rows with the same folded title for one that differs only in spacing.
+enum TrackRows {
+    static func matching(artist: String, track: String, context: ModelContext) -> [Track] {
+        let key = TextNormalization.lovedKey(artist: artist, track: track)
+        var exact = FetchDescriptor<Track>(predicate: #Predicate { $0.identityKey == key })
+        exact.fetchLimit = 1
+        if let row = try? context.fetch(exact).first { return [row] }
+        let title = TextNormalization.normalizeTrackTitleFolded(track)
+        let folded = NameKeys.foldedKey(key)
+        let candidates = (try? context.fetch(FetchDescriptor<Track>(predicate: #Predicate { $0.normalizedTitle == title }))) ?? []
+        return candidates.filter { NameKeys.foldedKey($0.identityKey) == folded }
+    }
+
+    static func first(artist: String, track: String, context: ModelContext) -> Track? {
+        matching(artist: artist, track: track, context: context).first
+    }
+}
+
 /// The keys corrections are stored and looked up by. `fold` is the one definition of "the same name apart from capitalization and spacing".
 enum NameKeys {
     private static let separator = "\u{241F}" // ␟, as the other keys: printable, SQLite-safe
@@ -99,6 +118,30 @@ enum NameKeys {
     /// The name with its spacing tidied (trimmed, whitespace runs collapsed to one space) and its capitalization left as typed.
     static func tidy(_ name: String) -> String {
         name.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    /// A stored lower-cased key (`TextNormalization.lovedKey`) with each run of whitespace (a double space, a non-breaking space) made one
+    /// plain space: the form a name corrected for spacing gives. Length and tempo data are keyed by it, so a page opened by the corrected
+    /// name finds what is stored under the original. Returns the key itself, without copying, in the usual case.
+    static func foldedKey(_ key: String) -> String {
+        var previousSpace = false
+        for scalar in key.unicodeScalars {
+            if scalar == " " {
+                if previousSpace { return tidy(key) }
+                previousSpace = true
+            } else if scalar.properties.isWhitespace {
+                return tidy(key)
+            } else {
+                previousSpace = false
+            }
+        }
+        return key
+    }
+
+    /// `foldedKey` applied to every key of a map; on a clash the first value read is kept.
+    static func foldedKeys<Value>(_ map: [String: Value]) -> [String: Value] {
+        guard map.keys.contains(where: { foldedKey($0) != $0 }) else { return map }
+        return Dictionary(map.map { (foldedKey($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })
     }
 
     static func artist(_ artist: String) -> String { "artist\(separator)\(fold(artist))" }

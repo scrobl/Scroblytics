@@ -123,13 +123,10 @@ struct TrackDurationEditView: View {
     }
 
     private func applyOverride(_ seconds: Int?) throws {
-        let key = DurationEngine.cacheKey(artist: artist, track: track)
-        var descriptor = FetchDescriptor<Track>(predicate: #Predicate { $0.identityKey == key })
-        descriptor.fetchLimit = 1
-        guard let existing = try modelContext.fetch(descriptor).first else {
-            throw DurationEditError.trackNotFound
-        }
-        existing.durationOverrideSeconds = seconds
+        // Every stored spelling of the song (its name may be shown corrected for spacing), so a reset leaves none behind.
+        let rows = TrackRows.matching(artist: artist, track: track, context: modelContext)
+        guard !rows.isEmpty else { throw DurationEditError.trackNotFound }
+        for row in rows { row.durationOverrideSeconds = seconds }
         try modelContext.save()
     }
 

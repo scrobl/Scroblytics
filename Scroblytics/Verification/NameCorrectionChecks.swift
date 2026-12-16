@@ -372,6 +372,53 @@ enum NameCorrectionChecks {
             } catch {
                 check("the store works", false, "\(error)")
             }
+
+            // MARK: Data stored under a spelling with odd spacing, read and edited by the corrected name
+            check("a plain key is returned as it is", NameKeys.foldedKey("artist a song one") == "artist a song one")
+            check("a non-breaking space folds to a plain space", NameKeys.foldedKey("artist a song\u{00A0}one") == "artist a song one")
+            check("a doubled space folds to one", NameKeys.foldedKey("artist a song  one") == "artist a song one")
+            check("length and tempo keys fold spacing", DurationEngine.cacheKey(artist: "Artist A", track: "Song\u{00A0}One") == DurationEngine.cacheKey(artist: "Artist A", track: "Song One")
+                && BPMEngine.cacheKey(artist: "Artist A", track: "Song  One") == BPMEngine.cacheKey(artist: "Artist A", track: "Song One"))
+            do {
+                let scratch = try ModelContainer(for: Schema(AppSchema.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let context = scratch.mainContext
+                let artist = Artist(normalizedName: "artist a", name: "Artist A")
+                context.insert(artist)
+                let stored = "Song\u{00A0}One"
+                let raw = Track(identityKey: TextNormalization.lovedKey(artist: "Artist A", track: stored), title: stored,
+                                normalizedTitle: TextNormalization.normalizeTrackTitleFolded(stored), artist: artist)
+                let other = Track(identityKey: TextNormalization.lovedKey(artist: "Artist A", track: "Song Two"), title: "Song Two",
+                                  normalizedTitle: TextNormalization.normalizeTrackTitleFolded("Song Two"), artist: artist)
+                context.insert(raw)
+                context.insert(other)
+                context.insert(TrackBPMCacheEntry(cacheKey: TextNormalization.lovedKey(artist: "Artist A", track: stored), bpm: 120, source: nil, timeSignature: nil, musicalKey: nil, cachedAt: Date()))
+                try context.save()
+                let found = TrackRows.matching(artist: "Artist A", track: "Song One", context: context)
+                check("the corrected name finds the row stored with a non-breaking space", found.count == 1 && found.first === raw)
+                check("the stored spelling still finds its row", TrackRows.first(artist: "Artist A", track: stored, context: context) === raw)
+                check("a different song is not found", TrackRows.matching(artist: "Artist A", track: "Song Three", context: context).isEmpty)
+                check("another artist's song of that name is not found", TrackRows.matching(artist: "Artist B", track: "Song One", context: context).isEmpty)
+                for row in found { row.durationOverrideSeconds = 309; row.bpmOverride = 90; row.releaseDateOverride = "2001" }
+                try context.save()
+                let durations = DurationEngine.loadSnapshot(context: context)
+                check("a length saved by the corrected name shows under it", durations.resolution(forKey: DurationEngine.cacheKey(artist: "Artist A", track: "Song One")) == .seconds(309))
+                if case .value(let resolved) = BPMEngine.loadSnapshot(context: context).resolution(forKey: BPMEngine.cacheKey(artist: "Artist A", track: "Song One")) {
+                    check("a tempo saved by the corrected name shows under it", resolved.bpm == 90)
+                } else { check("a tempo saved by the corrected name shows under it", false) }
+                raw.bpmOverride = nil
+                try context.save()
+                if case .value(let resolved) = BPMEngine.loadSnapshot(context: context).resolution(forKey: BPMEngine.cacheKey(artist: "Artist A", track: "Song One")) {
+                    check("a tempo looked up under the stored spelling shows under the corrected name", resolved.bpm == 120)
+                } else { check("a tempo looked up under the stored spelling shows under the corrected name", false) }
+                if case .value(let resolved) = BPMEngine.resolution(context: context, artist: "Artist A", track: "Song One") {
+                    check("a song's page reads the tempo by its corrected name", resolved.bpm == 120)
+                } else { check("a song's page reads the tempo by its corrected name", false) }
+                let dates = ReleaseDateEngine.loadSnapshot(context: context)
+                check("a release date saved by the corrected name shows under it", dates.trackResolution(artist: "Artist A", track: "Song One", primaryAlbum: nil) == .date("2001"))
+                check("the other song is untouched", other.durationOverrideSeconds == nil && other.bpmOverride == nil && other.releaseDateOverride == nil)
+            } catch {
+                check("the spacing checks' store works", false, "\(error)")
+            }
             NameCorrections.install([])
             HeadlessTask.finish(failures)
         }

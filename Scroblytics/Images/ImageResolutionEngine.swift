@@ -315,7 +315,8 @@ enum ImageResolutionEngine {
             }
         }
 
-        for imageOverride in try context.fetch(FetchDescriptor<AlbumImageOverride>()) {
+        let overrides = try context.fetch(FetchDescriptor<AlbumImageOverride>())
+        for imageOverride in overrides {
             if let url = customURL(filename: imageOverride.filename) {
                 lookup[customAlbumLookupKey(
                     artist: imageOverride.artist,
@@ -323,6 +324,7 @@ enum ImageResolutionEngine {
                 )] = url.absoluteString
             }
         }
+        addCompilationPictures(to: &lookup, albums: try context.fetch(FetchDescriptor<Album>()), overrides: overrides)
 
         for track in try context.fetch(FetchDescriptor<Track>()) {
             guard let artistName = track.artist?.name,
@@ -332,6 +334,40 @@ enum ImageResolutionEngine {
         }
 
         return lookup
+    }
+
+    /// A compilation is shown under "Various Artists", whose own entry has no artist, so the background lookup never finds a picture for
+    /// it. Its entry takes one from the artists' own copies of the album (compilations are one album per name, so every entry of that name
+    /// belongs to it): a picture the person chose for an artist's copy first, then a found one; among equals, the first artist by name.
+    /// A picture of the compilation's own (chosen on its page, or on a real "Various Artists" entry) always comes first.
+    private static func addCompilationPictures(to lookup: inout [String: String], albums: [Album], overrides: [AlbumImageOverride]) {
+        addCompilationPictures(to: &lookup, albums: albums, overrides: overrides, custom: customURL(filename:), detected: detectedURL(filename:))
+    }
+
+    /// The same, with how a saved file name becomes a picture passed in (checks use made-up names, so no picture file is written).
+    static func addCompilationPictures(
+        to lookup: inout [String: String], albums: [Album], overrides: [AlbumImageOverride],
+        custom: (String?) -> URL?, detected: (String?) -> URL?
+    ) {
+        // (rank, artist, url) per album name: 0 = chosen in the override table, 1 = chosen on the entry, 2 = found.
+        var best: [String: (rank: Int, artist: String, title: String, url: String)] = [:]
+        func offer(_ normalized: String, _ rank: Int, _ artist: String, _ title: String, _ url: URL?) {
+            guard let url, !TextNormalization.isCompilationArtist(artist) else { return }
+            if let current = best[normalized], (current.rank, current.artist) <= (rank, artist) { return }
+            best[normalized] = (rank, artist, title, url.absoluteString)
+        }
+        for override in overrides {
+            offer(TextNormalization.normalizeAlbumName(override.album), 0, override.artist, override.album, custom(override.filename))
+        }
+        for album in albums {
+            guard let artist = album.artist?.name else { continue }
+            offer(album.normalizedTitle, 1, artist, album.title, custom(album.customImageFilename))
+            offer(album.normalizedTitle, 2, artist, album.title, detected(album.detectedImageFilename))
+        }
+        for (_, pick) in best {
+            let key = lookupKey(for: ImageTarget(kind: .album, artist: TextNormalization.variousArtistsLabel, album: pick.title, track: nil))
+            if lookup[key] == nil { lookup[key] = pick.url }
+        }
     }
 
     static func effectiveImageURL(
@@ -369,18 +405,21 @@ enum ImageResolutionEngine {
 
         func addAlbums(artist: String, album: String) throws {
             let normalized = TextNormalization.normalizeAlbumName(album)
-            for row in try context.fetch(FetchDescriptor<Album>(predicate: #Predicate { $0.normalizedTitle == normalized })) {
+            let rows = try context.fetch(FetchDescriptor<Album>(predicate: #Predicate { $0.normalizedTitle == normalized }))
+            for row in rows {
                 guard let artistName = row.artist?.name else { continue }
                 let rowTarget = ImageTarget(kind: .album, artist: artistName, album: row.title, track: nil)
                 if let url = customURL(filename: row.customImageFilename) ?? detectedURL(filename: row.detectedImageFilename) {
                     lookup[lookupKey(for: rowTarget)] = url.absoluteString
                 }
             }
-            for override in try context.fetch(FetchDescriptor<AlbumImageOverride>()) {
+            let overrides = try context.fetch(FetchDescriptor<AlbumImageOverride>())
+            for override in overrides {
                 if let url = customURL(filename: override.filename) {
                     lookup[customAlbumLookupKey(artist: override.artist, album: override.album)] = url.absoluteString
                 }
             }
+            addCompilationPictures(to: &lookup, albums: rows, overrides: overrides)
         }
 
         switch target.kind {

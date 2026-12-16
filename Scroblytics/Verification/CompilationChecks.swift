@@ -32,6 +32,7 @@ enum CompilationChecks {
             do { try matchDecisions(check) } catch { check("a compilation's match decision saves", false, "\(error)") }
             variousArtists(check)
             queryRows(check)
+            do { try pictures(check) } catch { check("compilation pictures", false, "\(error)") }
             print(failures == 0 ? "CompilationChecks: all passed" : "CompilationChecks: \(failures) failed")
             exit(failures == 0 ? 0 : 1)
         }
@@ -372,6 +373,56 @@ enum CompilationChecks {
 
     /// A date set on a compilation's page is kept on its Various Artists row: the album row, its tracks and each play's album take it,
     /// before any date on an artist's own copy.
+    /// A compilation's Various Artists entry has no artist, so the lookup never finds it a picture; it borrows one from its artists' copies.
+    /// File names are made up and turned into URLs here, so no picture file is read or written.
+    @MainActor
+    private static func pictures(_ check: (String, Bool, String) -> Void) throws {
+        let container = try ModelContainer(for: Schema(AppSchema.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let va = TextNormalization.variousArtistsLabel
+        func url(_ name: String?) -> URL? { name.map { URL(fileURLWithPath: "/pictures/\($0)") } }
+        func artist(_ name: String) -> Artist {
+            let row = Artist(normalizedName: TextNormalization.artistIdentityKey(name), name: name)
+            context.insert(row)
+            return row
+        }
+        func album(_ title: String, by who: Artist?) -> Album {
+            let row = Album(identityKey: TextNormalization.albumIdentityKey(artist: who?.name ?? va, album: title), title: title,
+                            normalizedTitle: TextNormalization.normalizeAlbumName(title), artist: nil)
+            context.insert(row)
+            row.artist = who
+            return row
+        }
+        let a = artist("Artist A"), b = artist("Artist B")
+        let compilationRow = album("Mixtape", by: nil)
+        let copyA = album("Mixtape", by: a), copyB = album("Mixtape (Deluxe)", by: b), other = album("Solo Album", by: a)
+        copyA.detectedImageFilename = "found-a.jpg"
+        other.detectedImageFilename = "solo.jpg"
+        try context.save()
+        let vaKey = ImageResolutionEngine.lookupKey(for: ImageTarget(kind: .album, artist: va, album: "Mixtape", track: nil))
+        func picture(_ start: [String: String] = [:], overrides: [AlbumImageOverride] = []) -> [String: String] {
+            var lookup = start
+            ImageResolutionEngine.addCompilationPictures(to: &lookup, albums: [compilationRow, copyA, copyB, other], overrides: overrides, custom: url, detected: url)
+            return lookup
+        }
+        check("a compilation shows a picture found for one of its artists' copies", picture()[vaKey] == "file:///pictures/found-a.jpg", "\(picture())")
+        copyB.customImageFilename = "chosen-b.png"
+        check("…a picture chosen for another artist's copy (any edition of the name) comes first", picture()[vaKey] == "file:///pictures/chosen-b.png", "")
+        let chosen = AlbumImageOverride(identityKey: "x", artist: "Artist A", album: "Mixtape", filename: "override-a.png")
+        check("…and one chosen on that copy's page before that", picture(overrides: [chosen])[vaKey] == "file:///pictures/override-a.png", "")
+        check("a picture of the compilation's own is kept", picture([vaKey: "own"], overrides: [chosen])[vaKey] == "own", "")
+        let soloKey = ImageResolutionEngine.lookupKey(for: ImageTarget(kind: .album, artist: va, album: "Solo Album", track: nil))
+        check("only the Various Artists name gets a borrowed picture; the artists' own keys are untouched",
+              picture().keys.allSatisfy { $0.hasPrefix("album_\(va)") } && picture()[soloKey] != nil, "\(picture().keys.sorted())")
+        let resolved = ImageResolutionEngine.effectiveImageURL(for: ImageTarget(kind: .album, artist: va, album: "Mixtape", track: nil), lookup: picture())
+        check("the compilation's row shows it", resolved == "file:///pictures/chosen-b.png", "\(String(describing: resolved))")
+        let vaOverride = AlbumImageOverride(identityKey: "y", artist: va, album: "Mixtape", filename: "va.png")
+        let ownPicked = picture(overrides: [vaOverride])
+        check("a picture chosen on the compilation's own page is never replaced by an artist's", ownPicked[vaKey] == "file:///pictures/chosen-b.png"
+              && ImageResolutionEngine.effectiveImageURL(for: ImageTarget(kind: .album, artist: va, album: "Mixtape", track: nil),
+                                                       lookup: ownPicked.merging([ImageResolutionEngine.customAlbumLookupKey(artist: va, album: "Mixtape"): "va"]) { $1 }) == "va", "")
+    }
+
     private static func releaseDatesFromVariousArtists(plays: [ScrobbleSnapshot], index: QueryCompilationIndex, _ check: (String, Bool, String) -> Void) {
         let va = TextNormalization.variousArtistsLabel
         let asOf = plays.last?.playedAt ?? Date()

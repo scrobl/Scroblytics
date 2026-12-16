@@ -196,7 +196,7 @@ struct LibraryHealthReportView: View {
         }
         .pickerStyle(.menu)
         .fixedSize()
-        .help("Release dates, album matches, library gaps and artist origins count only your most-played albums, songs and artists.")
+        .help("Release dates, album matches, song lengths, album pictures, library gaps and artist origins count only your most-played albums, songs and artists.")
     }
 
     private var start: some View {

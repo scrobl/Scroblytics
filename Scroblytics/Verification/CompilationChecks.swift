@@ -33,6 +33,7 @@ enum CompilationChecks {
             variousArtists(check)
             queryRows(check)
             do { try pictures(check) } catch { check("compilation pictures", false, "\(error)") }
+            do { try pageDates(check) } catch { check("compilation page dates", false, "\(error)") }
             print(failures == 0 ? "CompilationChecks: all passed" : "CompilationChecks: \(failures) failed")
             exit(failures == 0 ? 0 : 1)
         }
@@ -369,6 +370,43 @@ enum CompilationChecks {
         let playRun = QueryRun(target: .scrobble, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: snaps)
         let firstPlay = playRun.universe.entities.last { $0.artist == "Artist B" }
         check("a play's album is the compilation's row", firstPlay.flatMap { playRun.itemID(.album, ofPlay: $0.id) }?.artist == va, "")
+    }
+
+    /// A compilation's page shows the date Query does: the Various Artists row's and its artists' copies' (a person's date first).
+    @MainActor
+    private static func pageDates(_ check: (String, Bool, String) -> Void) throws {
+        let container = try ModelContainer(for: Schema(AppSchema.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let va = TextNormalization.variousArtistsLabel
+        func album(_ title: String, by name: String?) -> Album {
+            let who = name.map { n -> Artist in let a = Artist(normalizedName: TextNormalization.artistIdentityKey(n), name: n); context.insert(a); return a }
+            let row = Album(identityKey: TextNormalization.albumIdentityKey(artist: name ?? va, album: title), title: title,
+                            normalizedTitle: TextNormalization.normalizeAlbumName(title), artist: nil)
+            context.insert(row)
+            row.artist = who
+            return row
+        }
+        let copyA = album("Mixtape", by: "Artist A"), copyB = album("Mixtape", by: "Artist B")
+        copyA.releaseDateDetected = "2001-05-01"; copyA.releaseDateResolvedAt = Date()
+        try context.save()
+        let day = Date(timeIntervalSince1970: 1_700_000_000)
+        let plays = ["Artist A", "Artist A", "Artist B", "Artist C"].enumerated().map { i, who in
+            ScrobbleSnapshot(artistName: who, albumName: "Mixtape", trackName: "Song \(i)", imageURL: nil, playedAt: day.addingTimeInterval(Double(i) * 600))
+        }
+        let index = QueryCompilationIndex.index(for: plays)
+        let members = (index.artists["Mixtape"] ?? []).map { (artist: $0, album: "Mixtape") }
+        func query() -> String? { ReleaseDateEngine.loadSnapshot(context: context).compilationResolution(row: "Mixtape", members: members).date }
+        func page() -> String? { ReleaseDateEngine.compilationPageDate(context: context, album: "Mixtape", compilations: index) }
+        check("the plays make Mixtape a compilation", index.rowName["Mixtape"] == "Mixtape", "\(index.rowName)")
+        check("with no Various Artists row, the page shows an artist's copy's date", page() == "2001-05-01" && page() == query(), "\(String(describing: page())) vs \(String(describing: query()))")
+        let vaRow = album("Mixtape", by: nil)
+        vaRow.releaseDateDetected = "2001-06-01"; vaRow.releaseDateResolvedAt = Date()
+        copyB.releaseDateOverride = "2000"
+        try context.save()
+        check("a date the person set on an artist's copy comes before a looked-up one, as in Query", page() == "2000" && page() == query(), "\(String(describing: page())) vs \(String(describing: query()))")
+        vaRow.releaseDateOverride = "1999"
+        try context.save()
+        check("a date set on the compilation's own page comes first", page() == "1999" && page() == query(), "\(String(describing: page()))")
     }
 
     /// A date set on a compilation's page is kept on its Various Artists row: the album row, its tracks and each play's album take it,

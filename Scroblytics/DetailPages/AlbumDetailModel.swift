@@ -178,6 +178,17 @@ final class AlbumDetailModel {
         guard let context, !isLoadingReleaseDate else { return }
         let requested = identity
         isLoadingReleaseDate = true
+        if TextNormalization.isCompilationArtist(requested.artist) {
+            // A compilation's date also comes from its artists' copies, as in Query and the lists.
+            let history = (try? await ScrobbleHistoryCache.shared.displaySnapshots(container: context.container)) ?? []
+            let compilations = await Task.detached(priority: .userInitiated) { QueryCompilationIndex.index(for: history) }.value
+            guard !Task.isCancelled, identity.id == requested.id else { return }
+            if let date = ReleaseDateEngine.compilationPageDate(context: context, album: requested.name, compilations: compilations) {
+                releaseDate = date
+                isLoadingReleaseDate = false
+                return
+            }
+        }
         let date = await ReleaseDateEngine.resolveAlbumDateAwaiting(
             context: context, musicBrainz: MusicBrainzAPIClient(), deezer: DeezerAPIClient(), artist: requested.artist, album: requested.name
         )

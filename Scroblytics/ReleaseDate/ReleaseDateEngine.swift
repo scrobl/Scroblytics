@@ -383,6 +383,18 @@ enum ReleaseDateEngine {
         return Resolution.combined(compilation: info(TextNormalization.variousArtistsLabel, row), members: [info(artist, album)] + others).date
     }
 
+    /// A compilation's date as its page shows it: the rule Query and the lists use (`Snapshot.compilationResolution`), over the Various
+    /// Artists row and the rows of the artists on it, so the page agrees with them. Nil when none of those rows has a date yet.
+    static func compilationPageDate(context: ModelContext, album: String, compilations: QueryCompilationIndex) -> String? {
+        let row = compilations.rowName[album] ?? album
+        func info(_ artist: String) -> Snapshot.AlbumInfo? {
+            albumRow(context: context, artist: artist, album: row).map {
+                Snapshot.AlbumInfo(artistKey: "", override: $0.releaseDateOverride, detected: $0.releaseDateDetected, resolved: $0.releaseDateResolvedAt != nil)
+            }
+        }
+        return Resolution.combined(compilation: info(TextNormalization.variousArtistsLabel), members: (compilations.artists[row] ?? []).map(info)).date
+    }
+
     // MARK: - Warmer
 
     private static func enqueue(context: ModelContext, kind: TargetKind, artist: String, name: String, key: String, priority: Bool = true) {

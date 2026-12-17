@@ -355,6 +355,27 @@ enum CompilationChecks {
         byArtist.groups = [[QueryCondition("artist", .textIs, [.text("Artist A")])]]
         check("a contributor's name finds only the contributor's own albums", evaluate(byArtist)?.rows.map(\.entity.name) == ["Album X"], "")
 
+        // A flag on a compilation's song is the song's own (its artist, its album spelling): Query sees it, and the Flagged Tracks tool
+        // finds its plays whether the flag was set from Query (the play's spelling) or from the compilation's page (the row's name).
+        var flagSnaps = snaps
+        flagSnaps.flaggedKeys = [TextNormalization.lovedKey(artist: "Artist C", track: "Song C")]
+        let flagRun = QueryRun(target: .track, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: flagSnaps)
+        if let flagged = try? QueryFieldRegistry.standard.resolve(QueryFieldRef("flagged"), target: .track),
+           let songC = flagRun.universe.entities.first(where: { $0.name == "Song C" }),
+           let songB = flagRun.universe.entities.first(where: { $0.name == "Song B" }) {
+            let cells = flagRun.cells(for: flagged, entities: [songC, songB])
+            check("a flagged compilation song is flagged in Query under its own artist", cells[songC.id] == .value(.bool(true)) && cells[songB.id] == .value(.bool(false)), "\(cells)")
+            let fromQuery = flagRun.universe.aggregates[songC.id]?.album
+            check("Query flags a compilation song under the album its plays are spelled with", fromQuery == "mixtape", "\(String(describing: fromQuery))")
+            let rows = FlaggedTracksEngine.rows(flags: [
+                FlaggedTrackSnapshot(artist: "Artist C", track: "Song C", album: fromQuery, flaggedAt: asOf),
+                FlaggedTrackSnapshot(artist: "Artist C", track: "Song C", album: "Mixtape", flaggedAt: asOf),
+            ], scrobbles: plays)
+            check("the Flagged Tracks tool finds its plays, flagged from Query or from the page", rows.map(\.playCount) == [1, 1], "\(rows.map(\.playCount))")
+        } else {
+            check("the flagged field and the compilation songs exist", false, "")
+        }
+
         // A compilation has no origin: never waiting, never looked up; an artist's own album takes its artist's.
         var originSnaps = snaps
         originSnaps.origins.lookupsOn = true

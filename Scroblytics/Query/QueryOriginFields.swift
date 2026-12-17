@@ -37,9 +37,13 @@ struct QueryOriginSnapshot: Sendable {
 extension QueryFieldRegistry {
     private static func artistName(_ entity: QueryEntity) -> String { entity.target == .artist ? entity.name : entity.artist }
 
+    private static func isCompilation(_ entity: QueryEntity) -> Bool { TextNormalization.isCompilationArtist(artistName(entity)) }
+
     /// The text of one part of the place. An artist not looked up yet is pending (or has no value while looking up is off); one MusicBrainz
     /// doesn't know, or whose place lacks this part, has no value.
     private static func originCell(_ run: QueryRun, _ entity: QueryEntity, _ part: (OriginPlace) -> String?) -> QueryCell {
+        // A compilation is no one artist's, so it has no origin (and "Various Artists" is never looked up as if it were an artist).
+        if isCompilation(entity) { return .missing }
         let snapshot = run.snapshots.origins
         let display = snapshot.display(artist: artistName(entity))
         switch display.state {
@@ -101,7 +105,8 @@ extension QueryFieldRegistry {
             help: "True when several artists share the artist’s name on MusicBrainz and the best one was used as a guess that nobody has checked. Checking it on the artist page (Looks Right, or picking the right artist) clears it. False for everything else, including artists not looked up yet."
         ) { run, _, entities in
             Dictionary(uniqueKeysWithValues: entities.map { entity in
-                (entity.id, .value(.bool(run.snapshots.origins.display(artist: artistName(entity)).needsReview)))
+                if isCompilation(entity) { return (entity.id, .missing) }
+                return (entity.id, .value(.bool(run.snapshots.origins.display(artist: artistName(entity)).needsReview)))
             })
         },
     ]

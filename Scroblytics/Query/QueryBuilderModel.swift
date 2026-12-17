@@ -278,7 +278,7 @@ final class QueryBuilderModel {
         }
         if kinds.contains(.albumTracklists) { await resolveTracklists() }
         if kinds.contains(.origin) {
-            let artists = (result.pendingEntities[.origin] ?? []).map { $0.target == .artist ? $0.name : $0.artist }
+            let artists = (result.pendingEntities[.origin] ?? []).map { $0.target == .artist ? $0.name : $0.artist }.filter { !TextNormalization.isCompilationArtist($0) }
             await ArtistOriginStore.shared.prioritize(Array(Set(artists)))
         }
         if kinds.contains(.tags) { await resolveTags(for: result.pendingEntities[.tags] ?? []) }

@@ -355,6 +355,23 @@ enum CompilationChecks {
         byArtist.groups = [[QueryCondition("artist", .textIs, [.text("Artist A")])]]
         check("a contributor's name finds only the contributor's own albums", evaluate(byArtist)?.rows.map(\.entity.name) == ["Album X"], "")
 
+        // A compilation has no origin: never waiting, never looked up; an artist's own album takes its artist's.
+        var originSnaps = snaps
+        originSnaps.origins.lookupsOn = true
+        originSnaps.origins.entries[TextNormalization.artistIdentityKey("Artist A")] = OriginEntrySnapshot(
+            status: .found, mbid: nil, matchedName: "Artist A", kind: .group, place: OriginPlace(city: "City A", region: nil, country: "Country A", countryCode: nil), candidates: [], resolvedAt: asOf)
+        let originRun = QueryRun(target: .album, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: originSnaps)
+        if let country = try? QueryFieldRegistry.standard.resolve(QueryFieldRef("originCountry"), target: .album),
+           let review = try? QueryFieldRegistry.standard.resolve(QueryFieldRef("originNeedsReview"), target: .album),
+           let comp = originRun.universe.entities.first(where: { $0.name == "Mixtape" }),
+           let own = originRun.universe.entities.first(where: { $0.name == "Album X" }) {
+            let cells = originRun.cells(for: country, entities: [comp, own])
+            check("a compilation has no artist origin, and isn't waiting for one", cells[comp.id] == .missing && originRun.cells(for: review, entities: [comp])[comp.id] == .missing, "\(String(describing: cells[comp.id]))")
+            check("an artist's own album takes its artist's origin", cells[own.id] == .value(.text("Country A")), "\(String(describing: cells[own.id]))")
+        } else {
+            check("the origin fields and albums exist", false, "")
+        }
+
         let trackRun = QueryRun(target: .track, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: snaps)
         let songB = trackRun.universe.entities.first { $0.name == "Song B" }
         check("tracks keep their own artists", songB?.artist == "Artist B", "")

@@ -101,7 +101,7 @@ final class ArtistOriginStore {
         var seen = Set<String>()
         for entry in ranked {
             let key = TextNormalization.artistIdentityKey(entry.name)
-            guard !key.isEmpty, seen.insert(key).inserted else { continue }
+            guard !key.isEmpty, !TextNormalization.isCompilationArtist(entry.name), seen.insert(key).inserted else { continue }
             if ArtistOriginResolver.needsLookup(entry: saved.entries[key], edit: saved.edits[key], now: now) {
                 targets.append(Target(name: entry.name, chosenMBID: saved.edits[key]?.chosenMBID))
             }
@@ -118,7 +118,8 @@ final class ArtistOriginStore {
         var seen = Set<String>()
         for name in artists {
             let key = TextNormalization.artistIdentityKey(name)
-            guard !key.isEmpty, seen.insert(key).inserted else { continue }
+            // "Various Artists" and soundtrack labels are no one artist: there is no place to look up.
+            guard !key.isEmpty, !TextNormalization.isCompilationArtist(name), seen.insert(key).inserted else { continue }
             let pair = saved[key]
             guard force || ArtistOriginResolver.needsLookup(entry: pair?.entry, edit: pair?.edit) else { continue }
             front.append(Target(name: name, chosenMBID: pair?.edit?.chosenMBID))

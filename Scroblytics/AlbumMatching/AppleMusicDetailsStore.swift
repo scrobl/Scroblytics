@@ -210,8 +210,19 @@ enum AppleMusicDetailsLookup {
     }
 
     static func album(artist: String, album: String, container: ModelContainer) async -> AppleMusicDetailsInfo? {
-        await lookup(container: container) { index in
-            let rows = index.rows(artist: artist, album: album)
+        guard TextNormalization.isCompilationArtist(artist) else {
+            return await lookup(container: container) { index in
+                let rows = index.rows(artist: artist, album: album)
+                return AppleMusicDetailsInfo(added: AppleMusicDetailsIndex.earliestAdded(rows), genre: AppleMusicDetailsIndex.commonGenre(rows), inLibrary: !rows.isEmpty, matchedTitle: nil)
+            }
+        }
+        // A compilation: the songs filed under Various Artists and those of each artist played on it, as Query reads them.
+        guard let file = AppleMusicDetailsStorage.load() else { return nil }
+        return try? await offMain {
+            let scrobbles = try await ScrobbleHistoryCache.shared.canonicalSnapshots(container: container)
+            let compilations = QueryCompilationIndex.index(for: scrobbles)
+            let row = compilations.rowName[album] ?? album
+            let rows = AppleMusicDetailsIndexCache.index(for: file, scrobbles: scrobbles).compilationRows(row: row, artists: compilations.artists[row] ?? [])
             return AppleMusicDetailsInfo(added: AppleMusicDetailsIndex.earliestAdded(rows), genre: AppleMusicDetailsIndex.commonGenre(rows), inLibrary: !rows.isEmpty, matchedTitle: nil)
         }
     }

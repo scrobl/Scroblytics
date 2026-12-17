@@ -14,7 +14,8 @@ extension QueryFieldRegistry {
     private static func musicRows(_ index: AppleMusicDetailsIndex, _ entity: QueryEntity, _ run: QueryRun) -> [AppleMusicDetailRow] {
         switch entity.target {
         case .track: index.rows(artist: entity.artist, track: entity.name)
-        case .album: run.lookupArtists(entity).flatMap { index.rows(artist: $0, album: entity.name) }
+        case .album where TextNormalization.isCompilationArtist(entity.artist): index.compilationRows(row: entity.name, artists: run.lookupArtists(entity))
+        case .album: index.rows(artist: entity.artist, album: entity.name)
         case .artist: index.rows(artist: entity.name)
         case .scrobble, .session: []
         }

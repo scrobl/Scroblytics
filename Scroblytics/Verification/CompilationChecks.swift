@@ -36,6 +36,7 @@ enum CompilationChecks {
             do { try pageDates(check) } catch { check("compilation page dates", false, "\(error)") }
             tags(check)
             popularity(check)
+            appleMusic(check)
             print(failures == 0 ? "CompilationChecks: all passed" : "CompilationChecks: \(failures) failed")
             exit(failures == 0 ? 0 : 1)
         }
@@ -372,6 +373,26 @@ enum CompilationChecks {
         let playRun = QueryRun(target: .scrobble, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: snaps)
         let firstPlay = playRun.universe.entities.last { $0.artist == "Artist B" }
         check("a play's album is the compilation's row", firstPlay.flatMap { playRun.itemID(.album, ofPlay: $0.id) }?.artist == va, "")
+    }
+
+    /// A compilation's Apple Music details count its songs filed under Various Artists and those of each artist played on it, once each.
+    private static func appleMusic(_ check: (String, Bool, String) -> Void) {
+        let va = TextNormalization.variousArtistsLabel
+        func song(_ artist: String, _ title: String, albumArtist: String, genre: String, day: Double) -> AppleMusicDetailRow {
+            AppleMusicDetailRow(artist: artist, title: title, album: "Mixtape", albumArtist: albumArtist, genre: genre, bpm: 0, dateAdded: Date(timeIntervalSince1970: 1_600_000_000 + day * 86_400))
+        }
+        let rows = [
+            song("Artist A", "Song 1", albumArtist: va, genre: "Folk", day: 3),
+            song("Artist E", "Song 2", albumArtist: va, genre: "Folk", day: 4),
+            song("Artist B", "Song 3", albumArtist: "Film Soundtrack", genre: "Rock", day: 1),
+            song("Artist F", "Song 4", albumArtist: va, genre: "Folk", day: 5),
+        ]
+        let index = AppleMusicDetailsIndex(rows: rows, scrobbles: [])
+        let found = index.compilationRows(row: "Mixtape", artists: ["Artist A", "Artist B"])
+        check("a compilation's songs under Various Artists and its artists' are counted once each", found.count == 4, "\(found.map(\.title))")
+        check("its date added is the earliest of them, its genre the commonest", AppleMusicDetailsIndex.earliestAdded(found) == rows[2].dateAdded && AppleMusicDetailsIndex.commonGenre(found) == "Folk", "")
+        let filedElsewhere = index.compilationRows(row: "Mixtape", artists: ["Artist B"]).filter { $0.albumArtist != va }
+        check("an artist's song filed under another album artist still counts", filedElsewhere.map(\.title) == ["Song 3"], "")
     }
 
     /// A compilation's diamond reads its artists' copies, most played first with a record, library tier only, as Query does.

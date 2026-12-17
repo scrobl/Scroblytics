@@ -395,6 +395,19 @@ struct AppleMusicDetailsIndex: Sendable {
         return (byAlbum[key] ?? []).map { rows[$0] }
     }
 
+    /// The songs of `album` that any of `artists` owns (as song or album artist), each once.
+    nonisolated func rows(artists: [String], album: String) -> [AppleMusicDetailRow] {
+        let albumKey = Self.albumKey(album)
+        let found = Set(artists.flatMap { byAlbum[Self.plain($0) + "\u{241F}" + albumKey] ?? [] })
+        return found.sorted().map { rows[$0] }
+    }
+
+    /// A compilation's songs as Music holds them: those filed under Various Artists and those of each artist you played on it, each once.
+    /// The one rule for its page and Query.
+    nonisolated func compilationRows(row: String, artists: [String]) -> [AppleMusicDetailRow] {
+        rows(artists: [TextNormalization.variousArtistsLabel] + artists, album: row)
+    }
+
     nonisolated func rows(artist: String) -> [AppleMusicDetailRow] {
         (byArtist[Self.plain(artist)] ?? []).map { rows[$0] }
     }

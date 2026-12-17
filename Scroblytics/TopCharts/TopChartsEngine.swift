@@ -221,44 +221,8 @@ private actor TopChartsDataReader {
         let lovedSet = includeLoved
             ? NameKeys.withFoldedKeys(Set(try modelContext.fetch(FetchDescriptor<LovedTrackEntry>()).map(\.cacheKey)))
             : []
-        var imageLookup: [String: String] = [:]
-
-        for artist in try modelContext.fetch(FetchDescriptor<Artist>()) {
-            let target = ImageTarget(kind: .artist, artist: artist.name, album: nil, track: nil)
-            if let filename = artist.customImageFilename,
-               let url = ImageStore.localCustomFileURL(for: filename) {
-                imageLookup[ImageResolutionEngine.lookupKey(for: target)] = url.absoluteString
-            } else if let filename = artist.detectedImageFilename,
-                      let url = ImageStore.localCachedFileURL(for: filename) {
-                imageLookup[ImageResolutionEngine.lookupKey(for: target)] = url.absoluteString
-            }
-        }
-        for album in try modelContext.fetch(FetchDescriptor<Album>()) {
-            guard let artistName = album.artist?.name else { continue }
-            let target = ImageTarget(kind: .album, artist: artistName, album: album.title, track: nil)
-            if let filename = album.customImageFilename,
-               let url = ImageStore.localCustomFileURL(for: filename) {
-                imageLookup[ImageResolutionEngine.lookupKey(for: target)] = url.absoluteString
-            } else if let filename = album.detectedImageFilename,
-                      let url = ImageStore.localCachedFileURL(for: filename) {
-                imageLookup[ImageResolutionEngine.lookupKey(for: target)] = url.absoluteString
-            }
-        }
-        for imageOverride in try modelContext.fetch(FetchDescriptor<AlbumImageOverride>()) {
-            if let url = ImageStore.localCustomFileURL(for: imageOverride.filename) {
-                imageLookup[ImageResolutionEngine.customAlbumLookupKey(
-                    artist: imageOverride.artist,
-                    album: imageOverride.album
-                )] = url.absoluteString
-            }
-        }
-        for track in try modelContext.fetch(FetchDescriptor<Track>()) {
-            guard let artistName = track.artist?.name,
-                  let filename = track.customImageFilename,
-                  let url = ImageStore.localCustomFileURL(for: filename) else { continue }
-            let target = ImageTarget(kind: .track, artist: artistName, album: nil, track: track.title)
-            imageLookup[ImageResolutionEngine.lookupKey(for: target)] = url.absoluteString
-        }
+        // The same index a detail page reads, so a list and a page show the same picture (a compilation's included).
+        let imageLookup = try ImageResolutionEngine.imageLookup(context: modelContext)
         return (lovedSet, imageLookup)
     }
 }
@@ -769,9 +733,11 @@ enum TopChartsEngine {
             case .artist:
                 break
             }
+            // A compilation's picture is the one its own page shows, filed under "Various Artists", not one artist's copy.
+            let isCompilationEntry = entity == .album && artistDisplay.map(TextNormalization.isCompilationArtist) == true
             let imageTarget = ImageTarget(
                 kind: entity == .artist ? .artist : (entity == .album ? .album : .track),
-                artist: sample.artist,
+                artist: isCompilationEntry ? (artistDisplay ?? sample.artist) : sample.artist,
                 album: entity == .album ? name : albumDisplay,
                 track: entity == .track ? name : nil
             )

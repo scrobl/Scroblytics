@@ -414,6 +414,18 @@ enum CompilationChecks {
         let soloKey = ImageResolutionEngine.lookupKey(for: ImageTarget(kind: .album, artist: va, album: "Solo Album", track: nil))
         check("only the Various Artists name gets a borrowed picture; the artists' own keys are untouched",
               picture().keys.allSatisfy { $0.hasPrefix("album_\(va)") } && picture()[soloKey] != nil, "\(picture().keys.sorted())")
+        // A chart row shows the compilation's own picture, not the copy of whichever artist was played first.
+        let day = Date(timeIntervalSince1970: 1_700_000_000)
+        let plays = ["Artist A", "Artist B", "Artist C", "Artist D"].enumerated().map { i, who in
+            ScrobbleSnapshot(artistName: who, albumName: "Mixtape", trackName: "Song \(i)", imageURL: nil, playedAt: day.addingTimeInterval(Double(i) * 600))
+        }
+        let copyAKey = ImageResolutionEngine.lookupKey(for: ImageTarget(kind: .album, artist: "Artist A", album: "Mixtape", track: nil))
+        let rows = TopChartsEngine.fetchRankings(
+            scrobbles: plays, entity: .album, range: DateRange(from: day.addingTimeInterval(-60), to: day.addingTimeInterval(86_400)),
+            includePeak: false, imageLookup: [vaKey: "va-picture", copyAKey: "artist-a-picture"]
+        )
+        check("a compilation's chart row shows the compilation's picture", rows.count == 1 && rows.first?.artist == va && rows.first?.imageURL == "va-picture",
+              "\(rows.map { "\($0.artist ?? "") \($0.imageURL ?? "nil")" })")
         let resolved = ImageResolutionEngine.effectiveImageURL(for: ImageTarget(kind: .album, artist: va, album: "Mixtape", track: nil), lookup: picture())
         check("the compilation's row shows it", resolved == "file:///pictures/chosen-b.png", "\(String(describing: resolved))")
         let vaOverride = AlbumImageOverride(identityKey: "y", artist: va, album: "Mixtape", filename: "va.png")

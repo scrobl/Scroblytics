@@ -184,9 +184,10 @@ private actor TopChartsDataReader {
         let to = range.to
         let rows: [Scrobble]
         if let album {
+            let (albumWordA, albumWordB) = NameKeys.searchWords(album)
             let descriptor = FetchDescriptor<Scrobble>(
                 predicate: #Predicate<Scrobble> {
-                    $0.albumName.localizedStandardContains(album) && $0.playedAt >= from && $0.playedAt <= to
+                    $0.albumName.localizedStandardContains(albumWordA) && $0.albumName.localizedStandardContains(albumWordB) && $0.playedAt >= from && $0.playedAt <= to
                 },
                 sortBy: [SortDescriptor(\.playedAt)]
             )

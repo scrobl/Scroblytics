@@ -55,8 +55,9 @@ private actor EntityStatsDataReader {
     ) throws -> [ScrobbleSnapshot] {
         // The database narrows by a loose, case-insensitive match; the exact test (capitalization and spacing ignored) is here, so the
         // plays are found whichever spelling of the album's name the page was opened with.
+        let (albumWordA, albumWordB) = NameKeys.searchWords(album)
         let descriptor = FetchDescriptor<Scrobble>(predicate: #Predicate<Scrobble> {
-            $0.albumName.localizedStandardContains(album)
+            $0.albumName.localizedStandardContains(albumWordA) && $0.albumName.localizedStandardContains(albumWordB)
         })
         return try modelContext.fetch(descriptor)
             .filter {
@@ -86,8 +87,9 @@ enum EntityStatsEngine {
     }
 
     static func fetchAlbumStats(context: ModelContext, artist: String, album: String, range: DateRange) throws -> EntityStats {
+        let (albumWordA, albumWordB) = NameKeys.searchWords(album)
         let descriptor = FetchDescriptor<Scrobble>(predicate: #Predicate<Scrobble> {
-            $0.albumName.localizedStandardContains(album)
+            $0.albumName.localizedStandardContains(albumWordA) && $0.albumName.localizedStandardContains(albumWordB)
         })
         let candidates = try context.fetch(descriptor)
         let matched = candidates.filter { NameKeys.same($0.albumName, album) && TextNormalization.trackMatchesArtistContext(trackArtist: $0.artistName, context: artist) }
@@ -97,9 +99,10 @@ enum EntityStatsEngine {
     @MainActor
     static func fetchTrackStats(context: ModelContext, artist: String, track: String, range: DateRange, album: String? = nil) throws -> EntityStats {
         let artistKey = TextNormalization.artistIdentityKey(artist)
+        let (trackWordA, trackWordB) = NameKeys.searchWords(track)
         let descriptor = FetchDescriptor<Scrobble>(
             predicate: #Predicate<Scrobble> {
-                $0.artistName.localizedStandardContains(artist) && $0.trackName.localizedStandardContains(track)
+                $0.artistName.localizedStandardContains(artist) && $0.trackName.localizedStandardContains(trackWordA) && $0.trackName.localizedStandardContains(trackWordB)
             }
         )
         let loved = LovedTracksEngine.isLoved(context: context, artist: artist, track: track)
@@ -119,9 +122,10 @@ enum EntityStatsEngine {
         let from = range.from
         let to = range.to
         let artistKey = TextNormalization.artistIdentityKey(artist)
+        let (trackWordA, trackWordB) = NameKeys.searchWords(track)
         let descriptor = FetchDescriptor<Scrobble>(
             predicate: #Predicate<Scrobble> {
-                $0.artistName.localizedStandardContains(artist) && $0.trackName.localizedStandardContains(track) && $0.playedAt >= from && $0.playedAt <= to
+                $0.artistName.localizedStandardContains(artist) && $0.trackName.localizedStandardContains(trackWordA) && $0.trackName.localizedStandardContains(trackWordB) && $0.playedAt >= from && $0.playedAt <= to
             },
             sortBy: [SortDescriptor(\.playedAt, order: .reverse)]
         )
@@ -152,8 +156,9 @@ enum EntityStatsEngine {
     static func fetchAlbumTimeListened(context: ModelContext, client: DeezerAPIClient, artist: String, album: String, range: DateRange) async -> Int {
         let from = range.from
         let to = range.to
+        let (albumWordA, albumWordB) = NameKeys.searchWords(album)
         let descriptor = FetchDescriptor<Scrobble>(predicate: #Predicate<Scrobble> {
-            $0.albumName.localizedStandardContains(album) && $0.playedAt >= from && $0.playedAt <= to
+            $0.albumName.localizedStandardContains(albumWordA) && $0.albumName.localizedStandardContains(albumWordB) && $0.playedAt >= from && $0.playedAt <= to
         })
         let candidates = (try? context.fetch(descriptor)) ?? []
         let matched = candidates.filter { NameKeys.same($0.albumName, album) && TextNormalization.trackMatchesArtistContext(trackArtist: $0.artistName, context: artist) }
@@ -164,7 +169,8 @@ enum EntityStatsEngine {
     @MainActor
     static func fetchTrackTimeListened(context: ModelContext, client: DeezerAPIClient, artist: String, track: String) async -> Int {
         let artistKey = TextNormalization.artistIdentityKey(artist)
-        let descriptor = FetchDescriptor<Scrobble>(predicate: #Predicate<Scrobble> { $0.artistName.localizedStandardContains(artist) && $0.trackName.localizedStandardContains(track) })
+        let (trackWordA, trackWordB) = NameKeys.searchWords(track)
+        let descriptor = FetchDescriptor<Scrobble>(predicate: #Predicate<Scrobble> { $0.artistName.localizedStandardContains(artist) && $0.trackName.localizedStandardContains(trackWordA) && $0.trackName.localizedStandardContains(trackWordB) })
         let scrobbles = (try? context.fetch(descriptor).filter { matchesArtist($0.artistName, key: artistKey) && NameKeys.same($0.trackName, track) }.map(\.snapshot)) ?? []
         return await DurationEngine.timeListenedSeconds(context: context, client: client, scrobbles: scrobbles)
     }

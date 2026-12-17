@@ -419,6 +419,52 @@ enum NameCorrectionChecks {
             } catch {
                 check("the spacing checks' store works", false, "\(error)")
             }
+
+            // MARK: An album page opened by a name corrected for spacing finds its plays and its saved tracklist
+            check("search words are the two longest words", NameKeys.searchWords("Album\u{00A0}One - Single") == ("Single", "Album") || NameKeys.searchWords("Album\u{00A0}One - Single") == ("Album", "Single"))
+            check("a one-word name searches by that word twice", NameKeys.searchWords("Album") == ("Album", "Album"))
+            check("an empty name searches by itself", NameKeys.searchWords("") == ("", ""))
+            check("the loose test finds a name spaced differently", NameKeys.looselyContains("Album\u{00A0}One  Two", "album one two"))
+            do {
+                let storedAlbum = "Album\u{00A0}One - Single"
+                NameCorrections.install([NameCorrectionSnapshot(
+                    key: NameKeys.album(artist: "Artist A", album: storedAlbum), kind: .album, artistKey: NameKeys.fold("Artist A"),
+                    nameKey: NameKeys.fold(storedAlbum), artist: "Artist A", original: storedAlbum, display: "Album One - Single", status: .corrected
+                )])
+                let scratch = try ModelContainer(for: Schema(AppSchema.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let context = scratch.mainContext
+                let day = Date(timeIntervalSince1970: 1_700_000_000)
+                for (i, track) in ["Song One", "Song Two", "Song One"].enumerated() {
+                    context.insert(Scrobble(artistName: "Artist A", albumName: storedAlbum, trackName: track, imageURL: nil, playedAt: day.addingTimeInterval(Double(i) * 600), lastConfirmedAt: day))
+                }
+                context.insert(Scrobble(artistName: "Artist A", albumName: "Album Two", trackName: "Song Three", imageURL: nil, playedAt: day, lastConfirmedAt: day))
+                context.insert(Scrobble(artistName: "Artist B", albumName: storedAlbum, trackName: "Song Four", imageURL: nil, playedAt: day, lastConfirmedAt: day))
+                let storedKey = AlbumTurnoverEngine.tracklistCacheKey(artist: "Artist A", album: storedAlbum)
+                let plainKey = AlbumTurnoverEngine.tracklistCacheKey(artist: "Artist A", album: "Album One - Single")
+                context.insert(AlbumTracklistCacheEntry(cacheKey: storedKey, canonicalArtist: "Artist A", canonicalAlbum: storedAlbum, tracks: ["Song One", "Song Two"], cachedAt: day))
+                // An earlier lookup by the corrected name, which Last.fm doesn't know: the saved tracklist must win over it.
+                context.insert(AlbumTracklistCacheEntry(cacheKey: plainKey, canonicalArtist: nil, canonicalAlbum: nil, tracks: nil, cachedAt: day))
+                try context.save()
+                let all = DateRange(from: .distantPast, to: day.addingTimeInterval(86_400))
+                let stats = try EntityStatsEngine.fetchAlbumStats(context: context, artist: "Artist A", album: "Album One - Single", range: all)
+                check("the album's plays are found by the corrected name", stats.plays == 3, "\(stats.plays)")
+                let viaActor = try await EntityStatsEngine.fetchAlbumStats(container: scratch, artist: "Artist A", album: "Album One - Single", range: all)
+                check("the page's background read finds them too", viaActor.plays == 3, "\(viaActor.plays)")
+                let tracks = try await TopChartsEngine.fetchScopedRankings(
+                    container: scratch, durationContext: context, entity: .track, artist: "Artist A", album: "Album One - Single", range: all, compareRange: nil, metric: .scrobbles
+                )
+                check("the album's track table lists its songs", tracks.map { "\($0.name)=\($0.playcount)" }.sorted() == ["Song One=2", "Song Two=1"], "\(tracks.map(\.name))")
+                let offline = LastfmAPIClient(apiKey: "offline", username: "offline")
+                if case .found(let list)? = try? await AlbumTurnoverEngine.getCachedTracklist(context: context, client: offline, artist: "Artist A", album: "Album One - Single") {
+                    check("the corrected name finds the tracklist saved under the stored spelling", list.tracks == ["Song One", "Song Two"])
+                } else { check("the corrected name finds the tracklist saved under the stored spelling", false) }
+                NameCorrections.install([])
+                if case .noMatch? = try? await AlbumTurnoverEngine.getCachedTracklist(context: context, client: offline, artist: "Artist A", album: "Album One - Single") {
+                    check("without a correction the name's own saved answer is used", true)
+                } else { check("without a correction the name's own saved answer is used", false) }
+            } catch {
+                check("the album spacing checks' store works", false, "\(error)")
+            }
             NameCorrections.install([])
             HeadlessTask.finish(failures)
         }

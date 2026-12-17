@@ -456,7 +456,11 @@ enum AlbumTurnoverEngine {
         let key = tracklistCacheKey(artist: artist, album: album)
         var descriptor = FetchDescriptor<AlbumTracklistCacheEntry>(predicate: #Predicate { $0.cacheKey == key })
         descriptor.fetchLimit = 1
-        if let existing = try context.fetch(descriptor).first {
+        let existing = try context.fetch(descriptor).first
+        if existing?.tracks == nil, NameCorrections.current.mayCorrectAlbum(album), let stored = try savedUnderOtherSpacing(context: context, artist: artist, key: key) {
+            return result(from: stored)
+        }
+        if let existing {
             return result(from: existing)
         }
 
@@ -481,6 +485,15 @@ enum AlbumTurnoverEngine {
             try? await Task.sleep(nanoseconds: 120_000_000)
             throw error
         }
+    }
+
+    /// A tracklist saved under a spelling of the album that differs only in spacing (a non-breaking or double space): what a page opened by
+    /// a name corrected for spacing must find, since the tracklist was looked up, and saved, under Last.fm's spelling.
+    private static func savedUnderOtherSpacing(context: ModelContext, artist: String, key: String) throws -> AlbumTracklistCacheEntry? {
+        let prefix = tracklistCacheKey(artist: artist, album: "")
+        let folded = NameKeys.foldedKey(key)
+        let descriptor = FetchDescriptor<AlbumTracklistCacheEntry>(predicate: #Predicate { $0.cacheKey.starts(with: prefix) })
+        return try context.fetch(descriptor).first { $0.cacheKey != key && $0.tracks != nil && NameKeys.foldedKey($0.cacheKey) == folded }
     }
 
     /// How long a saved "no tracklist" answer stands before it may be asked again.

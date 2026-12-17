@@ -607,7 +607,8 @@ enum ImageResolutionEngine {
         var rows = try context.fetch(descriptor)
         if rows.isEmpty {
             // The name may be one the person corrected (capitalization or spacing); the plays are stored under Last.fm's spelling.
-            let loose = FetchDescriptor<Scrobble>(predicate: #Predicate { $0.artistName.localizedStandardContains(artist) && $0.trackName.localizedStandardContains(track) })
+            let (trackWordA, trackWordB) = NameKeys.searchWords(track)
+            let loose = FetchDescriptor<Scrobble>(predicate: #Predicate { $0.artistName.localizedStandardContains(artist) && $0.trackName.localizedStandardContains(trackWordA) && $0.trackName.localizedStandardContains(trackWordB) })
             rows = try context.fetch(loose).filter { NameKeys.same($0.artistName, artist) && NameKeys.same($0.trackName, track) }
         }
         let album = Dictionary(
@@ -635,8 +636,9 @@ enum ImageResolutionEngine {
         var rows = try context.fetch(descriptor)
         if rows.isEmpty {
             // A name the person corrected (capitalization or spacing): the plays are stored under Last.fm's spelling.
+            let (albumWordA, albumWordB) = NameKeys.searchWords(album)
             let loose = FetchDescriptor<Scrobble>(
-                predicate: #Predicate { $0.artistName.localizedStandardContains(artist) && $0.albumName.localizedStandardContains(album) },
+                predicate: #Predicate { $0.artistName.localizedStandardContains(artist) && $0.albumName.localizedStandardContains(albumWordA) && $0.albumName.localizedStandardContains(albumWordB) },
                 sortBy: [SortDescriptor(\.playedAt, order: .reverse)]
             )
             rows = try context.fetch(loose).filter { NameKeys.same($0.artistName, artist) && NameKeys.same($0.albumName, album) }

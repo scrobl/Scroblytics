@@ -115,6 +115,21 @@ enum NameKeys {
     /// because a page that was opened by the spelling the person chose (or by Last.fm's) must still find the plays stored under the other.
     static func same(_ a: String, _ b: String) -> Bool { a == b || fold(a) == fold(b) }
 
+    /// The two longest words of a name (the same word twice when it has one), to narrow a database search by. A search for the whole
+    /// name misses plays whose stored name is spaced differently (a non-breaking or double space), which a name corrected for spacing
+    /// is; each word is found in both. The exact test (`same`) runs on what the search returns.
+    static func searchWords(_ name: String) -> (String, String) {
+        let words = name.split(whereSeparator: { $0.isWhitespace }).map(String.init).sorted { $0.count > $1.count }
+        guard let first = words.first else { return (name, name) }
+        return (first, words.count > 1 ? words[1] : first)
+    }
+
+    /// The loose test `searchWords` gives a database search, for a list already in memory.
+    static func looselyContains(_ stored: String, _ name: String) -> Bool {
+        let (first, second) = searchWords(name)
+        return stored.localizedStandardContains(first) && stored.localizedStandardContains(second)
+    }
+
     /// The name with its spacing tidied (trimmed, whitespace runs collapsed to one space) and its capitalization left as typed.
     static func tidy(_ name: String) -> String {
         name.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")

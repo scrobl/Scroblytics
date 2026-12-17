@@ -214,8 +214,9 @@ final class TrackDetailModel {
         let artist = requested.artist
         let track = requested.name
         let artistKey = TextNormalization.artistIdentityKey(artist)
+        let (trackWordA, trackWordB) = NameKeys.searchWords(track)
         let descriptor = FetchDescriptor<Scrobble>(
-            predicate: #Predicate<Scrobble> { $0.artistName.localizedStandardContains(artist) && $0.trackName.localizedStandardContains(track) }
+            predicate: #Predicate<Scrobble> { $0.artistName.localizedStandardContains(artist) && $0.trackName.localizedStandardContains(trackWordA) && $0.trackName.localizedStandardContains(trackWordB) }
         )
         let scrobbles = (try? context.fetch(descriptor).filter { TextNormalization.artistIdentityKey($0.artistName) == artistKey && NameKeys.same($0.trackName, track) }.map(\.snapshot)) ?? []
         let album = ReleaseDateEngine.primaryAlbum(scrobbles: scrobbles)

@@ -35,6 +35,7 @@ enum CompilationChecks {
             do { try pictures(check) } catch { check("compilation pictures", false, "\(error)") }
             do { try pageDates(check) } catch { check("compilation page dates", false, "\(error)") }
             tags(check)
+            popularity(check)
             print(failures == 0 ? "CompilationChecks: all passed" : "CompilationChecks: \(failures) failed")
             exit(failures == 0 ? 0 : 1)
         }
@@ -371,6 +372,36 @@ enum CompilationChecks {
         let playRun = QueryRun(target: .scrobble, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: snaps)
         let firstPlay = playRun.universe.entities.last { $0.artist == "Artist B" }
         check("a play's album is the compilation's row", firstPlay.flatMap { playRun.itemID(.album, ofPlay: $0.id) }?.artist == va, "")
+    }
+
+    /// A compilation's diamond reads its artists' copies, most played first with a record, library tier only, as Query does.
+    private static func popularity(_ check: (String, Bool, String) -> Void) {
+        let va = TextNormalization.variousArtistsLabel
+        func album(_ artist: String, _ name: String, _ listeners: Int) -> PopularityRecord {
+            let lookup = PopularityLookup.album(artist: artist, name: name)
+            return PopularityRecord(key: lookup.key, kind: .album, artistKey: lookup.artistKey, signals: PopularitySignals(lfmListeners: listeners))
+        }
+        // Artist A's copy of Mixtape is its least popular album but popular for Artist A's own; Artist B's is the library's most popular.
+        var records = (1...8).map { album("Artist A", "Album \($0)", 10 + $0) } + [album("Artist A", "Mixtape", 5_000)]
+        records += (1...8).map { album("Artist C", "Other \($0)", 100_000 + $0) }
+        let plays = ["Artist A", "Artist A", "Artist B", "Artist D"].enumerated().map { i, who in
+            ScrobbleSnapshot(artistName: who, albumName: "Mixtape", trackName: "Song \(i)", imageURL: nil, playedAt: Date(timeIntervalSince1970: 1_710_000_000 + Double(i) * 600))
+        }
+        let index = QueryCompilationIndex.index(for: plays)
+        check("the plays make Mixtape a compilation", index.artists["Mixtape"] == ["Artist A", "Artist B", "Artist D"], "\(index.artists)")
+        let vaKey = PopularityLookup.album(artist: va, name: "Mixtape").key
+        let copies = ["Artist A", "Artist B"].map { PopularityLookup.album(artist: $0, name: "Mixtape").key }
+        var snap = PopularitySnapshot(records: records).withCompilations(index)
+        let copyA = snap.indicator(forKey: copies[0])
+        check("the made-up copy is popular for its artist but not the library", copyA?.artistPopular == true && copyA?.libraryPopular == false, "\(String(describing: copyA))")
+        check("a compilation's diamond is never orange for one artist", snap.indicator(forKey: vaKey) == PopularityIndicator(libraryPopular: false, artistPopular: false), "\(String(describing: snap.indicator(forKey: vaKey)))")
+        check("…and its details have no artist tier", snap.detail(forKey: vaKey)?.hasArtistTier == false, "")
+        check("the diamond and Query read the same copy", snap.compilationRecordKey(copies: copies) == copies[0], "")
+        snap = PopularitySnapshot(records: records.filter { $0.key != copies[0] } + [album("Artist B", "Mixtape", 900_000)]).withCompilations(index)
+        check("with the first copy not looked up, the next one counts, and a popular copy shows the teal diamond",
+              snap.indicator(forKey: vaKey)?.libraryPopular == true && snap.compilationRecordKey(copies: copies) == copies[1], "\(String(describing: snap.indicator(forKey: vaKey)))")
+        snap = PopularitySnapshot(records: records.filter { $0.key != copies[0] }).withCompilations(index)
+        check("with no copy looked up the diamond waits", snap.indicator(forKey: vaKey) == nil, "")
     }
 
     /// A compilation's tags are its own, else an artist's copy's (most played first), never an artist's genre; pending until known.

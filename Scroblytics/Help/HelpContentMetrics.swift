@@ -240,6 +240,7 @@ extension HelpContent {
                     "**Popular for this artist** applies the same test among only that artist’s albums or tracks, and needs at least 4 scored items.",
                 ]),
                 .paragraph("The **diamond** is teal when the item is popular across the library and orange when it is popular only within its artist; teal wins if both apply. Hover for the percentiles and raw numbers."),
+                .paragraph("A **compilation** (a Various Artists row) uses the numbers of its artists' copies of the album, the most played artist first that has been looked up, in its diamond and in Query alike. It is no one artist's album, so it can only be popular across your library: never orange, and **Popular for this artist** has no value."),
                 .callout(.note, "Percentiles are relative to what has been looked up so far. While the background lookup is still filling in (a first run can take around an hour for a large library), scores and the quartile cut-off shift. Records refresh when older than 30 days."),
             ]
         ),

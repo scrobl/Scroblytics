@@ -179,8 +179,26 @@ struct PopularitySnapshot: Sendable {
     /// Scored-item counts for EVERY artist group, including ones below the
     /// minimum — the tooltip reports "n of 4 needed".
     private let artistGroupSizes: [GroupKey: Int]
+    /// Each compilation's key (Various Artists and any of its names) → its artists' copies' keys, most played first (`withCompilations`).
+    private var compilationCopies: [String: [String]] = [:]
 
     var recordCount: Int { records.count }
+
+    /// This snapshot, knowing which albums are compilations, so a compilation's key reads its artists' copies.
+    func withCompilations(_ index: QueryCompilationIndex) -> PopularitySnapshot {
+        var copy = self
+        let va = TextNormalization.variousArtistsLabel
+        for (name, row) in index.rowName {
+            let copies = (index.artists[row] ?? []).map { PopularityLookup.album(artist: $0, name: row).key }
+            copy.compilationCopies[PopularityLookup.album(artist: va, name: name).key] = copies
+            copy.compilationCopies[PopularityLookup.album(artist: va, name: row).key] = copies
+        }
+        return copy
+    }
+
+    /// THE compilation rule, for Query and the diamond: a compilation reads the record of the first of its artists' copies (most
+    /// played first) that has one, and counts only on the library-wide tier: it is no one artist's album.
+    func compilationRecordKey(copies: [String]) -> String? { copies.first { records[$0] != nil } }
 
     init(records list: [PopularityRecord]) {
         var records: [String: PopularityRecord] = [:]
@@ -228,6 +246,10 @@ struct PopularitySnapshot: Sendable {
 
     /// nil when the key has no cached record (still queued, or never seeded).
     func indicator(forKey key: String) -> PopularityIndicator? {
+        if let copies = compilationCopies[key] {
+            guard let copy = compilationRecordKey(copies: copies), let record = records[copy] else { return nil }
+            return PopularityIndicator(libraryPopular: libraryPools[record.kind]?.isPopular(copy) ?? false, artistPopular: false)
+        }
         guard let record = records[key] else { return nil }
         let library = libraryPools[record.kind]?.isPopular(key) ?? false
         let artist = artistPools[GroupKey(kind: record.kind, artistKey: record.artistKey)]?.isPopular(key) ?? false
@@ -236,10 +258,17 @@ struct PopularitySnapshot: Sendable {
 
     /// nil when the key has no cached record.
     func detail(forKey key: String) -> PopularityDetail? {
+        if let copies = compilationCopies[key] {
+            return compilationRecordKey(copies: copies).flatMap { detail(key: $0, artistTier: false) }
+        }
+        return detail(key: key, artistTier: true)
+    }
+
+    private func detail(key: String, artistTier: Bool) -> PopularityDetail? {
         guard let record = records[key], let library = libraryPools[record.kind] else { return nil }
         let groupKey = GroupKey(kind: record.kind, artistKey: record.artistKey)
-        let hasArtistTier = record.kind != .artist
-        let artistPool = artistPools[groupKey]
+        let hasArtistTier = artistTier && record.kind != .artist
+        let artistPool = hasArtistTier ? artistPools[groupKey] : nil
 
         let rows: [PopularityDetail.FieldRow] = record.kind.fields.compactMap { field in
             guard let value = record.signals.value(field) else { return nil }

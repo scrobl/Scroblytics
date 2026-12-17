@@ -107,7 +107,7 @@ extension QueryFieldRegistry {
     private static func popularityKey(_ entity: QueryEntity, _ run: QueryRun) -> String {
         guard entity.target == .album, TextNormalization.isCompilationArtist(entity.artist) else { return popularityLookup(entity).key }
         let keys = run.lookupArtists(entity).map { PopularityLookup.album(artist: $0, name: entity.name).key }
-        return keys.first { run.popularity.hasRecord(forKey: $0) } ?? keys.first ?? popularityLookup(entity).key
+        return run.popularity.compilationRecordKey(copies: keys) ?? keys.first ?? popularityLookup(entity).key
     }
 
     static let popularityFields: [QueryField] = {

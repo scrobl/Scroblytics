@@ -28,6 +28,8 @@ final class PopularityStore {
     /// denominator. Reset once the queue drains.
     private(set) var totalThisRun = 0
     private(set) var lastError: String?
+    /// The compilations the diamond reads through (`PopularitySnapshot.withCompilations`), worked out at each start.
+    @ObservationIgnored private var compilations = QueryCompilationIndex()
 
     // Source: fetch concurrency 1, 1100ms between batches — ~4h for this
     // library's ~13k entities. 4-wide keeps Last.fm at ~3.6 req/s (under its
@@ -62,6 +64,9 @@ final class PopularityStore {
         work.clearError(.popularity)
         let store = dataStore ?? PopularityDataStore(modelContainer: container)
         dataStore = store
+        // Which albums are compilations can change with each sync; work it out again before the snapshot is rebuilt.
+        let history = (try? await ScrobbleHistoryCache.shared.displaySnapshots(container: container)) ?? []
+        compilations = await Task.detached(priority: .utility) { QueryCompilationIndex.index(for: history) }.value
         await reloadSnapshot()
         // Offline mode: show what's cached, queue nothing. Switching back online calls this again and re-seeds.
         guard warm, !ConnectivityGate.isOffline else { return }
@@ -216,7 +221,8 @@ final class PopularityStore {
         guard let dataStore else { return }
         do {
             let records = try await offMain { try await dataStore.loadRecords() }
-            snapshot = await Task.detached(priority: .utility) { PopularitySnapshot(records: records) }.value
+            let compilations = compilations
+            snapshot = await Task.detached(priority: .utility) { PopularitySnapshot(records: records).withCompilations(compilations) }.value
             lastSnapshotAt = Date()
             lastSnapshotRecordCount = records.count
         } catch {

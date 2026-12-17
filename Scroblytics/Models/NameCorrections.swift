@@ -154,6 +154,14 @@ enum NameKeys {
     }
 
     /// `foldedKey` applied to every key of a map; on a clash the first value read is kept.
+    /// A set of stored keys with each one's spacing-folded form added (when it differs), so a lookup by Last.fm's spelling and one by a
+    /// name corrected for spacing both find it. Used for loved and flagged songs.
+    static func withFoldedKeys(_ keys: Set<String>) -> Set<String> {
+        var result = keys
+        for key in keys { let folded = foldedKey(key); if folded != key { result.insert(folded) } }
+        return result
+    }
+
     static func foldedKeys<Value>(_ map: [String: Value]) -> [String: Value] {
         guard map.keys.contains(where: { foldedKey($0) != $0 }) else { return map }
         return Dictionary(map.map { (foldedKey($0.key), $0.value) }, uniquingKeysWith: { first, _ in first })

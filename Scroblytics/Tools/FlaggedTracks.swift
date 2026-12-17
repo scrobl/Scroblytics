@@ -36,8 +36,9 @@ enum FlaggedTracksSort: String, CaseIterable, Identifiable, Codable, Sendable {
 
 enum FlaggedTrackIdentity {
     static func key(artist: String, track: String, album: String?) -> String {
+        // Spacing folded too, so a flag set under Last.fm's spelling and one under a name corrected for spacing are the same flag.
         [artist, track, album ?? ""]
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .map(NameKeys.fold)
             .joined(separator: "\u{0}")
     }
 }
@@ -140,12 +141,9 @@ final class FlaggedTracksStore {
     }
 
     func isFlagged(artist: String, track: String) -> Bool {
-        let artistKey = artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let trackKey = track.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return snapshots.contains {
-            $0.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == artistKey
-                && $0.track.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == trackKey
-        }
+        let artistKey = NameKeys.fold(artist)
+        let trackKey = NameKeys.fold(track)
+        return snapshots.contains { NameKeys.fold($0.artist) == artistKey && NameKeys.fold($0.track) == trackKey }
     }
 
     func toggle(context: ModelContext, artist: String, track: String, album: String?) throws {

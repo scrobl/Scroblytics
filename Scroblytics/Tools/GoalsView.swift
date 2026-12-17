@@ -727,7 +727,7 @@ struct GoalsView: View {
 
     private func setAside(_ love: GoalLove, in goal: ListeningGoal) {
         update { goal in
-            guard !goal.setAside.contains(where: { $0.key == love.key }) else { return }
+            guard !goal.setAside.contains(where: { NameKeys.foldedKey($0.key) == love.key }) else { return }
             goal.setAside.append(GoalSetAside(key: love.key, artist: love.artist, track: love.track))
         }
     }
@@ -796,7 +796,7 @@ struct GoalsView: View {
         errorMessage = nil
         do {
             let stored = try modelContext.fetch(FetchDescriptor<LovedTrackEntry>())
-            let loves = stored.map { GoalLove(key: $0.cacheKey, artist: $0.artist, track: $0.track, lovedAt: $0.lovedAt) }
+            let loves = stored.map { GoalLove(key: NameKeys.foldedKey($0.cacheKey), artist: $0.artist, track: $0.track, lovedAt: $0.lovedAt) }
             let plays = try await ScrobbleHistoryCache.shared.displaySnapshots(container: modelContainer)
             let presence = goal.inAppleLibraryOnly ? LibraryPresenceSnapshot.load(context: modelContext) : nil
             let tags = goal.criteria.tags.isEmpty ? EntityTagsSnapshot.empty : EntityTagsEngine.loadSnapshot(context: modelContext)

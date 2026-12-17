@@ -117,11 +117,11 @@ actor ChartToppersReader {
         let imageLookup = try ImageResolutionEngine.imageLookup(context: modelContext)
         let lovedKeys = LovedTracksEngine.lovedSet(context: modelContext)
         let separateEditions = AlbumTurnoverEngine.separateEditionKeys(context: modelContext)
-        let flaggedKeys = Set(
+        let flaggedKeys = NameKeys.withFoldedKeys(Set(
             (try modelContext.fetch(FetchDescriptor<FlaggedTrack>())).map {
                 TextNormalization.lovedKey(artist: $0.artist, track: $0.track)
             }
-        )
+        ))
         return CollagePeriodEngine.rankPeriods(
             rows,
             entity: entity,

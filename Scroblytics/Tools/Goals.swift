@@ -234,7 +234,7 @@ enum GoalPlaylistSource {
         let state = ToolFilterSettingsStore.load(GoalsState.self, toolId: GoalsState.toolId, context: context, default: GoalsState())
         guard let goal = state.goals.first(where: { $0.id == goalID }) else { throw SourceError.goalGone }
         let stored = try context.fetch(FetchDescriptor<LovedTrackEntry>())
-        let loves = stored.map { GoalLove(key: $0.cacheKey, artist: $0.artist, track: $0.track, lovedAt: $0.lovedAt) }
+        let loves = stored.map { GoalLove(key: NameKeys.foldedKey($0.cacheKey), artist: $0.artist, track: $0.track, lovedAt: $0.lovedAt) }
         let plays = try await ScrobbleHistoryCache.shared.displaySnapshots(container: container)
         let presence = goal.inAppleLibraryOnly ? LibraryPresenceSnapshot.load(context: context) : nil
         let tags = goal.criteria.tags.isEmpty ? EntityTagsSnapshot.empty : EntityTagsEngine.loadSnapshot(context: context)
@@ -439,7 +439,7 @@ enum GoalEngine {
             if play.playedAt > now { break }
             let inLookback = play.playedAt >= lookbackStart
             if inLookback { playsInLookback += 1 }
-            guard let i = index[TextNormalization.lovedKey(artist: play.artistName, track: play.trackName)] else { continue }
+            guard let i = index[NameKeys.foldedKey(TextNormalization.lovedKey(artist: play.artistName, track: play.trackName))] else { continue }
             if play.playedAt >= startDay, firstPlay[i] == nil { firstPlay[i] = play.playedAt }
             if inLookback {
                 lookbackCount[i] += 1
@@ -885,7 +885,7 @@ enum GoalCompute {
         let wanted = Set(remaining.map(\.key))
         var found: [String: GoalTrackHistory] = [:]
         for play in plays {
-            let key = TextNormalization.lovedKey(artist: play.artistName, track: play.trackName)
+            let key = NameKeys.foldedKey(TextNormalization.lovedKey(artist: play.artistName, track: play.trackName))
             guard wanted.contains(key) else { continue }
             var entry = found[key] ?? GoalTrackHistory()
             entry.plays += 1
@@ -904,7 +904,7 @@ enum GoalCompute {
         goal: ListeningGoal, loves allLoves: [GoalLove], presence: LibraryPresenceSnapshot?
     ) -> (loves: [GoalLove], leftOut: Int, neverChecked: Bool) {
         // Tracks set aside are not part of the goal at all, so they are not "left out" of anything either.
-        let aside = Set(goal.setAside.map(\.key))
+        let aside = Set(goal.setAside.map { NameKeys.foldedKey($0.key) })
         let allLoves = aside.isEmpty ? allLoves : allLoves.filter { !aside.contains($0.key) }
         guard goal.inAppleLibraryOnly else { return (allLoves, 0, false) }
         guard let presence, presence.checkedAt != nil else { return (allLoves, 0, true) }
@@ -1002,7 +1002,7 @@ enum GoalSummaryLoader {
     static func load(goals: [ListeningGoal], context: ModelContext, container: ModelContainer, calendar: Calendar) async throws -> [UUID: GoalAnalysis] {
         guard !goals.isEmpty else { return [:] }
         let stored = try context.fetch(FetchDescriptor<LovedTrackEntry>())
-        let loves = stored.map { GoalLove(key: $0.cacheKey, artist: $0.artist, track: $0.track, lovedAt: $0.lovedAt) }
+        let loves = stored.map { GoalLove(key: NameKeys.foldedKey($0.cacheKey), artist: $0.artist, track: $0.track, lovedAt: $0.lovedAt) }
         let plays = try await ScrobbleHistoryCache.shared.displaySnapshots(container: container)
         let presence = goals.contains { $0.inAppleLibraryOnly } ? LibraryPresenceSnapshot.load(context: context) : nil
         let tags = goals.contains { !$0.criteria.tags.isEmpty } ? EntityTagsEngine.loadSnapshot(context: context) : EntityTagsSnapshot.empty

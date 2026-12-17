@@ -219,7 +219,7 @@ private actor TopChartsDataReader {
 
     func fetchPresentationLookups(includeLoved: Bool) throws -> (Set<String>, [String: String]) {
         let lovedSet = includeLoved
-            ? Set(try modelContext.fetch(FetchDescriptor<LovedTrackEntry>()).map(\.cacheKey))
+            ? NameKeys.withFoldedKeys(Set(try modelContext.fetch(FetchDescriptor<LovedTrackEntry>()).map(\.cacheKey)))
             : []
         var imageLookup: [String: String] = [:]
 

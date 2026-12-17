@@ -465,6 +465,47 @@ enum NameCorrectionChecks {
             } catch {
                 check("the album spacing checks' store works", false, "\(error)")
             }
+
+            // MARK: Loved and flagged songs found by a name corrected for spacing
+            do {
+                let scratch = try ModelContainer(for: Schema(AppSchema.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                let context = scratch.mainContext
+                let storedTitle = "Song\u{00A0}One"
+                let storedKey = TextNormalization.lovedKey(artist: "Artist A", track: storedTitle)
+                let plainKey = TextNormalization.lovedKey(artist: "Artist A", track: "Song One")
+                context.insert(LovedTrackEntry(cacheKey: storedKey, artist: "Artist A", track: storedTitle))
+                context.insert(LovedTrackEntry(cacheKey: TextNormalization.lovedKey(artist: "Artist A", track: "Song Two"), artist: "Artist A", track: "Song Two"))
+                try context.save()
+                check("a love saved under Last.fm's spelling is found by the corrected name", LovedTracksEngine.isLoved(context: context, artist: "Artist A", track: "Song One"))
+                check("…and still by Last.fm's spelling", LovedTracksEngine.isLoved(context: context, artist: "Artist A", track: storedTitle))
+                check("another song isn't taken for it", !LovedTracksEngine.isLoved(context: context, artist: "Artist A", track: "Song Three"))
+                let set = LovedTracksEngine.lovedSet(context: context)
+                check("the loved list answers for both spellings", set.contains(storedKey) && set.contains(plainKey) && set.count == 3, "\(set.count)")
+                let spelling = LovedTracksEngine.lastfmSpelling(context: context, artist: "Artist A", track: "Song One")
+                check("Last.fm is sent the spelling the love was saved under", spelling.track == storedTitle)
+                LovedTracksEngine.patchLocal(context: context, artist: "Artist A", track: "Song One", loved: false)
+                check("unloving by the corrected name removes the saved love", !LovedTracksEngine.isLoved(context: context, artist: "Artist A", track: storedTitle))
+
+                // Goals match loves to plays: a play shown under the corrected name meets a love saved under Last.fm's spelling.
+                let love = GoalLove(key: NameKeys.foldedKey(storedKey), artist: "Artist A", track: storedTitle, lovedAt: nil)
+                let day = Date(timeIntervalSince1970: 1_700_000_000)
+                let plays = [ScrobbleSnapshot(artistName: "Artist A", albumName: "", trackName: "Song One", imageURL: nil, playedAt: day),
+                             ScrobbleSnapshot(artistName: "Artist A", albumName: "", trackName: storedTitle, imageURL: nil, playedAt: day.addingTimeInterval(600))]
+                check("a goal counts the plays of a loved song under either spelling", GoalCompute.history(of: [love], plays: plays)[love.key]?.plays == 2)
+                let history = GoalMembership.historyTracks(plays: plays)
+                check("the history lists the song once", history.count == 1 && history.first?.key == love.key, "\(history.map(\.key))")
+
+                // Flags
+                check("a flag's identity ignores spacing", FlaggedTrackIdentity.key(artist: "Artist A", track: storedTitle, album: "Album  One") == FlaggedTrackIdentity.key(artist: "Artist A", track: "Song One", album: "Album One"))
+                let flags = FlaggedTracksStore()
+                try flags.toggle(context: context, artist: "Artist A", track: storedTitle, album: nil)
+                check("a flag set under Last.fm's spelling shows under the corrected name", flags.isFlagged(artist: "Artist A", track: "Song One", album: nil) && flags.isFlagged(artist: "Artist A", track: "Song One"))
+                try flags.toggle(context: context, artist: "Artist A", track: "Song One", album: nil)
+                let flagsLeft = try context.fetchCount(FetchDescriptor<FlaggedTrack>())
+                check("removing it by the corrected name removes it", !flags.isFlagged(artist: "Artist A", track: storedTitle) && flagsLeft == 0)
+            } catch {
+                check("the loved and flag checks' store works", false, "\(error)")
+            }
             NameCorrections.install([])
             HeadlessTask.finish(failures)
         }

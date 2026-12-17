@@ -5,7 +5,7 @@ import Observation
 @ModelActor
 private actor LovedTracksDataReader {
     func fetchKeys() throws -> Set<String> {
-        Set(try modelContext.fetch(FetchDescriptor<LovedTrackEntry>()).map(\.cacheKey))
+        NameKeys.withFoldedKeys(Set(try modelContext.fetch(FetchDescriptor<LovedTrackEntry>()).map(\.cacheKey)))
     }
 }
 
@@ -32,7 +32,8 @@ final class LovedTracksStore {
         if loved {
             keys.insert(key)
         } else {
-            keys.remove(key)
+            let folded = NameKeys.foldedKey(key)
+            keys = keys.filter { NameKeys.foldedKey($0) != folded }
         }
         NotificationCenter.default.post(name: .markedTracksDidChange, object: nil)
     }

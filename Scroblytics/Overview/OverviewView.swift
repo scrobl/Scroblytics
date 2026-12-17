@@ -248,7 +248,7 @@ private actor OverviewDataReader {
     func fetchSnapshot() async throws -> OverviewDataSnapshot {
         // The history is read once for every page (`ScrobbleHistoryCache`), already with artist spellings merged.
         let scrobbles = try await ScrobbleHistoryCache.shared.canonicalSnapshots(container: modelContainer)
-        let lovedSet = Set(try modelContext.fetch(FetchDescriptor<LovedTrackEntry>()).map(\.cacheKey))
+        let lovedSet = NameKeys.withFoldedKeys(Set(try modelContext.fetch(FetchDescriptor<LovedTrackEntry>()).map(\.cacheKey)))
         var imageLookup: [String: String] = [:]
 
         for artist in try modelContext.fetch(FetchDescriptor<Artist>()) {

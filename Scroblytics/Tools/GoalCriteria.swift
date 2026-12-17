@@ -112,7 +112,8 @@ enum GoalMembership {
         var index: [String: Int] = [:]
         var tracks: [GoalHistoryTrack] = []
         for play in plays {
-            let key = TextNormalization.lovedKey(artist: play.artistName, track: play.trackName)
+            // Spacing folded, the form loved songs are matched by, so a name corrected for spacing meets its love.
+            let key = NameKeys.foldedKey(TextNormalization.lovedKey(artist: play.artistName, track: play.trackName))
             if let i = index[key] {
                 if !play.albumName.isEmpty { tracks[i].album = play.albumName }
             } else {

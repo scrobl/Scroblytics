@@ -670,9 +670,9 @@ actor QuerySnapshotReader {
     }
 
     private func flaggedKeys() -> Set<String> {
-        Set(((try? modelContext.fetch(FetchDescriptor<FlaggedTrack>())) ?? []).map {
+        NameKeys.withFoldedKeys(Set(((try? modelContext.fetch(FetchDescriptor<FlaggedTrack>())) ?? []).map {
             TextNormalization.lovedKey(artist: $0.artist, track: $0.track)
-        })
+        }))
     }
 
     func loadAll() -> Loaded {

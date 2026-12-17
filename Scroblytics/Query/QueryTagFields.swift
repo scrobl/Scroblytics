@@ -24,11 +24,11 @@ extension QueryFieldRegistry {
         let kind = tagKind(entity.target)
         let name: String? = kind == .artist ? nil : entity.name
         if entity.target == .album, TextNormalization.isCompilationArtist(entity.artist) {
-            // A compilation's tags are those of the first of its artists' copies (most played first) that has any.
+            // A compilation's community tags are its own, else an artist's copy's (never an artist's genre); your tags are
+            // those of the first of its artists' copies (most played first) that has any.
             let artists = run.lookupArtists(entity)
-            let community = artists.lazy.compactMap { snapshot.communityTags(kind: kind, artist: $0, name: name) }
             let personal = artists.lazy.compactMap { snapshot.personalTags(kind: kind, artist: $0, name: name, album: nil) }
-            return (community.first { !$0.isEmpty } ?? community.first, personal.first { !$0.isEmpty } ?? personal.first)
+            return (snapshot.compilationCommunityTags(row: entity.name, artists: artists), personal.first { !$0.isEmpty } ?? personal.first)
         }
         return (
             snapshot.communityTags(kind: kind, artist: entity.artist, name: name),
@@ -45,7 +45,7 @@ extension QueryFieldRegistry {
         QueryField(
             id: "tags", name: "Tags", group: .tags, type: .tags, targets: [.artist, .album, .track],
             column: .standard(for: .tags, width: 240),
-            help: "Last.fm community tags plus your own. An album or track uses its own community tags, or its artist’s when it has none; your tags count from the item itself, its album and its artist. Needs those tags looked up first: an item not looked up yet matches neither a tag test nor “is missing”.",
+            help: "Last.fm community tags plus your own. An album or track uses its own community tags, or its artist’s when it has none (a compilation: its own, else an artist’s copy’s); your tags count from the item itself, its album and its artist. Needs those tags looked up first: an item not looked up yet matches neither a tag test nor “is missing”.",
             isBackgroundResolved: true, resolver: .tags
         ) { run, _, entities in
             Dictionary(uniqueKeysWithValues: entities.map { entity in

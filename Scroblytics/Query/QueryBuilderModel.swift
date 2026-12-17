@@ -521,7 +521,17 @@ final class QueryBuilderModel {
             notice = "Connect Last.fm in Settings to look up tags."
             return
         }
-        await tagStore?.prioritize(Array(pending))
+        // A compilation's tags can come from its artists' copies too, so those are looked up with it.
+        let history = scrobbles
+        let wanted = await Task.detached(priority: .userInitiated) { () -> [QueryEntityID] in
+            guard pending.contains(where: { $0.target == .album && TextNormalization.isCompilationArtist($0.artist) }) else { return Array(pending) }
+            let index = QueryCompilationIndex.index(for: history)
+            return pending.flatMap { entity -> [QueryEntityID] in
+                guard entity.target == .album, TextNormalization.isCompilationArtist(entity.artist) else { return [entity] }
+                return [entity] + (index.artists[entity.name] ?? []).map { QueryEntityID(target: .album, artist: $0, name: entity.name) }
+            }
+        }.value
+        await tagStore?.prioritize(wanted)
     }
 
     /// Fetches the Last.fm tracklists the last result reported as missing, one at a time

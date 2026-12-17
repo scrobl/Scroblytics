@@ -34,6 +34,7 @@ enum CompilationChecks {
             queryRows(check)
             do { try pictures(check) } catch { check("compilation pictures", false, "\(error)") }
             do { try pageDates(check) } catch { check("compilation page dates", false, "\(error)") }
+            tags(check)
             print(failures == 0 ? "CompilationChecks: all passed" : "CompilationChecks: \(failures) failed")
             exit(failures == 0 ? 0 : 1)
         }
@@ -370,6 +371,29 @@ enum CompilationChecks {
         let playRun = QueryRun(target: .scrobble, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: snaps)
         let firstPlay = playRun.universe.entities.last { $0.artist == "Artist B" }
         check("a play's album is the compilation's row", firstPlay.flatMap { playRun.itemID(.album, ofPlay: $0.id) }?.artist == va, "")
+    }
+
+    /// A compilation's tags are its own, else an artist's copy's (most played first), never an artist's genre; pending until known.
+    private static func tags(_ check: (String, Bool, String) -> Void) {
+        let va = TextNormalization.variousArtistsLabel
+        func key(_ artist: String) -> String { EntityTagKey.make(kind: .album, artist: artist, name: "Mixtape") }
+        var snap = EntityTagsSnapshot()
+        snap.artistCommunity[EntityTagsSnapshot.artistKey("Artist A")] = ["genre a"]
+        snap.artistCommunity[EntityTagsSnapshot.artistKey("Artist B")] = ["genre b"]
+        let artists = ["Artist A", "Artist B"]
+        func tags() -> [String]? { snap.compilationCommunityTags(row: "Mixtape", artists: artists) }
+        check("a compilation not looked up yet is pending", tags() == nil, "\(String(describing: tags()))")
+        snap.entityCommunity[key(va)] = []
+        snap.entityCommunity[key("Artist A")] = []
+        check("…and still pending while an artist's copy isn't looked up", tags() == nil, "\(String(describing: tags()))")
+        snap.entityCommunity[key("Artist B")] = []
+        check("with no album tags anywhere it has none, not an artist's genre", tags() == [], "\(String(describing: tags()))")
+        snap.entityCommunity[key("Artist B")] = ["copy b"]
+        check("an artist's copy's album tags count", tags() == ["copy b"], "\(String(describing: tags()))")
+        snap.entityCommunity[key("Artist A")] = ["copy a"]
+        check("the most played artist's copy comes first", tags() == ["copy a"], "\(String(describing: tags()))")
+        snap.entityCommunity[key(va)] = ["soundtrack"]
+        check("the compilation's own tags come before any copy's", tags() == ["soundtrack"], "\(String(describing: tags()))")
     }
 
     /// A compilation's page shows the date Query does: the Various Artists row's and its artists' copies' (a person's date first).

@@ -99,6 +99,17 @@ struct EntityTagsSnapshot: Sendable {
         return own.isEmpty ? tags(forArtist: artist) : own
     }
 
+    /// A compilation's community tags: the compilation's own (its Various Artists album) first, then the album tags of the first of
+    /// its artists' copies (`artists`, most played first) that has any. Never an artist's own tags: one artist's genre isn't the
+    /// compilation's. nil while the answer still waits on a lookup (its own, or a copy's when none found so far has tags).
+    nonisolated func compilationCommunityTags(row: String, artists: [String]) -> [String]? {
+        let own = entityCommunity[EntityTagKey.make(kind: .album, artist: TextNormalization.variousArtistsLabel, name: row)]
+        if let own, !own.isEmpty { return own }
+        let copies = artists.map { entityCommunity[EntityTagKey.make(kind: .album, artist: $0, name: row)] }
+        if let found = copies.lazy.compactMap({ $0 }).first(where: { !$0.isEmpty }) { return found }
+        return own == nil || copies.contains { $0 == nil } ? nil : []
+    }
+
     /// The user's own tags on the entity, its album and its artist, combined. nil until personal tags have been synced.
     nonisolated func personalTags(kind: TopChartsEntity, artist: String, name: String?, album: String?) -> [String]? {
         guard personalSynced else { return nil }
@@ -296,7 +307,40 @@ enum EntityTagsEngine {
             return EntityTagsResult(tags: tags, inherited: false)
         }
 
+        if entity == .album, let album, TextNormalization.isCompilationArtist(artist) {
+            return await compilationCommunityTags(client: client, context: context, album: album)
+        }
         let name = entity == .album ? album : track
+        let ownTags = await ownCommunityTags(client: client, context: context, entity: entity, artist: artist, name: name)
+
+        if ownTags.isEmpty {
+            let artistTags = (try? await resolveArtistCommunityTags(client: client, context: context, artist: artist)) ?? []
+            if !artistTags.isEmpty {
+                return EntityTagsResult(tags: artistTags, inherited: true)
+            }
+        }
+        return EntityTagsResult(tags: ownTags, inherited: false)
+    }
+
+    /// A compilation page's tags, by the rule Query uses (`Snapshot.compilationCommunityTags`): the compilation's own, else the
+    /// first of its artists' copies (most played first) with album tags of its own, else none. Copies are looked up in that order
+    /// only until one has tags, so Query then finds the same answer in the cache.
+    private static func compilationCommunityTags(client: LastfmAPIClient, context: ModelContext, album: String) async -> EntityTagsResult {
+        let history = (try? await ScrobbleHistoryCache.shared.displaySnapshots(container: context.container)) ?? []
+        let index = await Task.detached(priority: .userInitiated) { QueryCompilationIndex.index(for: history) }.value
+        let row = index.rowName[album] ?? album
+        let own = await ownCommunityTags(client: client, context: context, entity: .album, artist: TextNormalization.variousArtistsLabel, name: row)
+        if !own.isEmpty { return EntityTagsResult(tags: own, inherited: false) }
+        for artist in index.artists[row] ?? [] {
+            guard !Task.isCancelled else { break }
+            let copy = await ownCommunityTags(client: client, context: context, entity: .album, artist: artist, name: row)
+            if !copy.isEmpty { return EntityTagsResult(tags: copy, inherited: false) }
+        }
+        return EntityTagsResult(tags: [], inherited: false)
+    }
+
+    /// An album's or track's own community tags: cached, else looked up (and cached when the answer is real). Empty on a failure.
+    private static func ownCommunityTags(client: LastfmAPIClient, context: ModelContext, entity: TopChartsEntity, artist: String, name: String?) async -> [String] {
         let cacheKey = EntityTagKey.make(kind: entity, artist: artist, name: name)
         let ownTags: [String]
         if let cached = communityRow(context: context, key: cacheKey) {
@@ -306,9 +350,9 @@ enum EntityTagsEngine {
             do {
                 switch entity {
                 case .album:
-                    ownTags = try await client.fetchAlbumTopTags(artist: artist, album: album ?? "")
+                    ownTags = try await client.fetchAlbumTopTags(artist: artist, album: name ?? "")
                 case .track:
-                    ownTags = try await client.fetchTrackTopTags(artist: artist, track: track ?? "")
+                    ownTags = try await client.fetchTrackTopTags(artist: artist, track: name ?? "")
                 case .artist:
                     ownTags = []
                 }
@@ -325,14 +369,7 @@ enum EntityTagsEngine {
                 }
             }
         }
-
-        if ownTags.isEmpty {
-            let artistTags = (try? await resolveArtistCommunityTags(client: client, context: context, artist: artist)) ?? []
-            if !artistTags.isEmpty {
-                return EntityTagsResult(tags: artistTags, inherited: true)
-            }
-        }
-        return EntityTagsResult(tags: ownTags, inherited: false)
+        return ownTags
     }
 
     static func fetchUserTags(

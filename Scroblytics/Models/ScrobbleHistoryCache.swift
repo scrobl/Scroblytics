@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftData
 
 /// Reads the whole listening history for the cache: all plays ascending, and a cheap "stamp" that changes when the history does.
@@ -56,6 +57,9 @@ actor ScrobbleHistoryCache {
     private var displayCache: [ScrobbleSnapshot]?
     private var displayBookVersion = -1
     private var canonicalizingBookVersion = -1
+    /// The last canonical copy made, readable without waiting (it is kept through an invalidation until the next copy replaces it). For
+    /// lookups that must stay synchronous, such as which album names are compilations when the picture index is built.
+    nonisolated static let latestCanonical = OSAllocatedUnfairLock<[ScrobbleSnapshot]>(initialState: [])
 
     init(
         loader: @escaping Loader = { try ScrobbleHistoryLoader(modelContainer: $0).load() },
@@ -102,7 +106,11 @@ actor ScrobbleHistoryCache {
         canonicalizingBookVersion = book.version
         let result = await task.value
         if canonicalizingBookVersion == book.version { canonicalizing = nil }
-        if generation == startedAt { canonicalCache = result; canonicalBookVersion = book.version }
+        if generation == startedAt {
+            canonicalCache = result
+            canonicalBookVersion = book.version
+            Self.latestCanonical.withLock { $0 = result }
+        }
         return result
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftData
 
 enum ImageResolutionError: LocalizedError {
@@ -325,6 +326,7 @@ enum ImageResolutionEngine {
             }
         }
         addCompilationPictures(to: &lookup, albums: try context.fetch(FetchDescriptor<Album>()), overrides: overrides)
+        addCompilationAliases(to: &lookup, index: currentCompilations())
 
         for track in try context.fetch(FetchDescriptor<Track>()) {
             guard let artistName = track.artist?.name,
@@ -370,17 +372,54 @@ enum ImageResolutionEngine {
         }
     }
 
+    /// The key under which a compilation's picture is also filed by album name alone, so a list that names one of its artists (an
+    /// artist's "Appears on", a card built from one artist's plays) shows the picture the compilation's own page shows.
+    static func compilationAliasKey(album: String) -> String { "compilation\u{1F}" + TextNormalization.normalizeAlbumName(album) }
+
+    /// Files each compilation's picture (what its Various Artists entry resolves to, so one chosen on its page wins) under its album name.
+    /// Call after every album entry is in `lookup`.
+    static func addCompilationAliases(to lookup: inout [String: String], index: QueryCompilationIndex) {
+        guard !index.rowName.isEmpty else { return }
+        var spellings: [String: [String]] = [:]
+        for (raw, row) in index.rowName { spellings[row, default: []].append(raw) }
+        for (row, raws) in spellings {
+            let va = TextNormalization.variousArtistsLabel
+            let current = lookup
+            guard let url = ([row] + raws.sorted()).lazy.compactMap({
+                effectiveImageURL(for: ImageTarget(kind: .album, artist: va, album: $0, track: nil), lookup: current)
+            }).first else { continue }
+            for name in Set([row] + raws) { lookup[compilationAliasKey(album: name)] = url }
+        }
+    }
+
+    private static let compilationMemo = OSAllocatedUnfairLock<(key: [Double], index: QueryCompilationIndex)?>(initialState: nil)
+
+    /// The compilations in the history the app last read (none before it has been read), worked out once per history and per
+    /// change to the compilation choices or name corrections.
+    static func currentCompilations() -> QueryCompilationIndex {
+        let plays = ScrobbleHistoryCache.latestCanonical.withLock { $0 }
+        guard !plays.isEmpty else { return .empty }
+        let key: [Double] = [Double(plays.count), plays.first?.playedAt.timeIntervalSince1970 ?? 0, plays.last?.playedAt.timeIntervalSince1970 ?? 0,
+                             Double(Compilations.current.version), Double(NameCorrections.current.version)]
+        if let hit = compilationMemo.withLock({ $0 }), hit.key == key { return hit.index }
+        let index = QueryCompilationIndex.index(for: plays)
+        compilationMemo.withLock { $0 = (key, index) }
+        return index
+    }
+
     static func effectiveImageURL(
         for target: ImageTarget,
         lookup: [String: String],
         fallbackURL: String? = nil
     ) -> String? {
+        if target.kind == .album, let album = target.album, let shared = lookup[compilationAliasKey(album: album)] { return shared }
         if target.kind == .album, let album = target.album,
            let custom = lookup[customAlbumLookupKey(artist: target.artist, album: album)] {
             return custom
         }
         if let direct = lookup[lookupKey(for: target)] { return direct }
         if target.kind == .track, let album = target.album {
+            if let shared = lookup[compilationAliasKey(album: album)] { return shared }
             if let custom = lookup[customAlbumLookupKey(artist: target.artist, album: album)] {
                 return custom
             }
@@ -420,6 +459,12 @@ enum ImageResolutionEngine {
                 }
             }
             addCompilationPictures(to: &lookup, albums: rows, overrides: overrides)
+            let compilations = currentCompilations()
+            if let row = compilations.rowName[album] ?? compilations.rowName.first(where: { TextNormalization.normalizeAlbumName($0.key) == normalized })?.value {
+                var one = QueryCompilationIndex()
+                for (raw, name) in compilations.rowName where name == row { one.rowName[raw] = name }
+                addCompilationAliases(to: &lookup, index: one)
+            }
         }
 
         switch target.kind {

@@ -613,6 +613,42 @@ enum CompilationChecks {
         check("a picture chosen on the compilation's own page is never replaced by an artist's", ownPicked[vaKey] == "file:///pictures/chosen-b.png"
               && ImageResolutionEngine.effectiveImageURL(for: ImageTarget(kind: .album, artist: va, album: "Mixtape", track: nil),
                                                        lookup: ownPicked.merging([ImageResolutionEngine.customAlbumLookupKey(artist: va, album: "Mixtape"): "va"]) { $1 }) == "va", "")
+
+        // Anywhere a compilation shows under one of its artists (an artist's "Appears on", a card built from one artist's plays), the
+        // picture is the compilation's own, filed by album name.
+        let later = day.addingTimeInterval(86_400)
+        let mixed = plays + [
+            ScrobbleSnapshot(artistName: "Artist B", albumName: "mixtape (Deluxe)", trackName: "Song 9", imageURL: nil, playedAt: later),
+            ScrobbleSnapshot(artistName: "Artist A", albumName: "Solo Album", trackName: "Song 8", imageURL: nil, playedAt: later.addingTimeInterval(60)),
+        ]
+        let index = QueryCompilationIndex.build(mixed)
+        var shared = picture(overrides: [chosen])
+        let soloAKey = ImageResolutionEngine.lookupKey(for: ImageTarget(kind: .album, artist: "Artist A", album: "Solo Album", track: nil))
+        shared[soloAKey] = "solo-a"
+        shared[copyAKey] = "artist-a-own"
+        ImageResolutionEngine.addCompilationAliases(to: &shared, index: index)
+        func shown(_ kind: ImageTargetKind, _ who: String, _ album: String, _ track: String? = nil) -> String? {
+            ImageResolutionEngine.effectiveImageURL(for: ImageTarget(kind: kind, artist: who, album: album, track: track), lookup: shared)
+        }
+        let page = shown(.album, va, "Mixtape")
+        check("an artist's listing of a compilation shows the compilation's picture, not that artist's copy",
+              page == "file:///pictures/override-a.png" && shown(.album, "Artist A", "Mixtape") == page && shown(.album, "Artist C", "Mixtape") == page,
+              "\(String(describing: page)) \(String(describing: shown(.album, "Artist A", "Mixtape")))")
+        check("…under every spelling and edition of its name", shown(.album, "Artist B", "mixtape (Deluxe)") == page && shown(.album, "Artist D", "MIXTAPE") == page, "")
+        check("a song on a compilation with no picture of its own shows the compilation's", shown(.track, "Artist B", "Mixtape", "Song 1") == page, "")
+        shared[ImageResolutionEngine.lookupKey(for: ImageTarget(kind: .track, artist: "Artist B", album: nil, track: "Song 1"))] = "song-own"
+        check("…and a song's own picture still comes first", shown(.track, "Artist B", "Mixtape", "Song 1") == "song-own", "")
+        check("an artist's own album is untouched", shown(.album, "Artist A", "Solo Album") == "solo-a", "\(String(describing: shown(.album, "Artist A", "Solo Album")))")
+        var pagePicked = shared
+        pagePicked[ImageResolutionEngine.customAlbumLookupKey(artist: va, album: "Mixtape")] = "picked-on-page"
+        pagePicked = pagePicked.filter { !$0.key.hasPrefix("compilation") }
+        ImageResolutionEngine.addCompilationAliases(to: &pagePicked, index: index)
+        check("a picture chosen on the compilation's page reaches its artists' listings",
+              ImageResolutionEngine.effectiveImageURL(for: ImageTarget(kind: .album, artist: "Artist C", album: "Mixtape", track: nil), lookup: pagePicked) == "picked-on-page", "")
+        var none = shared.filter { !$0.key.hasPrefix("compilation") }
+        ImageResolutionEngine.addCompilationAliases(to: &none, index: .empty)
+        check("with no compilations known, an artist's copy shows its own picture as before",
+              ImageResolutionEngine.effectiveImageURL(for: ImageTarget(kind: .album, artist: "Artist A", album: "Mixtape", track: nil), lookup: none) == "artist-a-own", "")
     }
 
     private static func releaseDatesFromVariousArtists(plays: [ScrobbleSnapshot], index: QueryCompilationIndex, _ check: (String, Bool, String) -> Void) {

@@ -38,6 +38,7 @@ enum CompilationChecks {
             popularity(check)
             appleMusic(check)
             icons(check)
+            playCounts(check)
             print(failures == 0 ? "CompilationChecks: all passed" : "CompilationChecks: \(failures) failed")
             exit(failures == 0 ? 0 : 1)
         }
@@ -649,6 +650,48 @@ enum CompilationChecks {
         ImageResolutionEngine.addCompilationAliases(to: &none, index: .empty)
         check("with no compilations known, an artist's copy shows its own picture as before",
               ImageResolutionEngine.effectiveImageURL(for: ImageTarget(kind: .album, artist: "Artist A", album: "Mixtape", track: nil), lookup: none) == "artist-a-own", "")
+    }
+
+    /// Milestones, the Overview's album figures and the Timeline's top album count a compilation as one album under Various Artists,
+    /// every artist's plays and every spelling together, as Top Charts and Query do.
+    private static func playCounts(_ check: (String, Bool, String) -> Void) {
+        let va = TextNormalization.variousArtistsLabel
+        let start = Date(timeIntervalSince1970: 1_730_000_000)
+        var plays: [ScrobbleSnapshot] = []
+        // 4 artists × 30 plays of one compilation (two spellings), then 50 plays of one artist's own album, all within one month.
+        for i in 0..<120 {
+            plays.append(ScrobbleSnapshot(artistName: "Artist \(["A", "B", "C", "D"][i % 4])", albumName: i % 8 == 0 ? "mixtape" : "Mixtape",
+                                          trackName: "Song \(i % 12)", imageURL: nil, playedAt: start.addingTimeInterval(Double(i) * 1_800)))
+        }
+        for i in 0..<50 {
+            plays.append(ScrobbleSnapshot(artistName: "Artist A", albumName: "Solo Album", trackName: "Solo \(i % 5)", imageURL: nil,
+                                          playedAt: start.addingTimeInterval(Double(120 + i) * 1_800)))
+        }
+        let ms = MilestonesEngine.fetch(scrobbles: plays, referenceDate: start.addingTimeInterval(200 * 1_800))
+        let reached = ms.albums.achieved.filter { $0.name == "Mixtape" && $0.artist == va }
+        check("Milestones counts a compilation's plays by every artist toward one album (100 plays reached)",
+              reached.map(\.milestone) == [100] && reached.first?.current == 120, "\(ms.albums.achieved.map { "\($0.artist ?? "") \($0.name) \($0.current)" })")
+        let split = (ms.albums.achieved.map { ($0.artist ?? "", $0.name) } + ms.albums.upcoming.map { ($0.artist ?? "", $0.name) })
+            .filter { !TextNormalization.isCompilationArtist($0.0) && TextNormalization.normalizeAlbumName($0.1) == "mixtape" }
+        check("…and lists no artist's share of it on its own", split.isEmpty, "\(split)")
+        let solo = ms.albums.upcoming.first { $0.name == "Solo Album" }
+        check("an artist's own album still counts on its own", solo?.artist == "Artist A" && solo?.current == 50, "\(String(describing: solo))")
+        let stats = MilestonesEngine.entityStats(scrobbles: plays, referenceDate: start.addingTimeInterval(200 * 1_800), compilations: QueryCompilationIndex.build(plays))
+        check("Query's milestone fields find the compilation's row", stats.albums.contains { $0.artist == va && $0.name == "Mixtape" && $0.stats.count == 120 }, "")
+
+        let range = DateRange(from: start.addingTimeInterval(-60), to: start.addingTimeInterval(200 * 1_800))
+        let totals = OverviewTotalsEngine.fetch(scrobbles: plays, range: range, compareRange: range)
+        check("the Overview counts a compilation as one album", totals.albums == 2 && totals.compare?.albums == 2, "\(totals.albums) \(String(describing: totals.compare?.albums))")
+        check("…and its top album is the compilation, with every artist's plays", totals.topAlbum?.artist == va && totals.topAlbum?.name == "Mixtape" && totals.topAlbum?.playcount == 120,
+              "\(String(describing: totals.topAlbum.map { "\($0.artist ?? "") \($0.name) \($0.playcount)" }))")
+
+        let timeline = TimelineEngine.fetch(scrobbles: plays, metric: .scrobbles)
+        let month = timeline.months.first?.top.album
+        check("the Timeline's top album is the compilation, under Various Artists", month?.artist == va && month?.name == "Mixtape" && month?.playcount == 120,
+              "\(String(describing: month.map { "\($0.artist ?? "") \($0.name) \($0.playcount)" }))")
+        let weekTops = timeline.months.flatMap(\.weeks).compactMap(\.top.album)
+        check("…and no week's top album is one artist's share of it",
+              weekTops.allSatisfy { TextNormalization.isCompilationArtist($0.artist ?? "") || TextNormalization.normalizeAlbumName($0.name) != "mixtape" }, "\(weekTops.map { $0.artist ?? "" })")
     }
 
     private static func releaseDatesFromVariousArtists(plays: [ScrobbleSnapshot], index: QueryCompilationIndex, _ check: (String, Bool, String) -> Void) {

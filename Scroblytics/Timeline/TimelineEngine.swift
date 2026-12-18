@@ -94,8 +94,9 @@ struct TimelineResult: Sendable {
 ///
 /// Behavior (confirmed with the user):
 /// - Artist casing variants are merged via `TextNormalization.canonicalArtistNames`
-///   across the whole library, matching Top Charts; albums otherwise stay keyed
-///   by artist + raw album name (no Various Artists merging).
+///   across the whole library, matching Top Charts; albums stay keyed by artist
+///   + raw album name, except a compilation, which is one album under "Various
+///   Artists" as in Top Charts and Query.
 /// - Milestones run over the same canonicalized scrobbles, so an artist's
 ///   casing variants count toward one milestone total.
 ///
@@ -134,6 +135,9 @@ enum TimelineEngine {
                 albumName: s.albumName, trackName: s.trackName, imageURL: s.imageURL, playedAt: s.playedAt
             )
         }
+
+        let compilations = QueryCompilationIndex.index(for: scrobbles)
+        var albumRows: [String: (artist: String, name: String)] = [:]
 
         var weekBuckets: [PeriodBucket] = []
         var monthBuckets: [PeriodBucket] = []
@@ -179,7 +183,13 @@ enum TimelineEngine {
             let artistKey = s.artistName
             // Match Top Charts: scrobbles with no album tag never win a period
             // as a phantom empty-name album.
-            let albumKey: String? = s.albumName.isEmpty ? nil : "\(s.artistName)\u{0}\(s.albumName)"
+            var albumKey: String?
+            if !s.albumName.isEmpty {
+                let row = compilations.albumRow(artist: s.artistName, album: s.albumName)
+                let key = "\(row.artist)\u{0}\(row.name)"
+                if albumRows[key] == nil { albumRows[key] = row }
+                albumKey = key
+            }
             // Album-agnostic, matching Milestones — a track wins on its plays
             // across every album it's been scrobbled under.
             let trackKey = "\(s.artistName)\u{0}\(s.trackName)"
@@ -196,18 +206,23 @@ enum TimelineEngine {
 
         func pickTop(_ groups: [String: Group], entity: TopChartsEntity) -> TimelineTopItem? {
             var best: Group?
-            for group in groups.values {
-                guard let current = best else { best = group; continue }
+            var bestKey: String?
+            for (key, group) in groups {
+                guard let current = best else { best = group; bestKey = key; continue }
                 if group.value != current.value {
-                    if group.value > current.value { best = group }
+                    if group.value > current.value { best = group; bestKey = key }
                 } else if group.firstAt != current.firstAt {
-                    if group.firstAt < current.firstAt { best = group }
+                    if group.firstAt < current.firstAt { best = group; bestKey = key }
                 } else if scrobbles[group.sampleIndex].artistName.localizedCompare(scrobbles[current.sampleIndex].artistName) == .orderedAscending {
-                    best = group
+                    best = group; bestKey = key
                 }
             }
             guard let best else { return nil }
-            let sample = scrobbles[best.sampleIndex]
+            var sample = scrobbles[best.sampleIndex]
+            if entity == .album, let bestKey, let row = albumRows[bestKey] {
+                // A compilation is shown under "Various Artists" and its row's name, not the artist of the play that opened the group.
+                sample = ScrobbleSnapshot(artistName: row.artist, albumName: row.name, trackName: sample.trackName, imageURL: sample.imageURL, playedAt: sample.playedAt)
+            }
             let name: String
             switch entity {
             case .artist: name = sample.artistName

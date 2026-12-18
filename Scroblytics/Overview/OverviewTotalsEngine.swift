@@ -100,6 +100,12 @@ enum OverviewTotalsEngine {
         imageLookup: [String: String] = [:]
     ) -> OverviewTotals {
         let inRange = allScrobbles.filter { $0.playedAt >= range.from && $0.playedAt <= range.to }
+        // A compilation is one album under "Various Artists", as in Top Charts and Query, whichever of its artists a play is credited to.
+        let compilations = QueryCompilationIndex.index(for: allScrobbles)
+        func albumKey(_ s: ScrobbleSnapshot) -> String {
+            let row = compilations.albumRow(artist: s.artistName, album: s.albumName)
+            return "\(row.artist)\u{0}\(row.name)"
+        }
 
         // Explicit "Ordered" bookkeeping so the top-entity pick's tie-break
         // follows insertion order (a stable sort) —
@@ -116,7 +122,7 @@ enum OverviewTotalsEngine {
             artistGroups[s.artistName, default: []].append(s)
 
             if !s.albumName.isEmpty {
-                let key = "\(s.artistName)\u{0}\(s.albumName)"
+                let key = albumKey(s)
                 if albumGroups[key] == nil { albumOrder.append(key) }
                 albumGroups[key, default: []].append(s)
             }
@@ -149,7 +155,7 @@ enum OverviewTotalsEngine {
             let compareInRange = allScrobbles.filter { $0.playedAt >= compareRange.from && $0.playedAt <= compareRange.to }
             var compareAlbumKeys = Set<String>()
             for s in compareInRange where !s.albumName.isEmpty {
-                compareAlbumKeys.insert("\(s.artistName)\u{0}\(s.albumName)")
+                compareAlbumKeys.insert(albumKey(s))
             }
             var compareTrackKeys = Set<String>()
             for s in compareInRange {
@@ -207,10 +213,11 @@ enum OverviewTotalsEngine {
                 bestKey = key
             }
             guard let bestKey, let group = albumGroups[bestKey] else { return nil }
+            let row = compilations.albumRow(artist: group[0].artistName, album: group[0].albumName)
             return OverviewTopEntry(
-                name: group[0].albumName, artist: group[0].artistName, album: nil, playcount: group.count,
+                name: row.name, artist: row.artist, album: nil, playcount: group.count,
                 imageURL: ImageResolutionEngine.effectiveImageURL(
-                    for: ImageTarget(kind: .album, artist: group[0].artistName, album: group[0].albumName, track: nil),
+                    for: ImageTarget(kind: .album, artist: row.artist, album: row.name, track: nil),
                     lookup: imageLookup,
                     fallbackURL: group.first(where: { $0.imageURL != nil })?.imageURL
                 ), loved: false,

@@ -8,7 +8,7 @@ extension QueryFieldRegistry {
     private static func milestoneStats(_ run: QueryRun, scope: QueryScope?) -> [QueryEntityID: MilestonesEngine.EntityStats] {
         run.memoized("milestones.stats.\(scope?.cacheKey ?? "-")") {
             let view = run.engineView(scope)
-            let all = MilestonesEngine.entityStats(scrobbles: view.scrobbles, referenceDate: view.asOf)
+            let all = MilestonesEngine.entityStats(scrobbles: view.scrobbles, referenceDate: view.asOf, compilations: run.compilations)
             let entries: [MilestonesEngine.EntityEntry]
             switch run.target {
             case .artist: entries = all.artists

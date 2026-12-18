@@ -102,7 +102,10 @@ enum MilestonesEngine {
         var totalAchieved: [(milestone: Int, achievedAt: Date, firstAt: Date)] = []
     }
 
-    private static func accumulate(_ sorted: [ScrobbleSnapshot], referenceDate: Date) -> Accumulation {
+    /// `compilations`: which album names are compilations (worked out from `sorted` when not given). A compilation's plays count toward
+    /// one album under "Various Artists", as in Top Charts and Query, not toward each artist's few tracks of it.
+    private static func accumulate(_ sorted: [ScrobbleSnapshot], referenceDate: Date, compilations: QueryCompilationIndex? = nil) -> Accumulation {
+        let compilations = compilations ?? QueryCompilationIndex.index(for: sorted)
         let etaCutoff = referenceDate.addingTimeInterval(-Double(etaWindowDays) * 86400)
 
         var artistAcc: [String: Accumulator] = [:]
@@ -136,12 +139,13 @@ enum MilestonesEngine {
             bump(artist, playedAt: s.playedAt, imageURL: s.imageURL)
 
             if !s.albumName.isEmpty {
-                let key = ArtistAlbumKey(artist: s.artistName, album: s.albumName)
+                let row = compilations.albumRow(artist: s.artistName, album: s.albumName)
+                let key = ArtistAlbumKey(artist: row.artist, album: row.name)
                 let album: Accumulator
                 if let existing = albumAcc[key] {
                     album = existing
                 } else {
-                    album = Accumulator(name: s.albumName, artist: s.artistName, album: nil, firstAt: s.playedAt)
+                    album = Accumulator(name: row.name, artist: row.artist, album: nil, firstAt: s.playedAt)
                     albumAcc[key] = album
                 }
                 bump(album, playedAt: s.playedAt, imageURL: s.imageURL)
@@ -190,9 +194,9 @@ enum MilestonesEngine {
 
     /// Milestone standing for EVERY artist, album and track — uncapped, unlike the card's
     /// per-category top 60. `scrobbles` must be sorted ascending.
-    static func entityStats(scrobbles sorted: [ScrobbleSnapshot], referenceDate: Date = Date())
+    static func entityStats(scrobbles sorted: [ScrobbleSnapshot], referenceDate: Date = Date(), compilations: QueryCompilationIndex? = nil)
         -> (artists: [EntityEntry], albums: [EntityEntry], tracks: [EntityEntry]) {
-        let accumulation = accumulate(sorted, referenceDate: referenceDate)
+        let accumulation = accumulate(sorted, referenceDate: referenceDate, compilations: compilations)
         func entries(_ accs: [Accumulator]) -> [EntityEntry] {
             accs.map { acc in
                 let next = nextMilestone(acc.count)

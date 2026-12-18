@@ -40,6 +40,7 @@ enum CompilationChecks {
             icons(check)
             playCounts(check)
             rankTies(check)
+            profileCard(check)
             do { try await pageEditions(check) } catch { check("a compilation page finds every edition spelling", false, "\(error)") }
             print(failures == 0 ? "CompilationChecks: all passed" : "CompilationChecks: \(failures) failed")
             exit(failures == 0 ? 0 : 1)
@@ -715,6 +716,28 @@ enum CompilationChecks {
 
     /// With equal plays, Top Charts orders a compilation by "Various Artists", the artist its row shows (as Query's Play rank does),
     /// not by the artist of its first play.
+    /// The listening profile card lists a compilation as one album under "Various Artists", with all its artists' plays and its own picture.
+    private static func profileCard(_ check: (String, Bool, String) -> Void) {
+        let start = Date(timeIntervalSince1970: 1_734_000_000)
+        var plays: [ScrobbleSnapshot] = []
+        func add(_ artist: String, _ album: String, _ count: Int) {
+            for _ in 0..<count {
+                plays.append(ScrobbleSnapshot(artistName: artist, albumName: album, trackName: "Song \(plays.count)", imageURL: nil, playedAt: start.addingTimeInterval(Double(plays.count) * 600)))
+            }
+        }
+        add("Artist A", "Mixtape", 3); add("Artist B", "Mixtape", 3); add("Artist C", "Mixtape", 3)
+        add("Band B", "Album B", 5)
+        var library = ListeningProfileEngine.Library()
+        library.imageLookup = [ImageResolutionEngine.compilationAliasKey(album: "Mixtape"): "https://example.invalid/mixtape.jpg"]
+        let range = DateRange(from: start, to: start.addingTimeInterval(86_400))
+        var request = ListeningProfileEngine.Request(periodLabel: "Test", isAllTime: false, range: range)
+        request.now = range.to
+        let top = ListeningProfileEngine.build(plays: plays, request: request, library: library)?.topAlbums.first
+        check("the profile card's top album is a compilation under Various Artists with every artist's plays",
+              top?.artist == TextNormalization.variousArtistsLabel && top?.name == "Mixtape" && top?.plays == 9, "\(String(describing: top))")
+        check("…with the compilation's own picture", top?.imageURL == "https://example.invalid/mixtape.jpg", "\(top?.imageURL ?? "nil")")
+    }
+
     private static func rankTies(_ check: (String, Bool, String) -> Void) {
         let start = Date(timeIntervalSince1970: 1_733_000_000)
         var n = 0

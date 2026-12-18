@@ -621,11 +621,15 @@ enum TopChartsEngine {
         // matches `makeGroupRankComparator` exactly for the Scrobbles case;
         // Time Listened reuses the identical tie-break rules, just swapping
         // the primary comparison value.
+        // A compilation's row is shown under "Various Artists", so it breaks a tie by that name (as Query's Play rank does), not by
+        // whichever of its artists was played first.
+        func tieArtist(_ g: RankedGroup) -> String {
+            g.key.hasPrefix("\u{0}VA\u{0}") ? TextNormalization.variousArtistsLabel : g.scrobbles[0].artist
+        }
         func isBetterRanked(_ a: RankedGroup, _ b: RankedGroup) -> Bool {
             if a.value != b.value { return a.value > b.value }
-            if a.scrobbles[0].artist != b.scrobbles[0].artist {
-                return a.scrobbles[0].artist < b.scrobbles[0].artist
-            }
+            let (artistA, artistB) = (tieArtist(a), tieArtist(b))
+            if artistA != artistB { return artistA < artistB }
             if entity == .track { return a.scrobbles[0].track < b.scrobbles[0].track }
             return false
         }

@@ -39,6 +39,7 @@ enum CompilationChecks {
             appleMusic(check)
             icons(check)
             playCounts(check)
+            rankTies(check)
             do { try await pageEditions(check) } catch { check("a compilation page finds every edition spelling", false, "\(error)") }
             print(failures == 0 ? "CompilationChecks: all passed" : "CompilationChecks: \(failures) failed")
             exit(failures == 0 ? 0 : 1)
@@ -710,6 +711,36 @@ enum CompilationChecks {
         check("…and its sparkline's plays", drilled == 10, "\(drilled)")
         let solo = try EntityStatsEngine.fetchAlbumStats(context: context, artist: "Artist A", album: "Solo", range: all)
         check("an artist's own album still counts only its own name", solo.plays == 2, "\(solo.plays)")
+    }
+
+    /// With equal plays, Top Charts orders a compilation by "Various Artists", the artist its row shows (as Query's Play rank does),
+    /// not by the artist of its first play.
+    private static func rankTies(_ check: (String, Bool, String) -> Void) {
+        let start = Date(timeIntervalSince1970: 1_733_000_000)
+        var n = 0
+        func play(_ artist: String, _ album: String) -> ScrobbleSnapshot {
+            n += 1
+            return ScrobbleSnapshot(artistName: artist, albumName: album, trackName: "Song \(n)", imageURL: nil, playedAt: start.addingTimeInterval(Double(n) * 600))
+        }
+        // The compilation is played first, by "Artist A"; "Band B"'s album has as many plays. "Band B" sorts after "Artist A" but before
+        // "Various Artists", so the two rules order them differently.
+        let plays = [play("Artist A", "Mixtape"), play("Artist B", "Mixtape"), play("Artist C", "Mixtape"),
+                     play("Band B", "Album B"), play("Band B", "Album B"), play("Band B", "Album B")]
+        let range = DateRange(from: start, to: start.addingTimeInterval(86_400))
+        let chart = TopChartsEngine.fetchRankings(scrobbles: plays, entity: .album, range: range, includePeak: false)
+        let order = chart.map { $0.artist ?? "" }
+        check("a compilation tied on plays ranks under Various Artists in Top Charts", order == ["Band B", TextNormalization.variousArtistsLabel], "\(order)")
+        let run = QueryRun(target: .album, asOf: start.addingTimeInterval(86_400), scrobbles: plays, allTimeScrobbles: plays, snapshots: QuerySnapshots())
+        if let field = try? QueryFieldRegistry.standard.resolve(QueryFieldRef("playRank"), target: .album) {
+            let cells = run.cells(for: field, entities: run.universe.entities)
+            let queryOrder = run.universe.entities.compactMap { e -> (String, Double)? in
+                if case .value(.number(let r))? = cells[e.id] { return (e.id.artist, r) }
+                return nil
+            }.sorted { $0.1 < $1.1 }.map(\.0)
+            check("…in the same place as Query's Play rank", queryOrder == order, "\(queryOrder)")
+        } else {
+            check("…in the same place as Query's Play rank", false, "no field")
+        }
     }
 
     private static func playCounts(_ check: (String, Bool, String) -> Void) {

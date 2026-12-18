@@ -85,6 +85,22 @@ enum SimilarSoundsEngine {
     }
     /// Safety cap on external calls per request.
     static let seedCap = 15
+    /// A compilation (or "Various Artists") has no similar artists of its own, so it stands for this many of its most played artists.
+    nonisolated static let compilationSeedArtists = 3
+
+    /// The artists a seed's similarity is looked up for: the seed's own artist, or for a compilation album (or "Various Artists") the
+    /// compilation's most played artists, since Last.fm only knows similarity between real artists.
+    nonisolated static func lookupArtists(for seed: RecommendationSeed, compilations: QueryCompilationIndex, scrobbles: [ScrobbleSnapshot]) -> [String] {
+        guard seed.kind != .track, TextNormalization.isCompilationArtist(seed.artist) else { return [seed.artist] }
+        if seed.kind == .album, let album = seed.album {
+            let row = compilations.rowName[album] ?? album
+            return Array((compilations.artists[row] ?? []).prefix(compilationSeedArtists))
+        }
+        // "Various Artists" itself: the artists with the most plays on compilations.
+        var plays: [String: Int] = [:]
+        for s in scrobbles where !s.albumName.isEmpty && compilations.rowName[s.albumName] != nil { plays[s.artistName, default: 0] += 1 }
+        return plays.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(compilationSeedArtists).map(\.key)
+    }
 
     static func run(
         seeds: [RecommendationSeed], context: ModelContext, client: some SimilaritySourcing
@@ -203,6 +219,12 @@ enum SimilarSoundsEngine {
             .map { "\($0.artist.lowercased())\u{0}\(($0.track ?? "").lowercased())" })
         let excludeAlbumKeys = Set(cappedSeeds.filter { $0.kind == .album }
             .map { "\($0.artist.lowercased())\u{0}\(($0.album ?? "").lowercased())" })
+        // A compilation seed's own songs (every spelling of it, by any of its artists) aren't offered back either.
+        let compilations = QueryCompilationIndex.index(for: allScrobbles)
+        let excludeCompilationRows = Set(cappedSeeds.compactMap { seed -> String? in
+            guard seed.kind == .album, TextNormalization.isCompilationArtist(seed.artist), let album = seed.album else { return nil }
+            return compilations.rowName[album] ?? album
+        })
 
         var seedResults: [RecommendationSeedResult] = []
         for seed in cappedSeeds {
@@ -220,8 +242,17 @@ enum SimilarSoundsEngine {
                 }
             } else {
                 // Artist and album seeds both key off the artist — there's no
-                // album-level similarity endpoint.
-                let similarArtists = await client.fetchSimilarArtists(artist: seed.artist, limit: 30)
+                // album-level similarity endpoint. A compilation asks for each of its top artists; an artist similar to more than one
+                // keeps its best match.
+                var best: [String: SimilarArtist] = [:]
+                var order: [String] = []
+                for artist in lookupArtists(for: seed, compilations: compilations, scrobbles: allScrobbles) {
+                    for sa in await client.fetchSimilarArtists(artist: artist, limit: 30) {
+                        let key = sa.name.lowercased()
+                        if let existing = best[key] { if sa.match > existing.match { best[key] = sa } } else { best[key] = sa; order.append(key) }
+                    }
+                }
+                let similarArtists = order.compactMap { best[$0] }
                 similarFound = similarArtists.count
                 for sa in similarArtists {
                     guard let realArtist = artistByLower[sa.name.lowercased()] else { continue }
@@ -268,6 +299,9 @@ enum SimilarSoundsEngine {
                 album = name
             }
             if let album, excludeAlbumKeys.contains("\(m.tracks[0].artistName.lowercased())\u{0}\(album.lowercased())") {
+                continue
+            }
+            if let album, !excludeCompilationRows.isEmpty, excludeCompilationRows.contains(compilations.rowName[album] ?? album) {
                 continue
             }
 

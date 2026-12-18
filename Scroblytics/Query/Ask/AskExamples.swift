@@ -36,6 +36,8 @@ enum AskExamples {
             groups: [[cond("duration", "greaterThan", value: 6), cond("loved", "isTrue")]], unsupported: [])),
         Example(request: "artists I've played over 500 times or first played before 2015", target: .artist, ordered: false, query: AskWire.Query(
             groups: [[cond("plays", "greaterThan", value: 500)], [cond("firstPlayed", "before", date: "2015-01-01")]], unsupported: [])),
+        Example(request: "my most played compilations", target: .album, ordered: true, query: AskWire.Query(
+            groups: [[cond("artist", "textIs", text: "Various Artists")]], sorts: [.init(field: "plays", direction: "descending")], unsupported: [])),
         Example(request: "albums released before 1990", target: .album, ordered: false, query: AskWire.Query(
             groups: [[cond("releaseYear", "lessThan", value: 1990)]], unsupported: [])),
         Example(request: "tracks I played more this month than the same month last year", target: .track, ordered: false, query: AskWire.Query(

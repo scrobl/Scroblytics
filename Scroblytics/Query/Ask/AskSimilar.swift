@@ -54,6 +54,10 @@ enum AskSimilarResolver {
             return a == hint || a.contains(hint) || hint.contains(a)
         }
 
+        // A compilation is one album under "Various Artists" (unless the person named one of its artists), and "Various Artists"
+        // stands for the compilations; Similar Sounds then looks up the compilation's top artists.
+        let compilations = QueryCompilationIndex.index(for: scrobbles)
+        let va = TextNormalization.variousArtistsLabel
         var tracks: [String: (seed: SimilarSeed, plays: Int)] = [:]
         var albums: [String: (seed: SimilarSeed, plays: Int)] = [:]
         var artists: [String: (seed: SimilarSeed, plays: Int)] = [:]
@@ -64,11 +68,19 @@ enum AskSimilarResolver {
                 entry.plays += 1
                 tracks[key] = entry
             }
-            if !s.albumName.isEmpty, fold(TextNormalization.normalizeAlbumName(s.albumName)) == wanted || fold(s.albumName) == wanted, artistOK(s.artistName) {
-                let key = "\(s.artistName)\u{0}\(s.albumName)"
-                var entry = albums[key] ?? (SimilarSeed(kind: .album, artist: s.artistName, album: s.albumName, track: nil), 0)
+            if !s.albumName.isEmpty, fold(TextNormalization.normalizeAlbumName(s.albumName)) == wanted || fold(s.albumName) == wanted,
+               artistOK(s.artistName) || (hint == fold(va) && compilations.rowName[s.albumName] != nil) {
+                let row = compilations.rowName[s.albumName].flatMap { name in hint.map { fold(s.artistName) == $0 } == true ? nil : name }
+                let (seedArtist, seedAlbum) = row.map { (va, $0) } ?? (s.artistName, s.albumName)
+                let key = "\(seedArtist)\u{0}\(seedAlbum)"
+                var entry = albums[key] ?? (SimilarSeed(kind: .album, artist: seedArtist, album: seedAlbum, track: nil), 0)
                 entry.plays += 1
                 albums[key] = entry
+            }
+            if wanted == fold(va), !s.albumName.isEmpty, compilations.rowName[s.albumName] != nil {
+                var entry = artists[va] ?? (SimilarSeed(kind: .artist, artist: va, album: nil, track: nil), 0)
+                entry.plays += 1
+                artists[va] = entry
             }
             if fold(s.artistName) == wanted {
                 var entry = artists[s.artistName] ?? (SimilarSeed(kind: .artist, artist: s.artistName, album: nil, track: nil), 0)

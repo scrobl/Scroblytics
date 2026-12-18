@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import os
 import SwiftData
 
 #if DEBUG
@@ -41,6 +42,7 @@ enum CompilationChecks {
             playCounts(check)
             rankTies(check)
             profileCard(check)
+            await similarSeeds(check)
             do { try await nameCorrection(check) } catch { check("a compilation's name correction renames every artist's plays", false, "\(error)") }
             do { try await pageEditions(check) } catch { check("a compilation page finds every edition spelling", false, "\(error)") }
             print(failures == 0 ? "CompilationChecks: all passed" : "CompilationChecks: \(failures) failed")
@@ -759,6 +761,64 @@ enum CompilationChecks {
         await ownPage.load(container: container)
         check("…while an artist's own album page still files it under that artist", ownPage.rawArtist == "Artist A", ownPage.rawArtist)
         await ScrobbleHistoryCache.shared.invalidate()
+    }
+
+    /// A compilation (or "Various Artists") as a Similar Sounds seed asks Last.fm about its top artists, never about "Various Artists";
+    /// its own songs aren't offered back; and Ask's "music like <compilation>" names the compilation, not one artist's copy.
+    @MainActor
+    private static func similarSeeds(_ check: (String, Bool, String) -> Void) async {
+        final class Stub: SimilaritySourcing, @unchecked Sendable {
+            let asked = OSAllocatedUnfairLock(initialState: [String]())
+            func fetchSimilarTracks(artist: String, track: String, limit: Int) async -> [SimilarTrack] { [] }
+            func fetchSimilarArtists(artist: String, limit: Int) async -> [SimilarArtist] {
+                asked.withLock { $0.append(artist) }
+                switch artist {
+                case "Artist A": return [SimilarArtist(name: "Band X", match: 0.8), SimilarArtist(name: "Artist B", match: 0.5)]
+                case "Artist B": return [SimilarArtist(name: "Band X", match: 0.6), SimilarArtist(name: "Band Y", match: 0.7)]
+                case "Artist C": return [SimilarArtist(name: "Band Z", match: 0.4)]
+                default: return [SimilarArtist(name: "Band W", match: 0.9)]
+                }
+            }
+            func fetchTopTracks(artist: String, limit: Int) async -> [String] { [] }
+        }
+        let start = Date(timeIntervalSince1970: 1_735_000_000)
+        var plays: [ScrobbleSnapshot] = []
+        func add(_ artist: String, _ album: String, _ track: String, _ count: Int) {
+            for _ in 0..<count { plays.append(ScrobbleSnapshot(artistName: artist, albumName: album, trackName: track, imageURL: nil, playedAt: start.addingTimeInterval(Double(plays.count) * 600))) }
+        }
+        add("Artist A", "Mixtape", "Song A", 5); add("Artist B", "Mixtape", "Song B", 4); add("Artist C", "Mixtape", "Song C", 3)
+        add("Artist D", "Mixtape", "Song D", 1)
+        add("Artist B", "Album B", "Other B", 2); add("Band X", "Album X", "Song X", 3); add("Band Y", "Album Y", "Song Y", 2)
+        add("Band Z", "Album Z", "Song Z", 1); add("Band W", "Album W", "Song W", 1)
+        let va = TextNormalization.variousArtistsLabel
+        let index = QueryCompilationIndex.build(plays)
+        check("the made-up compilation is one", index.rowName["Mixtape"] == "Mixtape", "")
+
+        let stub = Stub()
+        let seed = RecommendationSeed(kind: .album, artist: va, album: "Mixtape", track: nil)
+        let result = try? await SimilarSoundsEngine.run(seeds: [seed], scrobbles: plays, client: stub)
+        let asked = stub.asked.withLock { $0 }
+        check("a compilation seed asks Last.fm about its three most played artists, not Various Artists", asked == ["Artist A", "Artist B", "Artist C"], "\(asked)")
+        let found = Dictionary((result?.candidates ?? []).map { ($0.track, $0.matchScore) }, uniquingKeysWith: max)
+        check("…and keeps each similar artist's best match", found["Song X"] == 80 && found["Song Y"] == 70 && found["Song Z"] == 40, "\(found)")
+        check("…never offering the compilation's own songs back", found["Song A"] == nil && found["Song B"] == nil, "\(found)")
+        check("…while its artists' other albums can be offered", found["Other B"] == 50, "\(found)")
+
+        let vaStub = Stub()
+        _ = try? await SimilarSoundsEngine.run(seeds: [.artist(va)], scrobbles: plays, client: vaStub)
+        check("“Various Artists” as a seed asks about the artists most played on compilations", vaStub.asked.withLock { $0 } == ["Artist A", "Artist B", "Artist C"], "\(vaStub.asked.withLock { $0 })")
+        let plain = Stub()
+        _ = try? await SimilarSoundsEngine.run(seeds: [RecommendationSeed(kind: .album, artist: "Artist B", album: "Album B", track: nil)], scrobbles: plays, client: plain)
+        check("an artist's own album still asks about that artist only", plain.asked.withLock { $0 } == ["Artist B"], "")
+
+        let askSeed = AskSimilarResolver.resolve(AskSimilarIntent(seedText: "mixtape", kind: .album, artistHint: nil, limit: 30), scrobbles: plays)
+        check("Ask's “music like Mixtape” seeds the compilation under Various Artists", askSeed == SimilarSeed(kind: .album, artist: va, album: "Mixtape", track: nil), "\(String(describing: askSeed))")
+        let hinted = AskSimilarResolver.resolve(AskSimilarIntent(seedText: "Mixtape", kind: .album, artistHint: "Artist C", limit: 30), scrobbles: plays)
+        check("…unless the request names one of its artists", hinted == SimilarSeed(kind: .album, artist: "Artist C", album: "Mixtape", track: nil), "\(String(describing: hinted))")
+        let vaHint = AskSimilarResolver.resolve(AskSimilarIntent(seedText: "Mixtape", kind: .album, artistHint: va, limit: 30), scrobbles: plays)
+        check("…and “Mixtape by Various Artists” finds the compilation", vaHint?.artist == va, "\(String(describing: vaHint))")
+        let vaArtist = AskSimilarResolver.resolve(AskSimilarIntent(seedText: va, kind: .artist, artistHint: nil, limit: 30), scrobbles: plays)
+        check("“music like Various Artists” is a Various Artists seed", vaArtist == SimilarSeed(kind: .artist, artist: va, album: nil, track: nil), "\(String(describing: vaArtist))")
     }
 
     /// The listening profile card lists a compilation as one album under "Various Artists", with all its artists' plays and its own picture.

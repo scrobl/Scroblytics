@@ -69,9 +69,14 @@ enum NameCorrectionFinder {
         var artistPlays: [String: Int] = [:]
         var albumPlays: [Pair: Int] = [:]
         var trackPlays: [Pair: Int] = [:]
+        // A compilation is one album under "Various Artists", so its spellings are judged (and corrected) together, not once per artist.
+        let compilations = QueryCompilationIndex.build(plays)
         for play in plays {
             artistPlays[play.artistName, default: 0] += 1
-            if !play.albumName.isEmpty { albumPlays[Pair(first: play.artistName, second: play.albumName), default: 0] += 1 }
+            if !play.albumName.isEmpty {
+                let artist = compilations.rowName[play.albumName] == nil ? play.artistName : TextNormalization.variousArtistsLabel
+                albumPlays[Pair(first: artist, second: play.albumName), default: 0] += 1
+            }
             trackPlays[Pair(first: play.artistName, second: play.trackName), default: 0] += 1
         }
 
@@ -89,6 +94,13 @@ enum NameCorrectionFinder {
             let key = NameKeys.album(artist: pair.first, album: pair.second)
             albumGroups[key, default: Group()].names[pair.second, default: 0] += count
             albumGroups[key]?.artists[pair.first, default: 0] += count
+        }
+        // A decision made on one artist's copy of a compilation (before compilations were judged as one) counts for the compilation.
+        var handled = handled
+        for play in plays where !play.albumName.isEmpty && compilations.rowName[play.albumName] != nil {
+            if handled.contains(NameKeys.album(artist: play.artistName, album: play.albumName)) {
+                handled.insert(NameKeys.album(artist: TextNormalization.variousArtistsLabel, album: play.albumName))
+            }
         }
         var trackGroups: [String: Group] = [:]
         for (pair, count) in trackPlays where !NameKeys.fold(pair.second).isEmpty {

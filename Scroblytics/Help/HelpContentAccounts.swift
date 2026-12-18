@@ -171,7 +171,7 @@ extension HelpContent {
                 .bullets([
                     "The name everywhere it is shown: Top Charts and Library, Overview, Trends, Timeline, Query and Ask results, the artist, album and track pages, Tools, share cards and collages.",
                     "Two spellings that differ only by capitalization or spacing become one row, with their plays added together. Top Charts already did this for albums and tracks that differ only by case, showing the first spelling it met; a correction decides which one is shown, and makes the other screens agree.",
-                    "A correction on an album applies to that album by that artist (and to tracks credited to the artist with guests). An album with “(Deluxe Edition)” or another edition name in its title is a different album and keeps its own name; correct each one. A track correction applies to every album that track is on.",
+                    "A correction on an album applies to that album by that artist (and to tracks credited to the artist with guests). A compilation, shown under Various Artists, is corrected as one album: the correction applies to every artist's plays of it, and Name Corrections lists it once. An album with “(Deluxe Edition)” or another edition name in its title is a different album and keeps its own name; correct each one. A track correction applies to every album that track is on.",
                     "Query finds names by their text without regard to capitalization, so a saved query that names an album still works.",
                 ]),
                 .heading("What it does not change"),

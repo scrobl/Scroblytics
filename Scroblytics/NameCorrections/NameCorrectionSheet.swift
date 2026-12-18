@@ -84,7 +84,13 @@ final class NameCorrectionModel {
             return (names, artists)
         }.value
         spellings = counted.0.map { (name: $0.key, plays: $0.value) }.sorted { $0.plays != $1.plays ? $0.plays > $1.plays : $0.name < $1.name }
-        if let top = counted.1.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key })?.key { rawArtist = top }
+        // A compilation's correction is filed under "Various Artists", so it renames every artist's plays of it; anything else is
+        // filed under the artist spelling Last.fm uses most.
+        if subject.kind == .album, TextNormalization.isCompilationArtist(subject.artist) {
+            rawArtist = subject.artist
+        } else if let top = counted.1.max(by: { $0.value != $1.value ? $0.value < $1.value : $0.key > $1.key })?.key {
+            rawArtist = top
+        }
         let book = NameCorrections.current
         switch subject.kind {
         case .artist: hasCorrection = book.artist(subject.artist) != nil

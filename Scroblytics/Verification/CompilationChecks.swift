@@ -41,6 +41,7 @@ enum CompilationChecks {
             playCounts(check)
             rankTies(check)
             profileCard(check)
+            do { try await nameCorrection(check) } catch { check("a compilation's name correction renames every artist's plays", false, "\(error)") }
             do { try await pageEditions(check) } catch { check("a compilation page finds every edition spelling", false, "\(error)") }
             print(failures == 0 ? "CompilationChecks: all passed" : "CompilationChecks: \(failures) failed")
             exit(failures == 0 ? 0 : 1)
@@ -716,6 +717,50 @@ enum CompilationChecks {
 
     /// With equal plays, Top Charts orders a compilation by "Various Artists", the artist its row shows (as Query's Play rank does),
     /// not by the artist of its first play.
+    /// Correcting a compilation's name (from its page or the finder) files the correction under "Various Artists", which the book applies
+    /// to every artist's plays of it, not under the most played artist, which would rename only that artist's plays.
+    @MainActor
+    private static func nameCorrection(_ check: (String, Bool, String) -> Void) async throws {
+        let container = try ModelContainer(for: Schema(AppSchema.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let va = TextNormalization.variousArtistsLabel
+        let start = Date(timeIntervalSince1970: 1_735_000_000)
+        var plays: [ScrobbleSnapshot] = []
+        for (artist, count) in [("Artist A", 4), ("Artist B", 3), ("Artist C", 3)] {
+            for _ in 0..<count { plays.append(ScrobbleSnapshot(artistName: artist, albumName: "MixTape", trackName: "Song \(plays.count)", imageURL: nil, playedAt: start.addingTimeInterval(Double(plays.count) * 600))) }
+        }
+        // The finder suggests one correction for the compilation, filed under Various Artists.
+        let findings = NameCorrectionFinder.find(plays: plays, handled: []).filter { $0.kind == .album }
+        check("the finder lists a compilation's odd spelling once, under Various Artists", findings.count == 1 && findings.first?.artist == va,
+              "\(findings.map { "\($0.artist): \($0.original)" })")
+        let decidedOnACopy = NameCorrectionFinder.find(plays: plays, handled: [NameKeys.album(artist: "Artist B", album: "MixTape")]).filter { $0.kind == .album }
+        check("…and not again once one artist's copy of it has a decision", decidedOnACopy.isEmpty, "\(decidedOnACopy.map(\.artist))")
+        // Saving it (as the page's sheet and the finder do) and applying the book.
+        // The checks run on a scratch store with no corrections of its own, so the book is left empty afterwards.
+        defer { NameCorrections.install([]) }
+        try await NameCorrectionStore(modelContainer: container).set(kind: .album, artist: va, original: "MixTape", display: "Mixtape")
+        let rows = try await NameCorrectionStore(modelContainer: container).all()
+        check("…filed under Various Artists, with the key the finder uses", rows.count == 1 && rows.first?.key == findings.first?.key,
+              "\(rows.map(\.key)) vs \(findings.map(\.key))")
+        let book = NameCorrections.install(rows)
+        let corrected = QueryIdentity.canonicalizingArtists(plays, book: book)
+        check("every artist's plays of the compilation take the corrected name", corrected.allSatisfy { $0.albumName == "Mixtape" }, "\(Set(corrected.map { "\($0.artistName): \($0.albumName)" }).sorted())")
+        let range = DateRange(from: start, to: start.addingTimeInterval(86_400))
+        let row = TopChartsEngine.fetchRankings(scrobbles: corrected, entity: .album, range: range, includePeak: false).first
+        check("…so its Top Charts row shows it", row?.artist == va && row?.name == "Mixtape" && row?.playcount == 10, "\(String(describing: row.map { ($0.artist, $0.name, $0.playcount) }))")
+        check("…and its page finds the correction", book.album(artist: va, album: "MixTape") == "Mixtape" && book.corrected(AlbumIdentity(artist: va, name: "MixTape")).name == "Mixtape", "")
+        // The page's sheet files it under Various Artists, not under the compilation's most played artist.
+        for play in plays { container.mainContext.insert(Scrobble(artistName: play.artistName, albumName: play.albumName, trackName: play.trackName, imageURL: nil, playedAt: play.playedAt, lastConfirmedAt: start)) }
+        try container.mainContext.save()
+        await ScrobbleHistoryCache.shared.invalidate()
+        let sheet = NameCorrectionModel(subject: NameCorrectionSubject(kind: .album, artist: va, name: "MixTape"))
+        await sheet.load(container: container)
+        check("the compilation page's Correct Name files it under Various Artists", sheet.rawArtist == va, sheet.rawArtist)
+        let ownPage = NameCorrectionModel(subject: NameCorrectionSubject(kind: .album, artist: "Artist A", name: "MixTape"))
+        await ownPage.load(container: container)
+        check("…while an artist's own album page still files it under that artist", ownPage.rawArtist == "Artist A", ownPage.rawArtist)
+        await ScrobbleHistoryCache.shared.invalidate()
+    }
+
     /// The listening profile card lists a compilation as one album under "Various Artists", with all its artists' plays and its own picture.
     private static func profileCard(_ check: (String, Bool, String) -> Void) {
         let start = Date(timeIntervalSince1970: 1_734_000_000)

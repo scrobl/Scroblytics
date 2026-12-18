@@ -37,6 +37,7 @@ enum CompilationChecks {
             tags(check)
             popularity(check)
             appleMusic(check)
+            icons(check)
             print(failures == 0 ? "CompilationChecks: all passed" : "CompilationChecks: \(failures) failed")
             exit(failures == 0 ? 0 : 1)
         }
@@ -461,6 +462,33 @@ enum CompilationChecks {
               snap.indicator(forKey: vaKey)?.libraryPopular == true && snap.compilationRecordKey(copies: copies) == copies[1], "\(String(describing: snap.indicator(forKey: vaKey)))")
         snap = PopularitySnapshot(records: records.filter { $0.key != copies[0] }).withCompilations(index)
         check("with no copy looked up the diamond waits", snap.indicator(forKey: vaKey) == nil, "")
+    }
+
+    /// A compilation's icons are its one row's, found whichever spelling a list shows and whichever artist it is listed under.
+    private static func icons(_ check: (String, Bool, String) -> Void) {
+        let va = TextNormalization.variousArtistsLabel
+        var plays: [ScrobbleSnapshot] = []
+        func play(_ artist: String, _ album: String) {
+            plays.append(ScrobbleSnapshot(artistName: artist, albumName: album, trackName: "Song \(plays.count)", imageURL: nil,
+                                          playedAt: Date(timeIntervalSince1970: 1_720_000_000 + Double(plays.count) * 600)))
+        }
+        for _ in 0..<3 { play("Artist A", "Mixtape") }
+        for _ in 0..<2 { play("Artist B", "Mixtape (Deluxe)") }
+        play("Artist D", "mixtape")
+        for _ in 0..<2 { play("Artist A", "Album X") }
+        play("Artist A", "Album Z")
+        let albums = CustomIconDefinition(name: "Played twice", symbol: "star.fill", colorHex: "#8E5CF7",
+                                          rule: CustomIconDefinition.rule(target: .album, groups: [[QueryCondition("plays", .greaterThanOrEqual, [.number(2)])]]))
+        let marks = CustomIconEngine.compute([albums], history: plays, snapshots: QuerySnapshots()).marks
+        func shown(_ artist: String, _ album: String) -> Bool { !marks.icons(for: .album, key: marks.albumKey(artist: artist, album: album), in: [albums]).isEmpty }
+        check("Query marks the compilation's one row", marks.matches[albums.id]?.contains(CustomIconKey.album(artist: va, album: "Mixtape")) == true, "\(String(describing: marks.matches[albums.id]))")
+        check("its icon shows under every spelling and every listing artist", shown(va, "Mixtape") && shown(va, "Mixtape (Deluxe)") && shown("Artist B", "Mixtape (Deluxe)")
+              && shown("Artist D", "mixtape"), "\(String(describing: marks.compilationKeys))")
+        check("an artist's own albums keep their own icons", shown("Artist A", "Album X") && !shown("Artist A", "Album Z") && !shown("Artist B", "Album X"), "")
+        let noAlbumIcons = CustomIconEngine.compute([], history: plays, snapshots: QuerySnapshots()).marks
+        check("with no album icon on, no compilation names are kept", noAlbumIcons.compilationKeys == nil, "")
+        let saved = try? JSONDecoder().decode(CustomIconMarks.self, from: Data(#"{"matches":[]}"#.utf8))
+        check("matches saved before compilations were looked up still read", saved != nil && saved?.compilationKeys == nil, "")
     }
 
     /// A compilation's tags are its own, else an artist's copy's (most played first), never an artist's genre; pending until known.

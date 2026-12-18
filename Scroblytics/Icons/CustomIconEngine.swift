@@ -5,7 +5,7 @@ import SwiftData
 enum CustomIconKey {
     private static let separator = "\u{1F}"
 
-    private static func fold(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    static func fold(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 
     static func track(artist: String, title: String) -> String { fold(artist) + separator + fold(title) }
     static func album(artist: String, album: String) -> String { fold(artist) + separator + fold(album) }
@@ -24,6 +24,15 @@ enum CustomIconKey {
 struct CustomIconMarks: Codable, Equatable, Sendable {
     /// Icon id → `CustomIconKey`s of the matching items.
     var matches: [UUID: Set<String>] = [:]
+    /// Every spelling of a compilation's name (folded) → the key of its one row under "Various Artists", as Query files it. Lists show a
+    /// compilation under any of its spellings, and an artist's page lists it under that artist ("Appears on"); both find its icons
+    /// through this. nil when no album icon is on, or nothing is a compilation.
+    var compilationKeys: [String: String]?
+
+    /// The key an album row's icons are filed under: a compilation's own row, whoever it is listed under, else the artist's album.
+    func albumKey(artist: String, album: String) -> String {
+        compilationKeys?[CustomIconKey.fold(album)] ?? CustomIconKey.album(artist: artist, album: album)
+    }
 
     func count(_ id: UUID) -> Int { matches[id]?.count ?? 0 }
 
@@ -118,6 +127,14 @@ enum CustomIconEngine {
             result.marks.matches[definition.id] = Set(QueryEngine.matching(validated, run: run).map {
                 CustomIconKey.make(target, artist: $0.id.artist, name: $0.id.name)
             })
+        }
+        if definitions.contains(where: { $0.isEnabled && $0.rule?.target == .album }) {
+            let index = runs[.album]?.compilations ?? QueryCompilationIndex.index(for: history)
+            if !index.rowName.isEmpty {
+                result.marks.compilationKeys = Dictionary(index.rowName.map {
+                    (CustomIconKey.fold($0.key), CustomIconKey.album(artist: TextNormalization.variousArtistsLabel, album: $0.value))
+                }, uniquingKeysWith: { first, _ in first })
+            }
         }
         return result
     }

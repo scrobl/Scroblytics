@@ -51,7 +51,10 @@ final class CustomIconStore {
     func icons(for target: QueryTarget, artist: String, names: [String]) -> [CustomIconDefinition] {
         // The usual case for someone without icons: no key is built.
         guard !definitions.isEmpty else { return [] }
-        let found = names.flatMap { marks.icons(for: target, key: CustomIconKey.make(target, artist: artist, name: $0), in: definitions) }
+        let found = names.flatMap { name in
+            let key = target == .album ? marks.albumKey(artist: artist, album: name) : CustomIconKey.make(target, artist: artist, name: name)
+            return marks.icons(for: target, key: key, in: definitions)
+        }
         guard names.count > 1, !found.isEmpty else { return found }
         let ids = Set(found.map(\.id))
         return definitions.filter { ids.contains($0.id) }
@@ -201,6 +204,7 @@ final class CustomIconStore {
             for definition in wanted where current[definition.id] == .some(definition.rule) {
                 if let matches = result.marks.matches[definition.id] { next.matches[definition.id] = matches }
             }
+            next.compilationKeys = result.marks.compilationKeys
             broken = result.broken
             if next != marks {
                 marks = next

@@ -93,7 +93,7 @@ enum EntityWeatherLeanLoader {
     }
 
     static func album(container: ModelContainer, artist: String, album: String, range: DateRange) async -> EntityWeatherLean.Result {
-        await load(container: container, range: range) { NameKeys.same($0.albumName, album) && TextNormalization.trackMatchesArtistContext(trackArtist: $0.artistName, context: artist) }
+        await load(container: container, range: range) { NameKeys.albumMatches($0.albumName, album, artist: artist) && TextNormalization.trackMatchesArtistContext(trackArtist: $0.artistName, context: artist) }
     }
 
     static func track(container: ModelContainer, artist: String, track: String, range: DateRange) async -> EntityWeatherLean.Result {

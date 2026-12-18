@@ -115,6 +115,21 @@ enum NameKeys {
     /// because a page that was opened by the spelling the person chose (or by Last.fm's) must still find the plays stored under the other.
     static func same(_ a: String, _ b: String) -> Bool { a == b || fold(a) == fold(b) }
 
+    /// Whether a play's album name is the album a page names. A compilation (filed under "Various Artists") is one album across every
+    /// edition spelling of its name, as its row in Top Charts and Query is; any other album is its own name (capitalization and spacing aside).
+    static func albumMatches(_ stored: String, _ album: String, artist: String) -> Bool {
+        if TextNormalization.isCompilationArtist(artist) {
+            return TextNormalization.normalizeAlbumName(stored) == TextNormalization.normalizeAlbumName(album)
+        }
+        return same(stored, album)
+    }
+
+    /// The words to narrow a database search for `albumMatches` by: a compilation's come from its name without edition words, so every
+    /// spelling of it is found.
+    static func albumSearchWords(_ album: String, artist: String) -> (String, String) {
+        searchWords(TextNormalization.isCompilationArtist(artist) ? TextNormalization.normalizeAlbumName(album) : album)
+    }
+
     /// The two longest words of a name (the same word twice when it has one), to narrow a database search by. A search for the whole
     /// name misses plays whose stored name is spaced differently (a non-breaking or double space), which a name corrected for spacing
     /// is; each word is found in both. The exact test (`same`) runs on what the search returns.

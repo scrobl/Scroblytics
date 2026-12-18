@@ -54,7 +54,7 @@ enum AppleMusicPlaylistBuilder {
                         return NameKeys.same(scrobble.artistName, entry.name)
                     case .album:
                         guard let artist = entry.artist else { return false }
-                        return NameKeys.same(scrobble.albumName, entry.name)
+                        return NameKeys.albumMatches(scrobble.albumName, entry.name, artist: artist)
                             && TextNormalization.trackMatchesArtistContext(
                                 trackArtist: scrobble.artistName,
                                 context: artist

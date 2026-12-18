@@ -39,6 +39,7 @@ enum CompilationChecks {
             appleMusic(check)
             icons(check)
             playCounts(check)
+            do { try await pageEditions(check) } catch { check("a compilation page finds every edition spelling", false, "\(error)") }
             print(failures == 0 ? "CompilationChecks: all passed" : "CompilationChecks: \(failures) failed")
             exit(failures == 0 ? 0 : 1)
         }
@@ -654,6 +655,37 @@ enum CompilationChecks {
 
     /// Milestones, the Overview's album figures and the Timeline's top album count a compilation as one album under Various Artists,
     /// every artist's plays and every spelling together, as Top Charts and Query do.
+    /// A compilation's page counts its plays under every edition spelling of its name, as its Top Charts row does; another artist's
+    /// album still counts only its own name.
+    @MainActor
+    private static func pageEditions(_ check: (String, Bool, String) -> Void) async throws {
+        let container = try ModelContainer(for: Schema(AppSchema.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let start = Date(timeIntervalSince1970: 1_731_000_000)
+        var n = 0
+        func add(_ artist: String, _ album: String) {
+            context.insert(Scrobble(artistName: artist, albumName: album, trackName: "Song \(n)", imageURL: nil, playedAt: start.addingTimeInterval(Double(n) * 600), lastConfirmedAt: start))
+            n += 1
+        }
+        for artist in ["Artist A", "Artist B", "Artist C", "Artist D"] { add(artist, "Mixtape"); add(artist, "Mixtape") }
+        add("Artist B", "Mixtape (Deluxe Edition)"); add("Artist E", "mixtape (Deluxe Edition)")
+        add("Artist A", "Solo"); add("Artist A", "Solo"); add("Artist A", "Solo (Deluxe Edition)")
+        try context.save()
+        let all = DateRange(from: .distantPast, to: Date())
+        let va = TextNormalization.variousArtistsLabel
+        let chart = try await TopChartsEngine.fetchRankings(container: container, durationContext: context, entity: .album, range: all, limit: 100, includePeak: false)
+        let row = chart.first { $0.artist == va }
+        let page = try EntityStatsEngine.fetchAlbumStats(context: context, artist: va, album: row?.name ?? "Mixtape", range: all)
+        check("a compilation's page counts every edition spelling, as its chart row does", row?.playcount == 10 && page.plays == 10, "chart \(row?.playcount ?? -1) page \(page.plays)")
+        let tracks = try await TopChartsEngine.fetchScopedRankings(context: context, entity: .track, artist: va, album: row?.name ?? "Mixtape", range: all, compareRange: nil, metric: .scrobbles)
+        check("…and so does its track list", tracks.reduce(0) { $0 + $1.playcount } == 10, "\(tracks.reduce(0) { $0 + $1.playcount })")
+        let plays = try context.fetch(FetchDescriptor<Scrobble>()).map(\.snapshot)
+        let drilled = plays.filter { SparklineDrill.Subject.album(artist: va, album: "Mixtape").includes($0) }.count
+        check("…and its sparkline's plays", drilled == 10, "\(drilled)")
+        let solo = try EntityStatsEngine.fetchAlbumStats(context: context, artist: "Artist A", album: "Solo", range: all)
+        check("an artist's own album still counts only its own name", solo.plays == 2, "\(solo.plays)")
+    }
+
     private static func playCounts(_ check: (String, Bool, String) -> Void) {
         let va = TextNormalization.variousArtistsLabel
         let start = Date(timeIntervalSince1970: 1_730_000_000)

@@ -28,12 +28,16 @@ enum SparklineDrill {
             func isArtist(_ artist: String) -> Bool {
                 play.artistName.localizedStandardContains(artist) && TextNormalization.artistIdentityKey(play.artistName) == TextNormalization.artistIdentityKey(artist)
             }
-            func isAlbum(_ album: String) -> Bool { NameKeys.looselyContains(play.albumName, album) && NameKeys.same(play.albumName, album) }
+            func isAlbum(_ album: String, by artist: String) -> Bool {
+                let (first, second) = NameKeys.albumSearchWords(album, artist: artist)
+                return play.albumName.localizedStandardContains(first) && play.albumName.localizedStandardContains(second)
+                    && NameKeys.albumMatches(play.albumName, album, artist: artist)
+            }
             switch self {
             case .artist(let artist):
                 return isArtist(artist)
             case .album(let artist, let album):
-                return isAlbum(album) && TextNormalization.trackMatchesArtistContext(trackArtist: play.artistName, context: artist)
+                return isAlbum(album, by: artist) && TextNormalization.trackMatchesArtistContext(trackArtist: play.artistName, context: artist)
             case .track(let artist, let track, let album):
                 guard isArtist(artist), NameKeys.looselyContains(play.trackName, track), NameKeys.same(play.trackName, track) else { return false }
                 guard let album else { return true }

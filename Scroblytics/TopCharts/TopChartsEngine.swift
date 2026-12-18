@@ -184,7 +184,7 @@ private actor TopChartsDataReader {
         let to = range.to
         let rows: [Scrobble]
         if let album {
-            let (albumWordA, albumWordB) = NameKeys.searchWords(album)
+            let (albumWordA, albumWordB) = NameKeys.albumSearchWords(album, artist: artist)
             let descriptor = FetchDescriptor<Scrobble>(
                 predicate: #Predicate<Scrobble> {
                     $0.albumName.localizedStandardContains(albumWordA) && $0.albumName.localizedStandardContains(albumWordB) && $0.playedAt >= from && $0.playedAt <= to
@@ -194,7 +194,7 @@ private actor TopChartsDataReader {
             // Loose match in the database, exact (capitalization and spacing ignored) here: the page may have been opened with the spelling
             // the person chose rather than the one Last.fm has.
             rows = try modelContext.fetch(descriptor).filter {
-                NameKeys.same($0.albumName, album) && TextNormalization.trackMatchesArtistContext(trackArtist: $0.artistName, context: artist)
+                NameKeys.albumMatches($0.albumName, album, artist: artist) && TextNormalization.trackMatchesArtistContext(trackArtist: $0.artistName, context: artist)
             }
         } else {
             let artistKey = TextNormalization.artistIdentityKey(artist)
@@ -427,7 +427,7 @@ enum TopChartsEngine {
                     ? NameKeys.same(scrobble.artist, artist)
                     : TextNormalization.trackMatchesArtistContext(trackArtist: scrobble.artist, context: artist)
                 guard matchesArtist else { return false }
-                return album.map { scrobble.album == $0 } ?? true
+                return album.map { scrobble.album == $0 || NameKeys.albumMatches(scrobble.album, $0, artist: artist) } ?? true
             }
         }
 

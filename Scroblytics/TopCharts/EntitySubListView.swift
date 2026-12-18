@@ -179,6 +179,10 @@ struct EntitySubListView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = RedrawCounter.tick("Page list (albums/tracks)")
+        let _ = Self._logChanges()
+        #endif
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(entity == .album ? "Albums" : "Tracks").font(AppTypography.sectionTitle)

@@ -416,6 +416,10 @@ struct OverviewView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = RedrawCounter.tick("Overview")
+        let _ = Self._logChanges()
+        #endif
         NavigationStack(path: Binding(
             get: { navigation.path },
             set: { navigation.path = $0 }
@@ -502,18 +506,30 @@ struct OverviewView: View {
             if isActive { refreshMetricDependentPicks() } else { needsReload = true }
         }
         .onReceive(Self.dataChanged) { _ in
+            #if DEBUG
+            RedrawCounter.trigger("Overview: history or names changed")
+            #endif
             oldestScrobbleDate = nil
             requestReload()
         }
         .onReceive(NotificationCenter.default.publisher(for: .scrobbleSyncDidProgress)) { _ in
+            #if DEBUG
+            RedrawCounter.trigger("Overview: sync progress")
+            #endif
             oldestScrobbleDate = nil
             requestReload()
         }
         .onReceive(NotificationCenter.default.publisher(for: .imageDidChange)) { _ in
+            #if DEBUG
+            RedrawCounter.trigger("Overview: picture changed")
+            #endif
             requestReload()
         }
         .onReceive(NotificationCenter.default.publisher(for: DurationEngine.progressNotification)) { notification in
             guard let progress = notification.object as? DurationEngine.Progress else { return }
+            #if DEBUG
+            RedrawCounter.trigger("Overview: track lengths progress")
+            #endif
             durationRemaining = progress.isComplete ? nil : progress.remaining
             metricCache = metricCache.filter { $0.key.metric != TopChartsMetric.timeListened.rawValue }
             if overviewMetric == .timeListened {
@@ -645,6 +661,9 @@ struct OverviewView: View {
     }
 
     private func reload() async {
+        #if DEBUG
+        RedrawCounter.trigger("Overview: full reload")
+        #endif
         errorMessage = nil
         metricCache.removeAll()
         let range = currentRange

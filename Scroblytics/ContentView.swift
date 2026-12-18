@@ -328,6 +328,9 @@ struct ContentView: View {
         .environment(tagStore)
         .environment(pendingSyncEvents)
         .task {
+            #if DEBUG
+            RedrawCounter.activeJobs = { [backgroundWork] in backgroundWork.active.keys.map(\.label) }
+            #endif
             nowPlayingStore.setWindow(windowID, isActive: scenePhase == .active)
             await lovedTracksStore.load(container: modelContainer)
             await flaggedTracksStore.load(container: modelContainer)

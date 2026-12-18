@@ -40,6 +40,10 @@ struct DetailHeaderCard<Tags: View>: View {
     @ViewBuilder var tags: () -> Tags
 
     var body: some View {
+        #if DEBUG
+        let _ = RedrawCounter.tick("Page header card")
+        let _ = Self._logChanges()
+        #endif
         VStack(alignment: .leading, spacing: 14) {
             header
             headlineFacts

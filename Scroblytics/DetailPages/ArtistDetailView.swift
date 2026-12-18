@@ -38,6 +38,10 @@ struct ArtistDetailView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = RedrawCounter.tick("Artist page")
+        let _ = Self._logChanges()
+        #endif
         // "Various Artists" is no one's own page: it lists the compilations.
         if TextNormalization.isCompilationArtist(identity.name) {
             VariousArtistsView(settings: settings, navigation: navigation)
@@ -117,15 +121,31 @@ struct ArtistDetailView: View {
         .onReceive(NotificationCenter.default.publisher(for: .scrobbleSyncDidComplete)) { _ in
             Task { await refreshAfterSync() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .appleMusicDetailsDidUpdate)) { _ in Task { await model.loadAppleMusic() } }
-        .onReceive(NotificationCenter.default.publisher(for: .artistOriginDidUpdate)) { _ in Task { await model.loadOrigin() } }
+        .onReceive(NotificationCenter.default.publisher(for: .appleMusicDetailsDidUpdate)) { _ in
+            #if DEBUG
+            RedrawCounter.trigger("Artist page: Apple Music details")
+            #endif
+            Task { await model.loadAppleMusic() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .artistOriginDidUpdate)) { _ in
+            #if DEBUG
+            RedrawCounter.trigger("Artist page: artist origin update")
+            #endif
+            Task { await model.loadOrigin() }
+        }
         .sheet(isPresented: $showingOriginEdit) {
             ArtistOriginEditView(artist: shown.name, container: modelContext.container, onChanged: { Task { await model.loadOrigin() } })
         }
         .onReceive(NotificationCenter.default.publisher(for: DurationEngine.progressNotification)) { _ in
+            #if DEBUG
+            RedrawCounter.trigger("Artist page: track lengths progress")
+            #endif
             Task { await model.loadTimeListened(range: range) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .weatherDidUpdate)) { _ in
+            #if DEBUG
+            RedrawCounter.trigger("Artist page: weather update")
+            #endif
             Task { await model.loadWeatherLean(range: range) }
         }
     }

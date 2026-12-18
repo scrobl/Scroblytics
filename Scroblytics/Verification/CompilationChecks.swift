@@ -514,6 +514,32 @@ enum CompilationChecks {
         check("the most played artist's copy comes first", tags() == ["copy a"], "\(String(describing: tags()))")
         snap.entityCommunity[key(va)] = ["soundtrack"]
         check("the compilation's own tags come before any copy's", tags() == ["soundtrack"], "\(String(describing: tags()))")
+
+        // Your tags follow the same rule, and an artist-level tag of yours never becomes the compilation's.
+        func mine() -> [String]? { snap.compilationPersonalTags(row: "Mixtape", artists: artists) }
+        check("your tags on a compilation wait for your tags to be synced", mine() == nil, "")
+        snap.personalSynced = true
+        snap.personal[EntityTagKey.make(kind: .artist, artist: "Artist A", name: nil)] = ["female vocalists"]
+        check("a tag you gave one of its artists is not the compilation's", mine() == [], "\(String(describing: mine()))")
+        snap.personal[key("Artist B")] = ["road trip"]
+        check("your album tag on an artist's copy counts", mine() == ["road trip"], "\(String(describing: mine()))")
+        snap.personal[key(va)] = ["mixtapes"]
+        check("your tag on the compilation itself comes first", mine() == ["mixtapes"], "\(String(describing: mine()))")
+        let start = Date(timeIntervalSince1970: 1_732_000_000)
+        let plays = ["Artist A", "Artist A", "Artist B", "Artist C"].enumerated().map { i, who in
+            ScrobbleSnapshot(artistName: who, albumName: "Mixtape", trackName: "Song \(i)", imageURL: nil, playedAt: start.addingTimeInterval(Double(i) * 600))
+        }
+        snap.personal[key(va)] = nil
+        snap.personal[key("Artist B")] = nil
+        var snaps = QuerySnapshots()
+        snaps.entityTags = snap
+        let run = QueryRun(target: .album, asOf: start.addingTimeInterval(86_400), scrobbles: plays, allTimeScrobbles: plays, snapshots: snaps)
+        if let row = run.universe.entities.first(where: { $0.id.artist == va }), let field = try? QueryFieldRegistry.standard.resolve(QueryFieldRef("myTags"), target: .album) {
+            let cell = run.cells(for: field, entities: [row])[row.id]
+            check("Query's My tags gives a compilation none of an artist's tags", cell.map { "\($0)" }?.contains("female") == false, "\(String(describing: cell))")
+        } else {
+            check("Query's My tags gives a compilation none of an artist's tags", false, "no row or field")
+        }
     }
 
     /// A compilation's page shows the date Query does: the Various Artists row's and its artists' copies' (a person's date first).

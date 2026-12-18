@@ -24,11 +24,9 @@ extension QueryFieldRegistry {
         let kind = tagKind(entity.target)
         let name: String? = kind == .artist ? nil : entity.name
         if entity.target == .album, TextNormalization.isCompilationArtist(entity.artist) {
-            // A compilation's community tags are its own, else an artist's copy's (never an artist's genre); your tags are
-            // those of the first of its artists' copies (most played first) that has any.
+            // A compilation's tags, community and yours alike, are its own, else an artist's copy's album tags; never an artist's own.
             let artists = run.lookupArtists(entity)
-            let personal = artists.lazy.compactMap { snapshot.personalTags(kind: kind, artist: $0, name: name, album: nil) }
-            return (snapshot.compilationCommunityTags(row: entity.name, artists: artists), personal.first { !$0.isEmpty } ?? personal.first)
+            return (snapshot.compilationCommunityTags(row: entity.name, artists: artists), snapshot.compilationPersonalTags(row: entity.name, artists: artists))
         }
         return (
             snapshot.communityTags(kind: kind, artist: entity.artist, name: name),

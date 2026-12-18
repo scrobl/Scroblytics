@@ -237,8 +237,8 @@ enum HelpFieldDefinitions {
     // MARK: Tags
 
     private static let tagFields: [String: String] = [
-        "tags": "Last.fm community tags plus your own, as one list (lowercased, duplicates removed). An album or track uses its own community tags, or its artist’s when it has none; a compilation uses its own, else an artist’s copy of it, never an artist’s tags. Your tags count from the item itself, its album (for a track) and its artist. Needs those tags looked up first: until then the item matches neither a tag test nor “is missing”. An item with no tags at all counts as an empty list, so “is none of” includes it.",
-        "myTags": "Only the tags you put on the item, its album or its artist on Last.fm — never community tags. Needs your tags synced first (Tag Management or the background tag sync does this).",
+        "tags": "Last.fm community tags plus your own, as one list (lowercased, duplicates removed). An album or track uses its own community tags, or its artist’s when it has none; a compilation uses its own, else an artist’s copy of it, never an artist’s tags. Your tags count from the item itself, its album (for a track) and its artist; for a compilation, from it, else from an artist's copy of it, never from an artist. Needs those tags looked up first: until then the item matches neither a tag test nor “is missing”. An item with no tags at all counts as an empty list, so “is none of” includes it.",
+        "myTags": "Only the tags you put on the item, its album or its artist on Last.fm — never community tags. A compilation's are the ones you put on it, else on one of its artists' copies of it, never an artist's. Needs your tags synced first (Tag Management or the background tag sync does this).",
     ]
 
     // MARK: Similar sounds

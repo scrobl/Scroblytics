@@ -110,6 +110,17 @@ struct EntityTagsSnapshot: Sendable {
         return own == nil || copies.contains { $0 == nil } ? nil : []
     }
 
+    /// Your tags on a compilation, by the same rule as its community tags: the compilation's own (its Various Artists album), else
+    /// those of the first of its artists' copies (`artists`, most played first) with album tags of yours. Never an artist's tags: a
+    /// tag you gave one artist isn't the compilation's. nil until personal tags have been synced.
+    nonisolated func compilationPersonalTags(row: String, artists: [String]) -> [String]? {
+        guard personalSynced else { return nil }
+        let keys = [EntityTagKey.make(kind: .album, artist: TextNormalization.variousArtistsLabel, name: row)]
+            + artists.map { EntityTagKey.make(kind: .album, artist: $0, name: row) }
+        for key in keys { if let tags = personal[key], !tags.isEmpty { return LastfmTagNormalization.normalizeList(tags) } }
+        return []
+    }
+
     /// The user's own tags on the entity, its album and its artist, combined. nil until personal tags have been synced.
     nonisolated func personalTags(kind: TopChartsEntity, artist: String, name: String?, album: String?) -> [String]? {
         guard personalSynced else { return nil }
@@ -382,6 +393,18 @@ enum EntityTagsEngine {
         // A successful fetch is the freshest truth about this entity's own tags — keep the cache in step.
         if ownFetch != nil {
             cacheUserTags(context: context, kind: entity, artist: artist, name: entity == .album ? album : track, tags: ownTags)
+        }
+        if entity == .album, let album, TextNormalization.isCompilationArtist(artist) {
+            // A compilation: its own tags, else your album tags on one of its artists' copies (as Query reads them), never an artist's.
+            if !ownTags.isEmpty { return EntityTagsResult(tags: ownTags, inherited: false) }
+            let history = (try? await ScrobbleHistoryCache.shared.displaySnapshots(container: context.container)) ?? []
+            let index = await Task.detached(priority: .userInitiated) { QueryCompilationIndex.index(for: history) }.value
+            let row = index.rowName[album] ?? album
+            var snapshot = EntityTagsSnapshot()
+            snapshot.personalSynced = true
+            for entry in (try? context.fetch(FetchDescriptor<UserEntityTagCacheEntry>())) ?? [] { snapshot.personal[entry.cacheKey] = entry.tags }
+            let copies = snapshot.compilationPersonalTags(row: row, artists: index.artists[row] ?? []) ?? []
+            return EntityTagsResult(tags: copies, inherited: !copies.isEmpty)
         }
         if ownTags.isEmpty, entity != .artist {
             let artistFetch = try? await client.fetchUserTags(entity: .artist, artist: artist)

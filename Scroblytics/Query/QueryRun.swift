@@ -64,8 +64,8 @@ final class TurnoverGroupCache: @unchecked Sendable {
 
 /// The albums Query shows as one row under "Various Artists": every album name the compilation rule counts as a compilation over the
 /// whole history (as the album page and an artist's "Appears on" decide it, so the period never moves an album in or out). As in Top
-/// Charts, every spelling and edition name of one compilation is the same row, named by its most played spelling. Kept until the plays,
-/// the compilation choices or the name corrections change.
+/// Charts, every spelling and edition name of one compilation is the same row, named by its most played spelling. Kept until any play's
+/// artist or album name, or the compilation choices, change (`cacheKey`).
 struct QueryCompilationIndex: Sendable {
     /// Every album name (as scrobbled) that belongs to a compilation.
     var names: Set<String> = []
@@ -81,14 +81,53 @@ struct QueryCompilationIndex: Sendable {
     }
 
     static let empty = QueryCompilationIndex()
-    private static let cache = OSAllocatedUnfairLock<(key: [Double], index: QueryCompilationIndex)?>(initialState: nil)
+
+    /// What an index is built from: every play's artist and album name (in order) and the compilation choices. The plays are
+    /// fingerprinted in full, because two different lists can share a count and first and last play (the plays as scrobbled and the
+    /// same plays with name corrections applied, or a sync that renames an album in the middle).
+    struct CacheKey: Hashable, Sendable {
+        let count: Int
+        let fingerprint: Int
+        let book: Int
+    }
+
+    static func cacheKey(for plays: [ScrobbleSnapshot], book: CompilationBook = Compilations.current) -> CacheKey {
+        var hasher = Hasher()
+        for play in plays {
+            hasher.combine(play.artistName)
+            hasher.combine(play.albumName)
+        }
+        return CacheKey(count: plays.count, fingerprint: hasher.finalize(), book: book.version)
+    }
+
+    /// The last few indexes built, newest first: screens ask for the plays as scrobbled, with corrections, and for Query's period, so
+    /// one slot would keep rebuilding.
+    private static let cache = OSAllocatedUnfairLock<[(key: CacheKey, index: QueryCompilationIndex)]>(initialState: [])
+    static let cacheSize = 4
+    #if DEBUG
+    /// How many times an index was built rather than reused (for the checks).
+    static let builds = OSAllocatedUnfairLock(initialState: 0)
+    #endif
 
     static func index(for plays: [ScrobbleSnapshot]) -> QueryCompilationIndex {
-        let key: [Double] = [Double(plays.count), plays.first?.playedAt.timeIntervalSince1970 ?? 0, plays.last?.playedAt.timeIntervalSince1970 ?? 0,
-                             Double(Compilations.current.version), Double(NameCorrections.current.version)]
-        if let hit = cache.withLock({ $0 }), hit.key == key { return hit.index }
-        let index = build(plays)
-        cache.withLock { $0 = (key, index) }
+        let book = Compilations.current
+        let key = cacheKey(for: plays, book: book)
+        let hit: QueryCompilationIndex? = cache.withLock { entries in
+            guard let at = entries.firstIndex(where: { $0.key == key }) else { return nil }
+            let entry = entries.remove(at: at)
+            entries.insert(entry, at: 0)
+            return entry.index
+        }
+        if let hit { return hit }
+        let index = build(plays, book: book)
+        #if DEBUG
+        builds.withLock { $0 += 1 }
+        #endif
+        cache.withLock { entries in
+            entries.removeAll { $0.key == key }
+            entries.insert((key, index), at: 0)
+            if entries.count > cacheSize { entries.removeLast(entries.count - cacheSize) }
+        }
         return index
     }
 

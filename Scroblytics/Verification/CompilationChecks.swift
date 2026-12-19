@@ -42,6 +42,7 @@ enum CompilationChecks {
             playCounts(check)
             rankTies(check)
             profileCard(check)
+            indexCache(check)
             await similarSeeds(check)
             do { try await releaseYearAudit(check) } catch { check("the Release Year Audit lists a compilation once", false, "\(error)") }
             do { try await nameCorrection(check) } catch { check("a compilation's name correction renames every artist's plays", false, "\(error)") }
@@ -820,6 +821,54 @@ enum CompilationChecks {
         check("…and “Mixtape by Various Artists” finds the compilation", vaHint?.artist == va, "\(String(describing: vaHint))")
         let vaArtist = AskSimilarResolver.resolve(AskSimilarIntent(seedText: va, kind: .artist, artistHint: nil, limit: 30), scrobbles: plays)
         check("“music like Various Artists” is a Various Artists seed", vaArtist == SimilarSeed(kind: .artist, artist: va, album: nil, track: nil), "\(String(describing: vaArtist))")
+    }
+
+    /// The compilation index is reused only for the same plays: the plays as scrobbled and the same plays with a name corrected (same
+    /// count, same first and last play) get their own; a rename in the middle of the history and a changed choice are noticed; a repeat
+    /// is not rebuilt, nor are a few lists asked for in turn; and fingerprinting a large history stays quick.
+    private static func indexCache(_ check: (String, Bool, String) -> Void) {
+        let start = Date(timeIntervalSince1970: 1_735_000_000)
+        func plays(_ albums: [(String, String)]) -> [ScrobbleSnapshot] {
+            albums.enumerated().map { ScrobbleSnapshot(artistName: $0.element.0, albumName: $0.element.1, trackName: "Song \($0.offset)", imageURL: nil, playedAt: start.addingTimeInterval(Double($0.offset) * 600)) }
+        }
+        let base: [(String, String)] = [("Artist A", "Mixtape"), ("Artist B", "Mixtape"), ("Artist C", "MixTape"), ("Artist A", "Mixtape"),
+                                        ("Artist B", "Mixtape"), ("Artist C", "MixTape"), ("Artist D", "Album D")]
+        let raw = plays(base)
+        let corrected = plays(base.map { ($0.0, $0.1 == "MixTape" ? "Mixtape" : $0.1) })
+        let rawIndex = QueryCompilationIndex.index(for: raw)
+        let correctedIndex = QueryCompilationIndex.index(for: corrected)
+        check("(the made-up plays are a compilation)", rawIndex.rowName["MixTape"] != nil, "\(rawIndex.rowName)")
+        check("the same plays with a name corrected get their own index", correctedIndex.rowName["MixTape"] == nil && correctedIndex.rowName["Mixtape"] == "Mixtape",
+              "\(correctedIndex.rowName)")
+        check("…and asking for the plays as scrobbled again still gives theirs", QueryCompilationIndex.index(for: raw).rowName["MixTape"] != nil, "")
+
+        var renamed = base
+        renamed[3] = ("Artist A", "MIXTAPE")
+        let renamedIndex = QueryCompilationIndex.index(for: plays(renamed))
+        check("an album renamed in the middle of the history is noticed", renamedIndex.names.contains("MIXTAPE"), "\(renamedIndex.names.sorted())")
+
+        let earlier = Compilations.current.choices
+        Compilations.install(choices: earlier.merging([Compilations.key(album: "Mixtape"): .never]) { $1 })
+        check("a choice made on the album is noticed", QueryCompilationIndex.index(for: raw).names.isEmpty, "\(QueryCompilationIndex.index(for: raw).names)")
+        Compilations.install(choices: earlier)
+        check("…and undoing it too", QueryCompilationIndex.index(for: raw).rowName["MixTape"] != nil, "")
+
+        #if DEBUG
+        let lists = [raw, corrected, plays(renamed), Array(raw.prefix(5))]
+        for list in lists { _ = QueryCompilationIndex.index(for: list) }
+        let before = QueryCompilationIndex.builds.withLock { $0 }
+        for _ in 0..<3 { for list in lists { _ = QueryCompilationIndex.index(for: list) } }
+        let after = QueryCompilationIndex.builds.withLock { $0 }
+        check("four lists asked for in turn are each built once and then reused", after == before, "\(after - before) rebuilds")
+        #endif
+
+        let names = (0..<4_000).map { "Album \($0)" }
+        let large = (0..<400_000).map { ScrobbleSnapshot(artistName: "Artist \($0 % 3_000)", albumName: names[$0 % 4_000], trackName: "Song", imageURL: nil, playedAt: start.addingTimeInterval(Double($0))) }
+        let clock = ContinuousClock()
+        let took = clock.measure { _ = QueryCompilationIndex.cacheKey(for: large) }
+        let ms = Double(took.components.attoseconds) / 1e15 + Double(took.components.seconds) * 1000
+        print("      (fingerprinting 400,000 plays took \(String(format: "%.1f", ms)) ms)")
+        check("fingerprinting 400,000 plays stays quick", ms < 250, String(format: "%.1f ms", ms))
     }
 
     /// The Release Year Audit lists a compilation once, under Various Artists, with its page's date and all its plays; Music's copy is found

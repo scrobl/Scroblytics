@@ -31,21 +31,45 @@ enum StoreLocationChecks {
         return false
     }
 
-    /// Folds a test database's log into its main file and removes the log files, so it stands alone as after a clean quit.
-    /// A checkpoint can report success while another connection still holds the log, and deleting a log with unwritten rows
-    /// would lose them, so the files are only removed once the log is confirmed empty (retrying while it is busy).
-    @discardableResult
-    static func foldLog(_ url: URL) -> Bool {
+    /// Rows in a table as the main file alone holds them, ignoring any log beside it (-1 if it can't be read).
+    static func mainFileCount(_ url: URL, _ table: String) -> Int {
         var database: OpaquePointer?
-        guard sqlite3_open(url.path, &database) == SQLITE_OK else { sqlite3_close(database); return false }
-        defer { sqlite3_close(database) }
+        var statement: OpaquePointer?
+        var result = -1
+        if sqlite3_open_v2("\(url.absoluteString)?immutable=1", &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK,
+           sqlite3_prepare_v2(database, "SELECT COUNT(*) FROM \(table)", -1, &statement, nil) == SQLITE_OK, sqlite3_step(statement) == SQLITE_ROW {
+            result = Int(sqlite3_column_int64(statement, 0))
+        }
+        sqlite3_finalize(statement)
+        sqlite3_close(database)
+        return result
+    }
+
+    /// Folds a test database's log into its main file and removes the log files, so it stands alone as after a clean quit.
+    /// A checkpoint can report success before the rows are in the main file (on a connection that hasn't read the database
+    /// yet, it does nothing and reports -1 frames), and deleting a log with unwritten rows loses
+    /// them. So the files are removed only once the checkpoint emptied the log (0 frames) AND a read of the main file alone
+    /// finds the expected rows; until then it retries, for up to ten seconds.
+    @discardableResult
+    static func foldLog(_ url: URL, expecting: (table: String, rows: Int)? = nil) -> Bool {
         var settled = false
-        for _ in 0..<100 {
-            var frames: Int32 = -1
-            var written: Int32 = -1
-            if sqlite3_wal_checkpoint_v2(database, nil, SQLITE_CHECKPOINT_TRUNCATE, &frames, &written) == SQLITE_OK, frames <= 0 {
-                settled = true
-                break
+        for _ in 0..<200 {
+            var database: OpaquePointer?
+            // Opening is lazy: until a statement reads the database the connection hasn't found its log, and a checkpoint
+            // then does nothing and reports -1 frames as success. Reading the schema first makes it a real checkpoint.
+            if sqlite3_open(url.path, &database) == SQLITE_OK,
+               sqlite3_exec(database, "SELECT count(*) FROM sqlite_master", nil, nil, nil) == SQLITE_OK {
+                var frames: Int32 = -1
+                var written: Int32 = -1
+                let result = sqlite3_wal_checkpoint_v2(database, nil, SQLITE_CHECKPOINT_TRUNCATE, &frames, &written)
+                sqlite3_close(database)
+                let emptied = result == SQLITE_OK && (frames == 0 || !FileManager.default.fileExists(atPath: url.path + "-wal"))
+                if emptied, expecting.map({ mainFileCount(url, $0.table) >= $0.rows }) ?? true {
+                    settled = true
+                    break
+                }
+            } else {
+                sqlite3_close(database)
             }
             Thread.sleep(forTimeInterval: 0.05)
         }
@@ -232,21 +256,10 @@ enum StoreLocationChecks {
                 }
                 check("the closed test database's rows are on disk", waitForRows(source, table: "ZSCROBBLE", atLeast: 40))
                 holder = nil
-                let folded = foldLog(source)
+                let folded = foldLog(source, expecting: ("ZSCROBBLE", 40))
                 check("the closed test database stands alone, as after a clean quit", folded && !manager.fileExists(atPath: source.path + "-wal") && !manager.fileExists(atPath: source.path + "-shm"))
                 let beforeClosed = hash(of: source)
-                func sqliteCount(_ url: URL, _ table: String) -> Int {
-                    var database: OpaquePointer?
-                    var statement: OpaquePointer?
-                    var result = -1
-                    if sqlite3_open_v2("\(url.absoluteString)?immutable=1", &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK,
-                       sqlite3_prepare_v2(database, "SELECT COUNT(*) FROM \(table)", -1, &statement, nil) == SQLITE_OK, sqlite3_step(statement) == SQLITE_ROW {
-                        result = Int(sqlite3_column_int64(statement, 0))
-                    }
-                    sqlite3_finalize(statement)
-                    sqlite3_close(database)
-                    return result
-                }
+                func sqliteCount(_ url: URL, _ table: String) -> Int { mainFileCount(url, table) }
                 let sourceScrobbles = sqliteCount(source, "ZSCROBBLE")
                 print("      (the closed test database holds \(sourceScrobbles) scrobbles before the copy)")
                 let resolution = StoreLocation.resolve(support: home, defaults: freshDefaults())

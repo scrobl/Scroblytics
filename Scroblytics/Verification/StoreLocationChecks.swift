@@ -182,11 +182,36 @@ enum StoreLocationChecks {
             legacyContainer = nil
 
             // A later launch uses the new file and leaves it alone
+            // Judged by contents, not bytes: the row added above can still be moving from the log into the main file as SwiftData
+            // closes it, which changes the bytes without anything being copied.
             do {
-                let beforeNew = hash(of: migrated.url)
+                // Retried while SwiftData is still closing the file (the database is briefly busy then); -1 only if it never reads.
+                func onlyInNewFile(_ url: URL) -> Int {
+                    for _ in 0..<100 {
+                        var database: OpaquePointer?
+                        var statement: OpaquePointer?
+                        var result = -1
+                        if sqlite3_open_v2(url.path, &database, SQLITE_OPEN_READONLY, nil) == SQLITE_OK {
+                            sqlite3_busy_timeout(database, 2_000)
+                            if sqlite3_prepare_v2(database, "SELECT COUNT(*) FROM ZSCROBBLE WHERE ZTRACKNAME = 'Only In The New File'", -1, &statement, nil) == SQLITE_OK,
+                               sqlite3_step(statement) == SQLITE_ROW {
+                                result = Int(sqlite3_column_int64(statement, 0))
+                            }
+                        }
+                        sqlite3_finalize(statement)
+                        sqlite3_close(database)
+                        if result >= 0 { return result }
+                        Thread.sleep(forTimeInterval: 0.05)
+                    }
+                    return -1
+                }
+                func fileNumber(_ url: URL) -> Int? { (try? manager.attributesOfItem(atPath: url.path)[.systemFileNumber]) as? Int }
+                let numberBefore = fileNumber(migrated.url)
+                check("(the new file holds the row added to it)", onlyInNewFile(migrated.url) == 1, "\(onlyInNewFile(migrated.url))")
                 let again = StoreLocation.resolve(support: migrateHome, defaults: migrateDefaults)
                 check("a later launch uses the new file", again.outcome == .existing && again.url == migrated.url)
-                check("…and does not copy the earlier file over it", hash(of: migrated.url) == beforeNew)
+                check("…and does not copy the earlier file over it", numberBefore != nil && fileNumber(migrated.url) == numberBefore && onlyInNewFile(migrated.url) == 1,
+                      "file \(numberBefore ?? -1) → \(fileNumber(migrated.url) ?? -1), new row \(onlyInNewFile(migrated.url))")
             }
 
             // MARK: Removing the new file to start over does not bring the old data back

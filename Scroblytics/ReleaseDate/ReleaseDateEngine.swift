@@ -562,7 +562,7 @@ enum ReleaseDateEngine {
     /// Finds an album across case-only artist variants. Album identity keys in
     /// existing stores preserve the artist casing that first created the row,
     /// while charts use the most-played casing for display.
-    static func albumRow(context: ModelContext, artist: String, album: String) -> Album? {
+    nonisolated static func albumRow(context: ModelContext, artist: String, album: String) -> Album? {
         let key = TextNormalization.albumIdentityKey(artist: artist, album: album)
         if let exact = fetchAlbumRow(context: context, identityKey: key) { return exact }
 
@@ -577,7 +577,20 @@ enum ReleaseDateEngine {
         }
     }
 
-    private static func fetchAlbumRow(context: ModelContext, identityKey: String) -> Album? {
+    /// The row a person's change to an album is saved on. A compilation's is its Various Artists row, which sync never makes (no play is
+    /// credited to "Various Artists"), so the first change makes it, with no artist row (see `Album.isCompilationRow`). Any other album's
+    /// row is the one sync made, or nil.
+    nonisolated static func albumRowForEditing(context: ModelContext, artist: String, album: String) -> Album? {
+        guard TextNormalization.isCompilationArtist(artist) else { return albumRow(context: context, artist: artist, album: album) }
+        let key = TextNormalization.albumIdentityKey(artist: TextNormalization.variousArtistsLabel, album: album)
+        if let existing = fetchAlbumRow(context: context, identityKey: key) { return existing }
+        if let existing = albumRow(context: context, artist: artist, album: album) { return existing }
+        let created = Album(identityKey: key, title: album, normalizedTitle: TextNormalization.normalizeAlbumName(album), artist: nil)
+        context.insert(created)
+        return created
+    }
+
+    private nonisolated static func fetchAlbumRow(context: ModelContext, identityKey: String) -> Album? {
         var descriptor = FetchDescriptor<Album>(predicate: #Predicate { $0.identityKey == identityKey })
         descriptor.fetchLimit = 1
         return try? context.fetch(descriptor).first

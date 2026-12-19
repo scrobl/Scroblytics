@@ -93,12 +93,14 @@ enum ReleaseYearAuditActions {
         var result = Result()
         var setThisRun = Set<String>()
         for row in rows {
-            guard let musicYear = row.musicYear, let year = row.scroblytics.year,
-                  let album = ReleaseDateEngine.albumRow(context: context, artist: row.scroblytics.artist, album: row.scroblytics.title) else {
+            guard let musicYear = row.musicYear, row.scroblytics.year != nil else { result.skipped += 1; continue }
+            if skipVaries, row.musicVaries { result.skippedVaries += 1; continue }
+            // A compilation's date goes on its Various Artists row, as from its page (made here if it has none yet).
+            guard let year = row.scroblytics.year,
+                  let album = ReleaseDateEngine.albumRowForEditing(context: context, artist: row.scroblytics.artist, album: row.scroblytics.title) else {
                 result.skipped += 1
                 continue
             }
-            if skipVaries, row.musicVaries { result.skippedVaries += 1; continue }
             let before = album.releaseDateOverride
             album.releaseDateOverride = String(musicYear)
             var changes: [ReleaseYearAudit.TrackChange] = []

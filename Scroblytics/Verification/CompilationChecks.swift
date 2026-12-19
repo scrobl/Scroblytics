@@ -43,6 +43,7 @@ enum CompilationChecks {
             rankTies(check)
             profileCard(check)
             await similarSeeds(check)
+            do { try await releaseYearAudit(check) } catch { check("the Release Year Audit lists a compilation once", false, "\(error)") }
             do { try await nameCorrection(check) } catch { check("a compilation's name correction renames every artist's plays", false, "\(error)") }
             do { try await pageEditions(check) } catch { check("a compilation page finds every edition spelling", false, "\(error)") }
             print(failures == 0 ? "CompilationChecks: all passed" : "CompilationChecks: \(failures) failed")
@@ -819,6 +820,77 @@ enum CompilationChecks {
         check("…and “Mixtape by Various Artists” finds the compilation", vaHint?.artist == va, "\(String(describing: vaHint))")
         let vaArtist = AskSimilarResolver.resolve(AskSimilarIntent(seedText: va, kind: .artist, artistHint: nil, limit: 30), scrobbles: plays)
         check("“music like Various Artists” is a Various Artists seed", vaArtist == SimilarSeed(kind: .artist, artist: va, album: nil, track: nil), "\(String(describing: vaArtist))")
+    }
+
+    /// The Release Year Audit lists a compilation once, under Various Artists, with its page's date and all its plays; Music's copy is found
+    /// whether Music files it under Various Artists or one of its artists; a decision made on one artist's copy still counts; and taking
+    /// Music's year (or saving a date on the page) puts it on the Various Artists row, made if there is none, which the page then shows.
+    @MainActor
+    private static func releaseYearAudit(_ check: (String, Bool, String) -> Void) async throws {
+        let container = try ModelContainer(for: Schema(AppSchema.modelTypes), configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = container.mainContext
+        let va = TextNormalization.variousArtistsLabel
+        let start = Date(timeIntervalSince1970: 1_735_000_000)
+        var n = 0
+        var artists: [String: Artist] = [:]
+        func add(_ artistName: String, _ album: String, _ track: String, _ count: Int, date: String? = nil) {
+            let artist = artists[artistName] ?? { let a = Artist(normalizedName: artistName.lowercased(), name: artistName); context.insert(a); artists[artistName] = a; return a }()
+            let key = TextNormalization.albumIdentityKey(artist: artistName, album: album)
+            if (try? context.fetch(FetchDescriptor<Album>(predicate: #Predicate { $0.identityKey == key })))?.isEmpty ?? true {
+                let row = Album(identityKey: key, title: album, normalizedTitle: TextNormalization.normalizeAlbumName(album), artist: artist)
+                row.releaseDateDetected = date
+                context.insert(row)
+            }
+            for _ in 0..<count {
+                context.insert(Scrobble(artistName: artistName, albumName: album, trackName: track, imageURL: nil, playedAt: start.addingTimeInterval(Double(n) * 600), lastConfirmedAt: start))
+                n += 1
+            }
+        }
+        add("Artist A", "Mixtape", "Song A", 5, date: "2001-05-01")
+        add("Artist B", "Mixtape", "Song B", 4, date: "2002")
+        add("Artist C", "MixTape", "Song C", 3)
+        add("Artist A", "Album A", "Own A", 2, date: "1999")
+        try context.save()
+        await ScrobbleHistoryCache.shared.invalidate()
+        defer { Task { await ScrobbleHistoryCache.shared.invalidate() } }
+
+        let loaded = await ReleaseYearAuditStoreReader(modelContainer: container).load()
+        let mixtapes = loaded.albums.filter { TextNormalization.normalizeAlbumName($0.title) == "mixtape" }
+        check("the audit lists the compilation once, under Various Artists", mixtapes.count == 1 && mixtapes.first?.artist == va, "\(mixtapes.map { "\($0.artist) — \($0.title)" })")
+        check("…with all its artists' plays under every spelling", mixtapes.first?.plays == 12, "\(mixtapes.first?.plays ?? -1)")
+        let index = QueryCompilationIndex.index(for: (try? await ScrobbleHistoryCache.shared.canonicalSnapshots(container: container)) ?? [])
+        let pageDate = ReleaseDateEngine.compilationPageDate(context: context, album: "Mixtape", compilations: index)
+        check("…and the date its page shows", mixtapes.first?.date == pageDate && pageDate == "2001-05-01", "\(mixtapes.first?.date ?? "nil") vs \(pageDate ?? "nil")")
+        check("an artist's own album is still listed under the artist", loaded.albums.contains { $0.artist == "Artist A" && $0.title == "Album A" }, "")
+
+        func music(_ albumArtist: String, year: Int) -> [AppleMusicTrackYear] {
+            [AppleMusicTrackYear(name: "Song A", artist: "Artist A", albumArtist: albumArtist, album: "Mixtape", year: year),
+             AppleMusicTrackYear(name: "Song B", artist: "Artist B", albumArtist: albumArtist, album: "Mixtape", year: year)]
+        }
+        for albumArtist in [va, "", "Artist B"] {
+            let report = ReleaseYearAudit.compare(music: music(albumArtist, year: 2003), albums: loaded.albums)
+            check("Music's copy filed under “\(albumArtist.isEmpty ? "no album artist" : albumArtist)” is found as the compilation",
+                  report.rows.count == 1 && report.rows.first?.scroblytics.artist == va && report.rows.first?.scroblytics.plays == 12,
+                  "\(report.rows.map { "\($0.scroblytics.artist) — \($0.scroblytics.title)" })")
+        }
+        guard let row = ReleaseYearAudit.compare(music: music(va, year: 2003), albums: loaded.albums).rows.first else { return }
+        let copyKey = ReleaseYearAudit.albumKey(artistKey: TextNormalization.artistIdentityKey("Artist B"), normalizedTitle: "mixtape")
+        let earlier = ReleaseYearAudit.Decision(albumKey: copyKey, verdict: .keepMine, scroblyticsYear: 2001, musicYear: 2003, tracksSignature: ReleaseYearAudit.tracksSignature(row.trackDifferences))
+        check("a “keep Scroblytics” made on one artist's copy still settles the compilation", ReleaseYearAudit.isDecided(row, decisions: [copyKey: earlier]), "")
+
+        let vaKey = TextNormalization.albumIdentityKey(artist: va, album: "Mixtape")
+        check("(no Various Artists row yet)", ((try? context.fetch(FetchDescriptor<Album>(predicate: #Predicate { $0.identityKey == vaKey }))) ?? []).isEmpty, "")
+        let result = try ReleaseYearAuditActions.useAppleYear([row], context: context)
+        let made = (try? context.fetch(FetchDescriptor<Album>(predicate: #Predicate { $0.identityKey == vaKey })))?.first
+        check("taking Music's year puts it on a new Various Artists row", result.applied == 1 && made?.releaseDateOverride == "2003" && made?.artist == nil, "applied \(result.applied), \(made?.releaseDateOverride ?? "no row")")
+        check("…which the compilation's page then shows", ReleaseDateEngine.compilationPageDate(context: context, album: "Mixtape", compilations: index) == "2003", "")
+        check("…and the artists' copies keep their own dates", ReleaseDateEngine.albumRow(context: context, artist: "Artist A", album: "Mixtape")?.releaseDateOverride == nil, "")
+        let again = await ReleaseYearAuditStoreReader(modelContainer: container).load()
+        check("the audit then shows the compilation with Music's year", again.albums.first { $0.artist == va }?.date == "2003" && again.albums.first { $0.artist == va }?.origin == .manual, "")
+        let editRow = ReleaseDateEngine.albumRowForEditing(context: context, artist: va, album: "Other Mix")
+        check("a date saved on a compilation page with no row makes one", editRow?.artist == nil && editRow?.title == "Other Mix", "")
+        check("…while an artist's album without a row is not made up", ReleaseDateEngine.albumRowForEditing(context: context, artist: "Artist Z", album: "Nothing") == nil, "")
+        context.rollback()
     }
 
     /// The listening profile card lists a compilation as one album under "Various Artists", with all its artists' plays and its own picture.

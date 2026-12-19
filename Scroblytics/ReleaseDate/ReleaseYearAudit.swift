@@ -62,6 +62,9 @@ struct AuditAlbum: Sendable, Hashable {
     var detected: String? = nil
     /// How many times the album has been played (every edition name of it counted together).
     var plays: Int = 0
+    /// For a compilation (artist "Various Artists"): the artist keys of the artists on it. Music may file it under one of them, and a
+    /// decision made on one of their copies (before compilations were one album) counts for it.
+    var memberArtistKeys: [String] = []
 
     var year: Int? { date.flatMap(ReleaseDateEngine.year(of:)) }
     /// The date you set yourself, if any.
@@ -273,7 +276,8 @@ enum ReleaseYearAudit {
     /// Whether you have already settled this album: "keep Scroblytics" holds only while both years are still the ones it was made against, so
     /// a change on either side asks again.
     static func isDecided(_ row: AlbumRow, decisions: [String: Decision]) -> Bool {
-        guard let decision = decisions[row.albumKey], decision.verdict == .keepMine else { return false }
+        let keys = [row.albumKey] + row.scroblytics.memberArtistKeys.map { albumKey(artistKey: $0, normalizedTitle: row.scroblytics.normalizedTitle) }
+        guard let decision = keys.lazy.compactMap({ decisions[$0] }).first, decision.verdict == .keepMine else { return false }
         return decision.scroblyticsYear == row.scroblytics.year && decision.musicYear == row.musicYear
             && decision.tracksSignature == tracksSignature(row.trackDifferences)
     }
@@ -514,6 +518,13 @@ enum ReleaseYearAudit {
             byKey[Key(artist: album.artistKey, title: album.normalizedTitle)] = album
             byTitle[album.normalizedTitle, default: []].append(album)
         }
+        // A compilation is also found under each of its artists (Music may file it under one), unless that artist has an album of its own
+        // by the same name.
+        for album in albums {
+            for artistKey in album.memberArtistKeys where byKey[Key(artist: artistKey, title: album.normalizedTitle)] == nil {
+                byKey[Key(artist: artistKey, title: album.normalizedTitle)] = album
+            }
+        }
 
         // Music's albums, in the order they first appear.
         var order: [Key] = []
@@ -620,9 +631,43 @@ actor ReleaseYearAuditStoreReader {
     func load() async -> Loaded {
         // The shared copy of the history, read off the main thread; with none to read, every album shows 0 plays.
         let plays = ReleaseYearAudit.playCounts(of: (try? await ScrobbleHistoryCache.shared.snapshots(container: modelContainer)) ?? [])
+        // A compilation is one album under "Various Artists", as on its page: its date by the page's rule, its plays by every artist under
+        // every spelling. Its artists' own copies are not listed separately.
+        let shown = (try? await ScrobbleHistoryCache.shared.canonicalSnapshots(container: modelContainer)) ?? []
+        let compilations = QueryCompilationIndex.index(for: shown)
         var albums: [AuditAlbum] = []
+        var compilationCopies = Set<String>()
+        if !compilations.names.isEmpty {
+            var rowPlays: [String: Int] = [:]
+            var rowArtistKeys: [String: Set<String>] = [:]
+            for play in shown where !play.albumName.isEmpty {
+                guard let row = compilations.rowName[play.albumName] else { continue }
+                rowPlays[row, default: 0] += 1
+                rowArtistKeys[row, default: []].insert(TextNormalization.artistIdentityKey(play.artistName))
+            }
+            let va = TextNormalization.variousArtistsLabel
+            for row in Set(compilations.rowName.values).sorted() {
+                let normalized = TextNormalization.normalizeAlbumName(row)
+                let artistKeys = (rowArtistKeys[row] ?? []).sorted()
+                for key in artistKeys { compilationCopies.insert(ReleaseYearAudit.albumKey(artistKey: key, normalizedTitle: normalized)) }
+                // The rows the page's rule reads, in its order: the Various Artists row, then the artists' copies, most played first.
+                let rows = ([ReleaseDateEngine.albumRow(context: modelContext, artist: va, album: row)]
+                    + (compilations.artists[row] ?? []).map { ReleaseDateEngine.albumRow(context: modelContext, artist: $0, album: row) }).compactMap { $0 }
+                let overrideRow = rows.first { !($0.releaseDateOverride ?? "").isEmpty }
+                let detectedRow = rows.first { !($0.releaseDateDetected ?? "").isEmpty }
+                let source = overrideRow ?? detectedRow
+                albums.append(AuditAlbum(
+                    title: row, artist: va, artistKey: TextNormalization.artistIdentityKey(va), normalizedTitle: normalized,
+                    date: overrideRow?.releaseDateOverride ?? detectedRow?.releaseDateDetected,
+                    origin: AlbumDateOrigin.of(override: overrideRow?.releaseDateOverride, detected: source?.releaseDateDetected, recorded: source?.releaseDateSource),
+                    detected: detectedRow?.releaseDateDetected,
+                    plays: rowPlays[row] ?? 0, memberArtistKeys: artistKeys
+                ))
+            }
+        }
         for album in (try? modelContext.fetch(FetchDescriptor<Album>())) ?? [] {
             guard let artist = album.artist?.name else { continue }
+            guard !compilationCopies.contains(ReleaseYearAudit.albumKey(artistKey: TextNormalization.artistIdentityKey(artist), normalizedTitle: album.normalizedTitle)) else { continue }
             let date = album.releaseDateOverride.flatMap { $0.isEmpty ? nil : $0 } ?? album.releaseDateDetected
             albums.append(AuditAlbum(
                 title: album.title, artist: artist, artistKey: TextNormalization.artistIdentityKey(artist), normalizedTitle: album.normalizedTitle,

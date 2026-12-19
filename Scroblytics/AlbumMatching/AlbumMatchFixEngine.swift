@@ -32,16 +32,9 @@ enum AlbumMatchFixEngine {
         // A compilation is counted under "Various Artists", which no play is credited to, so sync never makes its row: the first
         // decision does (with no artist row, so nothing else starts treating "Various Artists" as an artist; see
         // `Album.isCompilationRow`).
-        if TextNormalization.isCompilationArtist(group.artist) {
-            let key = TextNormalization.albumIdentityKey(artist: TextNormalization.variousArtistsLabel, album: group.displayName)
-            var descriptor = FetchDescriptor<Album>(predicate: #Predicate { $0.identityKey == key })
-            descriptor.fetchLimit = 1
-            if let existing = try context.fetch(descriptor).first { return existing }
-            let created = Album(
-                identityKey: key, title: group.displayName, normalizedTitle: TextNormalization.normalizeAlbumName(group.displayName), artist: nil
-            )
-            context.insert(created)
-            return created
+        if TextNormalization.isCompilationArtist(group.artist),
+           let row = ReleaseDateEngine.albumRowForEditing(context: context, artist: group.artist, album: group.displayName) {
+            return row
         }
         // Found across artist-capitalization differences: the group may carry a name the person corrected.
         guard let album = ReleaseDateEngine.albumRow(context: context, artist: group.artist, album: group.displayName) else {

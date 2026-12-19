@@ -100,7 +100,8 @@ struct ReleaseDateEditView: View {
     private func applyOverride(_ date: String?) throws {
         switch target {
         case .album(let artist, let album):
-            guard let existing = ReleaseDateEngine.albumRow(context: modelContext, artist: artist, album: album) else {
+            // A compilation's date is kept on its Various Artists row, made by the first date set for it.
+            guard let existing = ReleaseDateEngine.albumRowForEditing(context: modelContext, artist: artist, album: album) else {
                 throw ReleaseDateEditError.entityNotFound
             }
             existing.releaseDateOverride = date

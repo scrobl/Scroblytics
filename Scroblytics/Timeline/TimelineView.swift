@@ -68,6 +68,17 @@ struct TimelineView: View {
     @State private var originReloadTask: Task<Void, Never>?
     @State private var latestRequestID = UUID()
     @State private var reloadDebounceTask: Task<Void, Never>?
+    @AppStorage(TimelinePresentation.storageKey) private var presentationRaw = TimelinePresentation.list.rawValue
+    /// Kept across List and Calendar, so switching back and forth doesn't rebuild it.
+    @State private var calendarModel = TimelineCalendarModel()
+    /// The list's months on screen, so Calendar opens on the one you were looking at.
+    @State private var visibleMonths: Set<Date> = []
+    /// The list missed a reload while the calendar was showing.
+    @State private var listStale = false
+    @State private var pendingScroll: Date?
+
+    private var presentation: TimelinePresentation { TimelinePresentation(rawValue: presentationRaw) ?? .list }
+    private var showsYearStrip: Bool { presentation == .list && yearJumpTargets.count > 1 }
 
     private var months: [TimelineMonth] { result?.months ?? [] }
 
@@ -97,13 +108,18 @@ struct TimelineView: View {
                             header(layout: layout) { monthStart in
                                 withAnimation { proxy.scrollTo(monthStart, anchor: .top) }
                             }
-                            content(layout: layout)
+                            content(layout: layout, width: geometry.size.width - layout.pagePadding * 2 - (!layout.isCompact && showsYearStrip ? 24 : 0))
                         }
                         .padding(layout.pagePadding)
-                        .padding(.trailing, !layout.isCompact && yearJumpTargets.count > 1 ? 24 : 0)
+                        .padding(.trailing, !layout.isCompact && showsYearStrip ? 24 : 0)
+                    }
+                    .onChange(of: pendingScroll) {
+                        guard let target = pendingScroll else { return }
+                        pendingScroll = nil
+                        proxy.scrollTo(target, anchor: .top)
                     }
                     .overlay(alignment: .trailing) {
-                        if !layout.isCompact && yearJumpTargets.count > 1 {
+                        if !layout.isCompact && showsYearStrip {
                             YearJumpStrip(targets: yearJumpTargets) { monthStart in
                                 withAnimation { proxy.scrollTo(monthStart, anchor: .top) }
                             }
@@ -118,6 +134,7 @@ struct TimelineView: View {
             .navigationDestination(for: TrackIdentity.self) { TrackDetailView(identity: $0, settings: settings, navigation: navigation) }
         }
         .task(id: isActive) { await loadIfNeeded() }
+        .onChange(of: presentationRaw) { switchedPresentation() }
         .onChange(of: settings.metric) { requestReload() }
         .onReceive(NotificationCenter.historyOrNamesChanged) { _ in requestReload() }
         .onReceive(NotificationCenter.default.publisher(for: .weekStartDidChange)) { _ in requestReload() }
@@ -176,11 +193,13 @@ struct TimelineView: View {
 
     private func headerControls(layout: TimelineResponsiveLayout, onJump: @escaping (Date) -> Void) -> some View {
         HStack {
+            TimelinePresentationToggle(selection: Binding(get: { presentation }, set: { presentationRaw = $0.rawValue }))
+                .frame(width: 170)
             // The app's own button bar, as on every other page (a native segmented control could be left with a stale, too-small size).
             ChartMetricToggle(metric: $settings.metric)
                 .frame(maxWidth: 360)
 
-            if layout.isCompact && yearJumpTargets.count > 1 {
+            if layout.isCompact && showsYearStrip {
                 Menu("Jump to Year") {
                     ForEach(yearJumpTargets, id: \.year) { target in
                         Button(String(target.year)) {
@@ -193,8 +212,10 @@ struct TimelineView: View {
     }
 
     @ViewBuilder
-    private func content(layout: TimelineResponsiveLayout) -> some View {
-        if let errorMessage, result == nil {
+    private func content(layout: TimelineResponsiveLayout, width: CGFloat) -> some View {
+        if presentation == .calendar {
+            TimelineCalendarSection(model: calendarModel, metric: settings.metric, width: width)
+        } else if let errorMessage, result == nil {
             ContentUnavailableView("Failed to load Timeline", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
         } else if result == nil {
             ProgressView().frame(maxWidth: .infinity, minHeight: 200)
@@ -214,6 +235,8 @@ struct TimelineView: View {
                         layout: layout
                     )
                     .id(month.monthStart)
+                    .onAppear { visibleMonths.insert(month.monthStart) }
+                    .onDisappear { visibleMonths.remove(month.monthStart) }
                 }
             }
         }
@@ -239,7 +262,30 @@ struct TimelineView: View {
         }
     }
 
+    /// List → Calendar opens the month that was at the top of the list; Calendar → List scrolls to the month the calendar showed.
+    private func switchedPresentation() {
+        switch presentation {
+        case .calendar:
+            if let top = visibleMonths.max() { calendarModel.displayedMonth = top }
+            if let top = visibleMonths.max(), calendarModel.index != nil { calendarModel.show(month: top) }
+            Task { await reload() }
+        case .list:
+            let target = calendarModel.displayedMonth
+            Task {
+                if result == nil || listStale { await reload() }
+                if let target, months.contains(where: { $0.monthStart == target }) { pendingScroll = target }
+            }
+        }
+    }
+
     private func reload() async {
+        if presentation == .calendar {
+            // Only what is on screen is worked out; the list catches up when it is shown again.
+            listStale = true
+            await calendarModel.reload(container: modelContainer, context: modelContext, metric: settings.metric)
+            return
+        }
+        listStale = false
         let requestID = UUID()
         latestRequestID = requestID
         lastDurationReloadAt = Date()
@@ -674,3 +720,33 @@ enum TimelineDebugDump {
     }
 }
 #endif
+
+/// List | Calendar, drawn like the page's other button bars.
+struct TimelinePresentationToggle: View {
+    @Binding var selection: TimelinePresentation
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(TimelinePresentation.allCases) { option in
+                Button {
+                    selection = option
+                } label: {
+                    Label(option.label, systemImage: option == .list ? "list.bullet" : "calendar")
+                        .labelStyle(.titleAndIcon)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(selection == option ? Color.white : Color.primary)
+                .background(selection == option ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .accessibilityAddTraits(selection == option ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Show as")
+    }
+}

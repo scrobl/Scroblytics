@@ -226,6 +226,32 @@ enum CalendarChecks {
             check("each day's highlights are in kind order", ordered)
             check("no plays: an empty calendar", CalendarEngine.buildIndex(scrobbles: []).days.isEmpty
                   && CalendarEngine.month(Date(), index: .empty, metric: .scrobbles).days.isEmpty)
+            // The grid: where the 1st sits, the week start, leap years, and moving with the arrow keys.
+            var sundays = Calendar(identifier: .gregorian); sundays.timeZone = cal.timeZone; sundays.firstWeekday = 1
+            var mondays = sundays; mondays.firstWeekday = 2
+            let june2025 = sundays.date(from: DateComponents(year: 2025, month: 6, day: 15))!     // June 1, 2025 is a Sunday
+            check("weeks from Sunday: June 2025 starts in the first column", CalendarGridLayout.cells(month: june2025, calendar: sundays).first! != nil)
+            check("weeks from Monday: June 2025 has six blanks before the 1st",
+                  CalendarGridLayout.cells(month: june2025, calendar: mondays).prefix(while: { $0 == nil }).count == 6)
+            check("every day of the month once, in order", CalendarGridLayout.cells(month: june2025, calendar: mondays).compactMap { $0 }.count == 30)
+            check("February in a leap year has 29 days", CalendarGridLayout.cells(month: sundays.date(from: DateComponents(year: 2024, month: 2, day: 3))!, calendar: sundays).compactMap { $0 }.count == 29)
+            check("a month can need six weeks (Monday weeks, June 2025)", (CalendarGridLayout.cells(month: june2025, calendar: mondays).count + 6) / 7 == 6)
+            check("weekday headings follow the week start", CalendarGridLayout.weekdaySymbols(calendar: mondays).first == mondays.shortWeekdaySymbols[1]
+                  && CalendarGridLayout.weekdaySymbols(calendar: sundays).first == sundays.shortWeekdaySymbols[0] && CalendarGridLayout.weekdaySymbols(calendar: mondays).count == 7)
+            let lastOfMonth = sundays.date(from: DateComponents(year: 2025, month: 6, day: 30))!
+            check("the arrow keys cross into the next month and a week back",
+                  CalendarGridLayout.move(lastOfMonth, by: 1, calendar: sundays) == sundays.date(from: DateComponents(year: 2025, month: 7, day: 1))!
+                    && CalendarGridLayout.move(lastOfMonth, by: -7, calendar: sundays) == sundays.date(from: DateComponents(year: 2025, month: 6, day: 23))!)
+            check("moving across the day the clocks change stays at midnight",
+                  { var ny = newYork; ny.firstWeekday = 1; let d = CalendarGridLayout.move(at(2025, 3, 8, 0, calendar: ny), by: 1, calendar: ny); return ny.component(.hour, from: d) == 0 && ny.component(.day, from: d) == 9 }())
+            let firstPlay = at(2023, 5, 10)
+            check("months stay between the first play's month and this month",
+                  CalendarGridLayout.clamp(at(2020, 1, 1), first: firstPlay, calendar: cal) == at(2023, 5, 1, 0)
+                    && CalendarGridLayout.clamp(at(2099, 1, 1), first: firstPlay, calendar: cal) == CalendarGridLayout.monthStart(Date(), calendar: cal))
+            check("shading: none without plays, rising with plays, strongest on the busiest day",
+                  CalendarGridLayout.shade(value: 0, yearMax: 100) == 0 && CalendarGridLayout.shade(value: 10, yearMax: 100) < CalendarGridLayout.shade(value: 50, yearMax: 100)
+                    && CalendarGridLayout.shade(value: 100, yearMax: 100) == CalendarGridLayout.shade(value: 200, yearMax: 100))
+            check("short lengths for small cells", CalendarGridLayout.compactDuration(2_700) == "45m" && CalendarGridLayout.compactDuration(11_520) == "3h 12m" && CalendarGridLayout.compactDuration(7_200) == "2h")
             check("words: lengths of time", CalendarEngine.durationText(59) == "0 min" && CalendarEngine.durationText(3_600) == "1 h" && CalendarEngine.durationText(5_520) == "1 h 32 min")
 
             print(failures == 0 ? "CalendarChecks: all passed" : "CalendarChecks: \(failures) failed")

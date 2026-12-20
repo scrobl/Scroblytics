@@ -12,6 +12,10 @@ import SwiftUI
 enum LayoutSnapshots {
     @MainActor
     static func runHeadlessIfRequested(container: ModelContainer) {
+        if let folder = ProcessInfo.processInfo.environment["SCROBLYTICS_LAYOUT_SNAPSHOT_CALENDAR"] {
+            snapshotCalendar(into: folder, container: container)
+            return
+        }
         if let folder = ProcessInfo.processInfo.environment["SCROBLYTICS_LAYOUT_SNAPSHOT_SEARCH"] {
             snapshotSearch(into: folder, container: container)
             return
@@ -284,6 +288,61 @@ enum LayoutSnapshots {
     /// `SCROBLYTICS_LAYOUT_SNAPSHOT_PLAYLIST=<folder>`: the playlist dialog with and without the keep-updated switch, and the result sheet for an
     /// automatic playlist with some tracks not found, light and dark.
     /// Search with made-up plays: every kind with "Show all" links, one kind, a type-limited picker, and a narrow window.
+    /// Timeline's calendar at three widths, light and dark. On an empty scratch store it first adds made-up plays (two months, busier on
+    /// weekends, one album played whole); on a store copy it shows the real library. `SCROBLYTICS_SNAPSHOT_CALENDAR_MONTH=YYYY-MM` picks
+    /// the month (default: the latest with plays).
+    private static func snapshotCalendar(into folder: String, container: ModelContainer) {
+        Task { @MainActor in
+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            let context = ModelContext(container)
+            let calendar = AppCalendars.listening
+            if ((try? context.fetchCount(FetchDescriptor<Scrobble>())) ?? 0) == 0 {
+                let start = calendar.date(byAdding: .month, value: -1, to: CalendarGridLayout.monthStart(Date(), calendar: calendar))!
+                var day = start
+                var n = 0
+                while day < calendar.startOfDay(for: Date()) {
+                    let weekend = calendar.isDateInWeekend(day)
+                    for i in 0..<(n % 5 == 3 ? 0 : (weekend ? 30 : 6 + n % 9)) {
+                        let artist = ["Artist A", "Artist B", "Artist C with a Long Name"][(n + i / 8) % 3]
+                        context.insert(Scrobble(artistName: artist, albumName: "Album \(artist.suffix(1))", trackName: "Song \(i % 10)", imageURL: nil,
+                                                playedAt: calendar.date(bySettingHour: 18, minute: 0, second: 0, of: day)!.addingTimeInterval(Double(i) * 200), lastConfirmedAt: start))
+                    }
+                    n += 1
+                    day = calendar.date(byAdding: .day, value: 1, to: day)!
+                }
+                try? context.save()
+                await ScrobbleHistoryCache.shared.invalidate()
+            }
+            let model = TimelineCalendarModel()
+            if let wanted = ProcessInfo.processInfo.environment["SCROBLYTICS_SNAPSHOT_CALENDAR_MONTH"], wanted.count == 7,
+               let year = Int(wanted.prefix(4)), let month = Int(wanted.suffix(2)) {
+                model.displayedMonth = calendar.date(from: DateComponents(year: year, month: month, day: 1))
+            }
+            await model.reload(container: container, context: context, metric: .scrobbles)
+            if let busiest = model.month?.days.max(by: { $0.plays < $1.plays }) { model.selectedDay = busiest.dayStart }
+            for scheme in ["dark", "light"] {
+                for width in [1100, 760, 480] as [CGFloat] {
+                    let view = ScrollView { TimelineCalendarSection(model: model, metric: .scrobbles, width: width - 48).padding(24) }
+                        .frame(width: width, height: width < 600 ? 760 : 900)
+                        .background(Color(nsColor: .windowBackgroundColor))
+                        .environment(\.colorScheme, scheme == "dark" ? .dark : .light)
+                        .modelContainer(container)
+                    let host = NSHostingView(rootView: view)
+                    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: width < 600 ? 760 : 900), styleMask: [.titled], backing: .buffered, defer: false)
+                    window.appearance = NSAppearance(named: scheme == "dark" ? .darkAqua : .aqua)
+                    window.contentView = host
+                    for _ in 0..<15 { try? await Task.sleep(for: .milliseconds(150)); host.layoutSubtreeIfNeeded() }
+                    if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                        host.cacheDisplay(in: host.bounds, to: rep)
+                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "calendar-\(Int(width))-\(scheme).png"))
+                    }
+                }
+            }
+            print("CALENDAR snapshots written")
+            exit(0)
+        }
+    }
+
     private static func snapshotSearch(into folder: String, container: ModelContainer) {
         Task { @MainActor in
             try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)

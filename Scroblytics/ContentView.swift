@@ -802,6 +802,35 @@ struct ContentView: View {
             Tour.log("TOUR done after 1 round(s)")
             exit(0)
         }
+        // SCROBLYTICS_TEST_TOUR_ONLY=libraryReturn: leaves and returns to the Library with 3, 2, 1 and 0 pages open, six times each,
+        // and logs the worst main-thread delay of each return, to tell which page makes coming back slow.
+        if ProcessInfo.processInfo.environment["SCROBLYTICS_TEST_TOUR_ONLY"] == "libraryReturn" {
+            Tour.log("TOUR plays \(history.count), Library returns only")
+            for depth in [3, 2, 1, 0] {
+                monitor.phase = "build stack \(depth)"
+                selectedTab = .library
+                libraryNavigation.path = NavigationPath(); await pause(2)
+                if depth >= 1 { libraryNavigation.goToArtist(ArtistIdentity(name: top.artist)); await pause(5) }
+                if depth >= 2 { libraryNavigation.goToAlbum(AlbumIdentity(artist: top.artist, name: top.album)); await pause(6) }
+                if depth >= 3 { libraryNavigation.goToTrack(TrackIdentity(artist: top.artist, name: top.track, album: top.album)); await pause(5) }
+                for visit in 1...6 {
+                    monitor.phase = "leave \(depth) (\(visit))"
+                    selectedTab = .overview; await pause(4)
+                    monitor.phase = "return \(depth) (\(visit))"
+                    Tour.log("TOUR return depth \(depth) visit \(visit)")
+                    selectedTab = .library; await pause(5)
+                }
+            }
+            monitor.stop()
+            let only = monitor.snapshot
+            for depth in [3, 2, 1, 0] {
+                let returns = (1...6).map { only.worst["return \(depth) (\($0))"] ?? 0 }
+                let leaves = (1...6).map { only.worst["leave \(depth) (\($0))"] ?? 0 }
+                Tour.log("TOUR depth \(depth) return ms: \(returns.map { String(format: "%.0f", $0) }.joined(separator: " ")); leave ms: \(leaves.map { String(format: "%.0f", $0) }.joined(separator: " "))")
+            }
+            Tour.log("TOUR done after 1 round(s)")
+            exit(0)
+        }
         Tour.log("TOUR plays \(history.count), opening the busiest album's artist, album and track")
         let deadline = Date().addingTimeInterval(minutes * 60)
         var round = 0

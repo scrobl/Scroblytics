@@ -8,6 +8,8 @@ import AppKit
 /// returns to those. Then it logs a summary and quits. A crash shows as a log that never says "TOUR done".
 /// With `SCROBLYTICS_TEST_TOUR_ONLY=windowSize` it instead visits each screen once, without and then with the notices under the toolbar,
 /// and logs the smallest size the window allows on each.
+/// With `SCROBLYTICS_TEST_TOUR_ONLY=libraryReturn` it only leaves and returns to the Library with 3, 2, 1 and 0 pages open, six times
+/// each, and logs the worst main-thread delay of every return.
 enum Tour {
     static var minutes: Double? {
         ProcessInfo.processInfo.environment["SCROBLYTICS_TEST_TOUR"].flatMap(Double.init)

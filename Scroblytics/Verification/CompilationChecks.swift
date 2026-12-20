@@ -42,6 +42,7 @@ enum CompilationChecks {
             playCounts(check)
             rankTies(check)
             profileCard(check)
+            lovedStatus(check)
             indexCache(check)
             await similarSeeds(check)
             do { try await releaseYearAudit(check) } catch { check("the Release Year Audit lists a compilation once", false, "\(error)") }
@@ -168,6 +169,69 @@ enum CompilationChecks {
         let restored = Compilations.current.choices
         check("a restore replaces the choices, one per album, skipping unreadable ones",
               restored == [Compilations.key(album: "Album Three"): .always], "\(restored)")
+    }
+
+    /// Loved status on a compilation: Query's "Album loved ratio" and the album page's hearts count the same songs, each song is looked
+    /// up under the artist who played it (never "Various Artists"), a tracks query shows each song's own heart, and the compilation row
+    /// has no "Artist loved ratio" (it isn't one artist's). Made-up plays; checked by hand on a real library before it was made permanent.
+    private static func lovedStatus(_ check: (String, Bool, String) -> Void) {
+        let va = TextNormalization.variousArtistsLabel
+        let asOf = Date(timeIntervalSince1970: 1_700_100_000)
+        var plays: [ScrobbleSnapshot] = []
+        func play(_ artist: String, _ track: String, _ times: Int = 1) {
+            for _ in 0..<times {
+                plays.append(ScrobbleSnapshot(artistName: artist, albumName: "Mixtape", trackName: track, imageURL: nil, playedAt: asOf.addingTimeInterval(-Double(1_000 - plays.count) * 600)))
+            }
+        }
+        play("Artist A", "Song 1", 3)                 // loved as played
+        play("Artist B", "Song 2 (Remastered)", 2)    // loved under the spelling it was played as; the tracklist says "Song 2"
+        play("Artist C", "Song 3")                    // not loved
+        let tracklist = ["Song 1", "Song 2", "Song 3", "Song 4", "Song 5"]
+        // "Song 4" is loved by an artist who never played it on this album: a tracklist has titles only, so nothing can match it.
+        let lovedPairs = [("Artist A", "Song 1"), ("Artist B", "Song 2 (Remastered)"), ("Artist D", "Song 4")]
+        let lovedKeys = Set(lovedPairs.map { TextNormalization.lovedKey(artist: $0.0, track: $0.1) })
+
+        var turnover = AlbumTurnoverEngine.Snapshot()
+        turnover.tracklists[AlbumTurnoverEngine.tracklistCacheKey(artist: va, album: "Mixtape")] = .found(AlbumTracklist(album: "Mixtape", artist: va, tracks: tracklist))
+        var snaps = QuerySnapshots(turnoverGroups: TurnoverGroupCache())
+        snaps.turnover = turnover
+        snaps.lovedKeys = lovedKeys
+        func evaluate(_ target: QueryTarget, _ field: String) -> [String: QueryCell] {
+            var spec = QuerySpec(target: target)
+            spec.columns = [QueryFieldRef(field)]
+            guard let validated = try? spec.validate(against: .standard) else { return [:] }
+            let result = QueryEngine.evaluate(validated, run: QueryRun(target: target, asOf: asOf, scrobbles: plays, allTimeScrobbles: plays, snapshots: snaps))
+            var cells: [String: QueryCell] = [:]
+            for row in result.rows { cells["\(row.entity.artist)|\(row.entity.name)"] = result.columns.first.flatMap { row.cells[$0.cacheKey] } ?? .missing }
+            return cells
+        }
+
+        // Query's ratio for the compilation row.
+        let ratio = evaluate(.album, "albumLovedRatio")["\(va)|Mixtape"]
+        var queryLoved = -1
+        if case .value(.number(let value))? = ratio { queryLoved = Int((value * Double(tracklist.count)).rounded()) }
+
+        // The album page: its rows, each heart under the name the row opens as, with plays in the period and with none.
+        let names = AlbumTrackRows.playedNames(from: plays, artist: va, album: "Mixtape")
+        let listed = tracklist.map { AlbumTrackRows.ListedTrack(title: $0, heardThisCycle: nil) }
+        let entries = TopChartsEngine.fetchRankings(scrobbles: plays, entity: .track, range: DateRange(from: .distantPast, to: asOf.addingTimeInterval(86_400)), limit: Int.max, includePeak: false)
+        func pageHearts(_ entries: [TopChartEntry]) -> [String] {
+            AlbumTrackRows.merge(tracklist: listed, entries: entries).filter { $0.kind == .listed }.compactMap { row in
+                let who = AlbumTrackRows.identity(for: row, albumArtist: va, playedNames: names)
+                return lovedKeys.contains(TextNormalization.lovedKey(artist: who.artist, track: who.name)) ? row.title : nil
+            }
+        }
+        let quiet = pageHearts([]), busy = pageHearts(entries)
+        check("loved on a compilation: the page shows each played song's heart under its own artist", quiet == ["Song 1", "Song 2"], "\(quiet)")
+        check("…and the same with this period's plays on the rows", busy == quiet, "\(busy)")
+        check("…never under Various Artists", !quiet.isEmpty && Set(names.values.map(\.artist)).isDisjoint(with: [va]), "\(names)")
+        check("Query's Album loved ratio counts the same songs as the page's hearts", queryLoved == quiet.count, "ratio \(String(describing: ratio)), page \(quiet)")
+        check("a song loved by an artist who never played it on the album counts on neither", !quiet.contains("Song 4") && queryLoved == 2, "")
+
+        let tracks = evaluate(.track, "loved")
+        let shown = tracks.filter { $0.value == .value(.bool(true)) }.keys.sorted()
+        check("a tracks query shows each compilation song's own heart", shown == ["Artist A|Song 1", "Artist B|Song 2 (Remastered)"], "\(shown)")
+        check("a compilation row has no Artist loved ratio", evaluate(.album, "artistLovedRatio")["\(va)|Mixtape"] == .missing, "")
     }
 
     /// Album turnover counts a compilation as one album under "Various Artists".

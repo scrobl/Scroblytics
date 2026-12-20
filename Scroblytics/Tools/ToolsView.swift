@@ -302,7 +302,7 @@ struct ToolsView: View {
         case .goals:
             GoalsView(modelContainer: modelContainer, navigation: navigation)
         case .autoPlaylists:
-            AutoPlaylistsView(modelContainer: modelContainer, navigation: navigation)
+            AutoPlaylistsView(modelContainer: modelContainer, navigation: navigation, openQuery: openQuery)
         case .query:
             QueryView(modelContainer: modelContainer, settings: settings, isActive: true, askRequest: $askRequest, navigation: navigation)
         }

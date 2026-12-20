@@ -613,6 +613,17 @@ enum AutoPlaylistChecks {
         check("an unknown kind or damaged data is not a recipe", AutoPlaylistRecipe(kind: "other", data: Data()) == nil && AutoPlaylistRecipe(kind: "topCharts", data: Data("x".utf8)) == nil && AutoPlaylistRecipe(kind: "query", data: Data("x".utf8)) == nil)
         let list = AutoPlaylist(name: "L", recipeKind: chart.kind, recipeData: try chart.encodedData(), sourceSummary: "s")
         check("a saved playlist gives its recipe back", AutoPlaylistRecipe(playlist: list) == chart)
+        // View Query: only a playlist that follows a query has one to show, and it is exactly the saved spec.
+        do {
+            var followed = QuerySpec(target: .track)
+            followed.limit = 25
+            let queryRecipe = AutoPlaylistRecipe.query(followed)
+            let queryList = AutoPlaylist(name: "Q", recipeKind: queryRecipe.kind, recipeData: try queryRecipe.encodedData(), sourceSummary: "Query")
+            check("View Query: a query playlist shows the query it follows", AutoPlaylistRowText.querySpec(queryList) == followed)
+            check("View Query: a chart playlist has no query to show", AutoPlaylistRowText.querySpec(list) == nil)
+            let damaged = AutoPlaylist(name: "D", recipeKind: queryRecipe.kind, recipeData: Data("x".utf8), sourceSummary: "Query")
+            check("View Query: a query playlist whose recipe can't be read offers none", AutoPlaylistRowText.querySpec(damaged) == nil)
+        }
 
         // Query rows become tracks in the order the query lists them; a row with no artist is left out
         func row(_ artist: String, _ name: String) -> QueryRow { QueryRow(entity: QueryEntity(id: QueryEntityID(target: .track, artist: artist, name: name)), cells: [:]) }

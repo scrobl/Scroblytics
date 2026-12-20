@@ -320,7 +320,10 @@ enum LayoutSnapshots {
                     ("music-closed", row("Query Results (Oct 31, 2026)", "Query · Loved tracks · played in the last 90 days, a very long description that has to wrap onto a second line somewhere", AutoPlaylistOutcome(status: .musicNotRunning, playlistID: "PID"))),
                     ("missing", row("Last 30 Days", "Top tracks · Last 30 days · by time listened · 50 rows", AutoPlaylistOutcome(status: .playlistMissing, playlistID: "PID"))),
                     ("off", row("Old favourites", "Saved query · Old favourites", AutoPlaylistOutcome(status: .upToDate, playlistID: "PID", trackCount: 40), enabled: false)),
+                    ("query-missing", row("Loved, not lately", "Query · Loved tracks · not played in the last year", AutoPlaylistOutcome(status: .playlistMissing, playlistID: "PID"), kind: "query")),
                 ]
+                // Rows that follow a query also offer View Query.
+                let followsQuery: Set<String> = ["music-closed", "off", "query-missing"]
                 // One row for each kind of source
                 let kindRows = VStack(spacing: 10) {
                     ForEach(Array(AutoPlaylistSourceStyle.allKinds.enumerated()), id: \.offset) { index, kind in
@@ -333,7 +336,7 @@ enum LayoutSnapshots {
                 await render(kindRows, width: 700, scheme: scheme, name: "rows-kinds")
                 for (key, list) in rows {
                     for width in [700, 460] as [CGFloat] {
-                        await render(AutoPlaylistRow(list: list, isRefreshing: false, onRefresh: {}, onShow: {}, onMakeAgain: {}, onStop: {}, onToggle: {}).padding(16), width: width, scheme: scheme, name: "row-\(key)-\(Int(width))")
+                        await render(AutoPlaylistRow(list: list, isRefreshing: false, onRefresh: {}, onShow: {}, onMakeAgain: {}, onStop: {}, onToggle: {}, onViewQuery: followsQuery.contains(key) ? {} : nil).padding(16), width: width, scheme: scheme, name: "row-\(key)-\(Int(width))")
                     }
                 }
             }

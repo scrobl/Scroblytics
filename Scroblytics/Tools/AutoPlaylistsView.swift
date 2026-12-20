@@ -9,6 +9,8 @@ import SwiftUI
 struct AutoPlaylistsView: View {
     let modelContainer: ModelContainer
     let navigation: DetailNavigationCoordinator
+    /// Hands a query playlist's own query to the Query tool (the spec, the crumb's detail, a name for Save As).
+    var openQuery: ((QuerySpec, String, String?) -> Void)?
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \AutoPlaylist.createdAt) private var lists: [AutoPlaylist]
     private let scheduler = AutoPlaylistScheduler.shared
@@ -39,7 +41,12 @@ struct AutoPlaylistsView: View {
                             AutoPlaylistRow(
                                 list: list, isRefreshing: refreshingID == list.id || scheduler.isRefreshing,
                                 onRefresh: { refresh(list) }, onShow: { show(list) }, onMakeAgain: { makeAgain(list) },
-                                onStop: { stopping = list }, onToggle: { try? modelContext.save() }
+                                onStop: { stopping = list }, onToggle: { try? modelContext.save() },
+                                onViewQuery: openQuery.flatMap { open in
+                                    AutoPlaylistRowText.querySpec(list).map { spec in
+                                        { open(spec, "Auto-Updating Playlists · \(list.name)", list.name) }
+                                    }
+                                }
                             )
                         }
                     }
@@ -121,6 +128,8 @@ struct AutoPlaylistRow: View {
     let onMakeAgain: () -> Void
     let onStop: () -> Void
     let onToggle: () -> Void
+    /// Set only for a playlist that follows a query: opens that query in the Query tool.
+    var onViewQuery: (() -> Void)? = nil
     @State private var showsMissing = false
 
     private var status: AutoPlaylistStatus { list.status }
@@ -169,15 +178,10 @@ struct AutoPlaylistRow: View {
                     Text("\(list.lastMissingCount.formatted()) not in your library").font(AppTypography.compactMetadata)
                 }
             }
-            HStack(spacing: 10) {
-                Button("Refresh Now", systemImage: "arrow.clockwise", action: onRefresh).disabled(isRefreshing)
-                if status == .playlistMissing {
-                    Button("Make It Again", systemImage: "plus.circle", action: onMakeAgain).disabled(isRefreshing)
-                } else {
-                    Button("Show in Music", systemImage: "music.note.list", action: onShow).disabled(list.playlistPersistentID.isEmpty)
-                }
-                Spacer()
-                Button("Stop Updating…", role: .destructive, action: onStop)
+            // Full labels when they fit; in a narrow window the buttons become icons (each keeps its name as a tooltip).
+            ViewThatFits(in: .horizontal) {
+                actions(iconsOnly: false)
+                actions(iconsOnly: true)
             }
             .controlSize(.small)
         }
@@ -186,6 +190,31 @@ struct AutoPlaylistRow: View {
         .background(style.color.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(style.color.opacity(0.35), lineWidth: 1) }
         .opacity(list.isEnabled ? 1 : 0.6)
+    }
+
+    private func actions(iconsOnly: Bool) -> some View {
+        HStack(spacing: 10) {
+            if iconsOnly { mainButtons(iconsOnly: true).labelStyle(.iconOnly) } else { mainButtons(iconsOnly: false) }
+            Spacer(minLength: 10)
+            Button("Stop Updating…", role: .destructive, action: onStop).fixedSize()
+        }
+    }
+
+    @ViewBuilder
+    private func mainButtons(iconsOnly: Bool) -> some View {
+        Button("Refresh Now", systemImage: "arrow.clockwise", action: onRefresh).disabled(isRefreshing)
+            .help(iconsOnly ? "Refresh Now" : "")
+        if status == .playlistMissing {
+            Button("Make It Again", systemImage: "plus.circle", action: onMakeAgain).disabled(isRefreshing)
+                .help(iconsOnly ? "Make It Again" : "")
+        } else {
+            Button("Show in Music", systemImage: "music.note.list", action: onShow).disabled(list.playlistPersistentID.isEmpty)
+                .help(iconsOnly ? "Show in Music" : "")
+        }
+        if let onViewQuery {
+            Button("View Query", systemImage: "tablecells", action: onViewQuery)
+                .help((iconsOnly ? "View Query: " : "") + "open the query this playlist follows in the Query tool. Changing it there doesn't change the playlist.")
+        }
     }
 
     private var style: AutoPlaylistSourceStyle { AutoPlaylistSourceStyle.of(kind: list.recipeKind) }
@@ -247,6 +276,12 @@ struct AutoPlaylistSourceStyle {
 
 /// The words on a row, as pure functions so they can be checked.
 enum AutoPlaylistRowText {
+    /// The query a playlist follows, or nil when it follows a chart or a tool (or its saved recipe can't be read).
+    static func querySpec(_ list: AutoPlaylist) -> QuerySpec? {
+        guard case .query(let spec)? = AutoPlaylistRecipe(kind: list.recipeKind, data: list.recipeData) else { return nil }
+        return spec
+    }
+
     static func status(_ list: AutoPlaylist) -> String {
         if !list.isEnabled { return "Switched off. It isn’t refreshed after a sync; Refresh Now still works." }
         return list.lastDetail.isEmpty ? AutoPlaylistWording.detail(status: list.status, trackCount: list.lastTrackCount, added: 0, removed: 0, missing: 0) : list.lastDetail

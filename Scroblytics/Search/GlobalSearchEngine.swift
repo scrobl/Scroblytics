@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 
 enum SearchResultKind: CaseIterable, Sendable {
     case artist, album, track
@@ -53,6 +54,56 @@ enum GlobalSearchEngine {
         let artists: [SearchResult]
         let albums: [SearchResult]
         let tracks: [SearchResult]
+        /// Each title in its search forms, worked out once so typing compares plain strings: without accents (`searchKey`), for a query
+        /// typed without them, and with them (`accentedKey`), for a query that has some.
+        fileprivate let keys: [SearchResultKind: [String]]
+        fileprivate let accentedKeys: [SearchResultKind: [String]]
+
+        init(artists: [SearchResult], albums: [SearchResult], tracks: [SearchResult]) {
+            self.artists = artists
+            self.albums = albums
+            self.tracks = tracks
+            keys = [
+                .artist: artists.map { GlobalSearchEngine.searchKey($0.title) },
+                .album: albums.map { GlobalSearchEngine.searchKey($0.title) },
+                .track: tracks.map { GlobalSearchEngine.searchKey($0.title) },
+            ]
+            accentedKeys = [
+                .artist: artists.map { GlobalSearchEngine.accentedKey($0.title) },
+                .album: albums.map { GlobalSearchEngine.accentedKey($0.title) },
+                .track: tracks.map { GlobalSearchEngine.accentedKey($0.title) },
+            ]
+        }
+
+        func values(_ kind: SearchResultKind) -> [SearchResult] {
+            switch kind {
+            case .artist: artists
+            case .album: albums
+            case .track: tracks
+            }
+        }
+    }
+
+    /// What a search found: the rows to show, and how many of each kind matched in all (more than are shown when a kind is cut short).
+    struct Outcome: Sendable {
+        var results: [SearchResult]
+        var totals: [SearchResultKind: Int]
+    }
+
+    /// How many rows of each kind are shown: a few of each when searching every kind, many when searching one.
+    nonisolated static let rowsPerKindMixed = 6
+    nonisolated static let rowsForOneKind = 200
+
+    /// A title as search compares it: capitalization, accents and character width ignored ("besame" finds "Bésame").
+    nonisolated static func searchKey(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+    }
+
+    /// The same with accents kept, for a query typed with accents: "é" finds "Déjà Vu" but not every plain "e".
+    nonisolated static func accentedKey(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
     }
 
     private struct Group: Sendable {
@@ -151,31 +202,106 @@ enum GlobalSearchEngine {
     nonisolated static func filter(
         candidates: Candidates,
         query: String,
-        limitPerKind: Int = 6
+        limitPerKind: Int = rowsPerKindMixed
     ) -> [SearchResult] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
+        search(candidates: candidates, query: query, kinds: nil, limitPerKind: limitPerKind).results
+    }
 
-        func matches(in values: [SearchResult]) -> [SearchResult] {
-            values
-                .filter { $0.title.localizedCaseInsensitiveContains(trimmed) }
-                .sorted { lhs, rhs in
-                    let lhsExact = lhs.title.compare(trimmed, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
-                    let rhsExact = rhs.title.compare(trimmed, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
-                    if lhsExact != rhsExact { return lhsExact }
-                    if lhs.playCount != rhs.playCount { return lhs.playCount > rhs.playCount }
-                    return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
-                }
-                .prefix(limitPerKind)
-                .map { $0 }
+    /// Searches the given kinds (nil = all three), artists then albums then tracks. Within a kind, exact matches come first (capitalization
+    /// and accents ignored), then higher all-time plays, then the title. `totals` counts every match, also those past the limit.
+    nonisolated static func search(
+        candidates: Candidates,
+        query: String,
+        kinds: Set<SearchResultKind>?,
+        limitPerKind: Int
+    ) -> Outcome {
+        // Accents count only when the query has some: typed without them, it finds titles with or without.
+        let plainNeedle = searchKey(query)
+        let accentedNeedle = accentedKey(query)
+        let usesAccents = plainNeedle != accentedNeedle
+        let needle = usesAccents ? accentedNeedle : plainNeedle
+        guard !needle.isEmpty else { return Outcome(results: [], totals: [:]) }
+        var outcome = Outcome(results: [], totals: [:])
+        for kind in SearchResultKind.allCases where kinds?.contains(kind) ?? true {
+            let values = candidates.values(kind)
+            let keys = (usesAccents ? candidates.accentedKeys[kind] : candidates.keys[kind]) ?? []
+            var found: [(result: SearchResult, exact: Bool)] = []
+            for (index, key) in keys.enumerated() where key.contains(needle) {
+                found.append((values[index], key == needle))
+            }
+            outcome.totals[kind] = found.count
+            found.sort { lhs, rhs in
+                if lhs.exact != rhs.exact { return lhs.exact }
+                if lhs.result.playCount != rhs.result.playCount { return lhs.result.playCount > rhs.result.playCount }
+                return lhs.result.title.localizedStandardCompare(rhs.result.title) == .orderedAscending
+            }
+            outcome.results += found.prefix(limitPerKind).map(\.result)
         }
-
-        return matches(in: candidates.artists)
-            + matches(in: candidates.albums)
-            + matches(in: candidates.tracks)
+        return outcome
     }
 
     private nonisolated static func normalized(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+}
+
+/// The search list, kept between searches: built once from the canonical history and the artwork index, and built again only when
+/// either has changed (new plays, a name correction, a picture). Search shows the kept copy at once and swaps in a fresh one if needed.
+actor GlobalSearchIndex {
+    static let shared = GlobalSearchIndex()
+
+    private struct Key: Equatable {
+        var count: Int
+        var first: Date?
+        var last: Date?
+        var nameBook: Int
+        var images: Int
+    }
+
+    private var key: Key?
+    private var candidates: GlobalSearchEngine.Candidates?
+    private var building: Task<GlobalSearchEngine.Candidates, Never>?
+
+    /// The last list made, without waiting (nil before the first).
+    var latest: GlobalSearchEngine.Candidates? { candidates }
+
+    /// The list for the history as it is now. Concurrent callers share one build.
+    func current(container: ModelContainer) async -> GlobalSearchEngine.Candidates {
+        if let building { return await building.value }
+        let task = Task.detached(priority: .userInitiated) { () -> (Key, [ScrobbleSnapshot], [String: String]) in
+            let plays = (try? await ScrobbleHistoryCache.shared.canonicalSnapshots(container: container)) ?? []
+            let lookup = (try? ImageResolutionEngine.imageLookup(context: ModelContext(container))) ?? [:]
+            let key = Key(
+                count: plays.count, first: plays.first?.playedAt, last: plays.last?.playedAt,
+                nameBook: NameCorrections.current.version, images: lookup.hashValue
+            )
+            return (key, plays, lookup)
+        }
+        let builder = Task<GlobalSearchEngine.Candidates, Never> {
+            let (newKey, plays, lookup) = await task.value
+            if let candidates = await self.candidates, await self.key == newKey { return candidates }
+            let made = await Task.detached(priority: .userInitiated) {
+                GlobalSearchEngine.makeCandidates(scrobbles: plays, imageLookup: lookup)
+            }.value
+            await self.store(made, key: newKey)
+            return made
+        }
+        building = builder
+        let result = await builder.value
+        building = nil
+        return result
+    }
+
+    private func store(_ made: GlobalSearchEngine.Candidates, key newKey: Key) {
+        candidates = made
+        key = newKey
+    }
+
+    /// Builds the list in the background a little after launch, so the first search opens quickly.
+    nonisolated static func prewarm(container: ModelContainer, after delay: Duration = .seconds(20)) {
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(for: delay)
+            _ = await shared.current(container: container)
+        }
     }
 }

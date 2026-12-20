@@ -9,16 +9,46 @@ struct GlobalSearchOverlay: View {
     @Binding var isPresented: Bool
     let onSelect: (SearchResult) -> Void
     var allowedKinds: Set<SearchResultKind>? = nil
+    #if DEBUG
+    /// For offscreen layout pictures only: what the overlay opens with.
+    var debugStart: (query: String, scope: SearchResultKind?)? = nil
+    #endif
 
     @State private var query = ""
     @State private var candidates: GlobalSearchEngine.Candidates?
     @State private var results: [SearchResult] = []
+    @State private var totals: [SearchResultKind: Int] = [:]
+    /// The one kind being searched, or nil for every kind the overlay allows.
+    @State private var scope: SearchResultKind?
     @State private var selectedIndex = 0
     @FocusState private var isFieldFocused: Bool
     @State private var keyMonitor: Any?
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The kinds this overlay can show, in display order.
+    private var availableKinds: [SearchResultKind] {
+        SearchResultKind.allCases.filter { allowedKinds?.contains($0) ?? true }
+    }
+
+    /// Whether the All / Artists / Albums / Tracks buttons are offered (only when more than one kind can be shown).
+    private var offersScopes: Bool { availableKinds.count > 1 }
+
+    /// The kinds searched right now.
+    private var searchedKinds: [SearchResultKind] {
+        if let scope { return [scope] }
+        return availableKinds
+    }
+
+    private var placeholder: String {
+        switch searchedKinds {
+        case [.artist]: "Search artists…"
+        case [.album]: "Search albums…"
+        case [.track]: "Search tracks…"
+        default: "Search artists, albums, tracks…"
+        }
     }
 
     var body: some View {
@@ -30,6 +60,7 @@ struct GlobalSearchOverlay: View {
 
                 VStack(alignment: .leading, spacing: 0) {
                     searchField
+                    if offersScopes { scopeBar }
                     Divider()
                     searchContent
                 }
@@ -45,13 +76,26 @@ struct GlobalSearchOverlay: View {
         }
         .task { await loadCandidates() }
         .onChange(of: query) { _, _ in updateResults() }
+        .onChange(of: scope) { _, _ in updateResults() }
         .onAppear {
+            // The field takes the keyboard at once; what is typed while the library loads is kept and searched when it arrives.
+            isFieldFocused = true
+            #if DEBUG
+            if let debugStart { query = debugStart.query; scope = debugStart.scope }
+            #endif
+            Task { @MainActor in
+                await Task.yield()
+                isFieldFocused = true
+            }
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 switch event.keyCode {
                 case 125: moveSelection(1); return nil
                 case 126: moveSelection(-1); return nil
                 case 36: commitSelection(); return nil
                 case 53: isPresented = false; return nil
+                case 48 where offersScopes:
+                    moveScope(event.modifierFlags.contains(.shift) ? -1 : 1)
+                    return nil
                 default: return event
                 }
             }
@@ -67,7 +111,7 @@ struct GlobalSearchOverlay: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(.secondary)
-            TextField(allowedKinds == [.track] ? "Search tracks…" : "Search artists, albums, tracks…", text: $query)
+            TextField(placeholder, text: $query)
                 .textFieldStyle(.plain)
                 .font(.title3)
                 .focused($isFieldFocused)
@@ -83,6 +127,50 @@ struct GlobalSearchOverlay: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 52)
+    }
+
+    /// All / Artists / Albums / Tracks, with how many of each match once something is typed. Tab and Shift-Tab move between them.
+    private var scopeBar: some View {
+        HStack(spacing: 6) {
+            scopeButton(nil, label: "All", count: trimmedQuery.isEmpty || candidates == nil ? nil : availableKinds.reduce(0) { $0 + (totals[$1] ?? 0) })
+            ForEach(availableKinds, id: \.self) { kind in
+                scopeButton(kind, label: kind.pluralLabel, count: trimmedQuery.isEmpty || candidates == nil ? nil : totals[kind] ?? 0)
+            }
+            Spacer(minLength: 8)
+            Text("Tab to switch")
+                .font(AppTypography.compactMetadata)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .layoutPriority(-1)
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+    }
+
+    private func scopeButton(_ kind: SearchResultKind?, label: String, count: Int?) -> some View {
+        let selected = scope == kind
+        return Button {
+            scope = kind
+        } label: {
+            HStack(spacing: 4) {
+                Text(label)
+                if let count {
+                    Text(count.formatted())
+                        .monospacedDigit()
+                        .foregroundStyle(selected ? Color.primary.opacity(0.75) : Color.secondary)
+                }
+            }
+            .font(AppTypography.compactMetadata.weight(selected ? .semibold : .regular))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(selected ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.06), in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(kind.map { "Search only \($0.pluralLabel.lowercased())" } ?? "Search artists, albums and tracks together")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder
@@ -108,12 +196,27 @@ struct GlobalSearchOverlay: View {
                                 if hasVisibleSection(before: kindIndex) {
                                     Divider().padding(.vertical, 4)
                                 }
-                                Text(kind.pluralLabel)
-                                    .font(AppTypography.tableHeading.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                    .padding(.horizontal, 16)
-                                    .padding(.top, 8)
-                                    .padding(.bottom, 4)
+                                HStack(alignment: .firstTextBaseline) {
+                                    Text(kind.pluralLabel)
+                                        .font(AppTypography.tableHeading.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Spacer(minLength: 8)
+                                    if let total = totals[kind], total > sectionResults.count {
+                                        if scope == nil, offersScopes {
+                                            Button("Show all \(total.formatted())") { scope = kind }
+                                                .buttonStyle(.link)
+                                                .font(AppTypography.compactMetadata)
+                                                .help("Search only \(kind.pluralLabel.lowercased())")
+                                        } else {
+                                            Text("Top \(sectionResults.count.formatted()) of \(total.formatted())")
+                                                .font(AppTypography.compactMetadata)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.top, 8)
+                                .padding(.bottom, 4)
                                 ForEach(sectionResults) { result in
                                     let index = results.firstIndex(of: result) ?? 0
                                     Button {
@@ -145,32 +248,40 @@ struct GlobalSearchOverlay: View {
         }
     }
 
+    /// Shows the list kept from the last search at once, then the current one (the same list unless plays, names or pictures changed).
     private func loadCandidates() async {
         let container = modelContext.container
-        let imageLookup = (try? ImageResolutionEngine.imageLookup(context: modelContext)) ?? [:]
-        let snapshots = try? await offMain {
-            try await ScrobbleHistoryCache.shared.snapshots(container: container)
+        if let kept = await GlobalSearchIndex.shared.latest {
+            candidates = kept
+            updateResults()
         }
-        if let snapshots {
-            candidates = await Task.detached(priority: .userInitiated) {
-                GlobalSearchEngine.makeCandidates(
-                    scrobbles: QueryIdentity.canonicalizingArtists(snapshots),
-                    imageLookup: imageLookup
-                )
-            }.value
-        } else {
-            candidates = GlobalSearchEngine.Candidates(artists: [], albums: [], tracks: [])
-        }
-        updateResults()
-        await Task.yield()
-        isFieldFocused = true
+        let fresh = await GlobalSearchIndex.shared.current(container: container)
+        candidates = fresh
+        updateResults(keepingSelection: true)
     }
 
-    private func updateResults() {
+    private func updateResults(keepingSelection: Bool = false) {
         guard let candidates else { return }
-        let matches = GlobalSearchEngine.filter(candidates: candidates, query: query)
-        results = matches.filter { allowedKinds?.contains($0.kind) ?? true }
-        selectedIndex = 0
+        let kinds = searchedKinds
+        let outcome = GlobalSearchEngine.search(
+            candidates: candidates, query: query, kinds: Set(kinds),
+            limitPerKind: kinds.count == 1 ? GlobalSearchEngine.rowsForOneKind : GlobalSearchEngine.rowsPerKindMixed
+        )
+        let previous = results.indices.contains(selectedIndex) ? results[selectedIndex].id : nil
+        results = outcome.results
+        totals = outcome.totals
+        if keepingSelection, let previous, let index = results.firstIndex(where: { $0.id == previous }) {
+            selectedIndex = index
+        } else {
+            selectedIndex = 0
+        }
+    }
+
+    /// Tab / Shift-Tab: All, then each kind, round and round.
+    private func moveScope(_ delta: Int) {
+        let order: [SearchResultKind?] = [nil] + availableKinds.map(Optional.some)
+        let current = order.firstIndex(of: scope) ?? 0
+        scope = order[(current + delta + order.count) % order.count]
     }
 
     private func moveSelection(_ delta: Int) {

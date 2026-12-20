@@ -267,6 +267,7 @@ struct ScroblyticsApp: App {
         BPMChecks.runSeedDumpIfRequested(container: modelContainer)
         HelpClaimChecks.runStoreCheckIfRequested(container: modelContainer)
         ConsistencyChecks.runHeadlessIfRequested(container: modelContainer)
+        SearchChecks.runHeadlessIfRequested(container: modelContainer)
         WeatherPerfChecks.runHeadlessIfRequested(container: modelContainer)
         OfflineChecks.runHeadlessIfRequested(container: modelContainer)
         TimelineDebugDump.runHeadlessIfRequested(container: modelContainer)
@@ -292,6 +293,8 @@ struct ScroblyticsApp: App {
         // The small activity log behind Help › Report a Problem. It stays on this Mac.
         Task { @MainActor in ActivityEvents.start() }
         Task { @MainActor in ScrobbleHistoryCache.observeHistoryChanges() }
+        // Search keeps its list between searches; making it shortly after launch lets the first search open without waiting.
+        GlobalSearchIndex.prewarm(container: Self.opened.container)
         let weatherContainer = Self.opened.container
         Task { @MainActor in WeatherStatus.shared.start(container: weatherContainer) }
     }

@@ -12,6 +12,10 @@ import SwiftUI
 enum LayoutSnapshots {
     @MainActor
     static func runHeadlessIfRequested(container: ModelContainer) {
+        if let folder = ProcessInfo.processInfo.environment["SCROBLYTICS_LAYOUT_SNAPSHOT_SEARCH"] {
+            snapshotSearch(into: folder, container: container)
+            return
+        }
         if let folder = ProcessInfo.processInfo.environment["SCROBLYTICS_LAYOUT_SNAPSHOT_CUSTOMICONS"] {
             snapshotCustomIcons(into: folder)
             return
@@ -279,6 +283,51 @@ enum LayoutSnapshots {
     @MainActor
     /// `SCROBLYTICS_LAYOUT_SNAPSHOT_PLAYLIST=<folder>`: the playlist dialog with and without the keep-updated switch, and the result sheet for an
     /// automatic playlist with some tracks not found, light and dark.
+    /// Search with made-up plays: every kind with "Show all" links, one kind, a type-limited picker, and a narrow window.
+    private static func snapshotSearch(into folder: String, container: ModelContainer) {
+        Task { @MainActor in
+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            let context = ModelContext(container)
+            let start = Date(timeIntervalSince1970: 1_700_000_000)
+            var n = 0
+            func play(_ artist: String, _ album: String, _ track: String, _ times: Int) {
+                for _ in 0..<times {
+                    n += 1
+                    context.insert(Scrobble(artistName: artist, albumName: album, trackName: track, imageURL: nil, playedAt: start.addingTimeInterval(Double(n) * 600), lastConfirmedAt: start))
+                }
+            }
+            for i in 1...24 { play(i % 3 == 0 ? "Artist B" : "Artist A", "Album \(i % 4 + 1)", "Night Song \(i)", 25 - i) }
+            play("Night Artist", "Night Album", "Morning", 4)
+            play("Artist C", "Nights Out", "Day", 2)
+            try? context.save()
+            await ScrobbleHistoryCache.shared.invalidate()
+            @MainActor func render(_ view: some View, width: CGFloat, height: CGFloat, scheme: String, name: String) async {
+                let host = NSHostingView(rootView: view
+                    .environment(LovedTracksStore()).environment(FlaggedTracksStore()).environment(LibraryGapBadgeStore())
+                    .environment(PopularityStore()).environment(CustomIconStore()).environment(ArtistMapRouter())
+                    .modelContainer(container)
+                    .frame(width: width, height: height).environment(\.colorScheme, scheme == "dark" ? .dark : .light))
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled], backing: .buffered, defer: false)
+                window.appearance = NSAppearance(named: scheme == "dark" ? .darkAqua : .aqua)
+                window.contentView = host
+                for _ in 0..<12 { try? await Task.sleep(for: .milliseconds(150)); host.layoutSubtreeIfNeeded() }
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "\(name)-\(scheme).png"))
+                }
+            }
+            for scheme in ["dark", "light"] {
+                await render(GlobalSearchOverlay(isPresented: .constant(true), onSelect: { _ in }, debugStart: ("night", nil)), width: 760, height: 720, scheme: scheme, name: "all")
+                await render(GlobalSearchOverlay(isPresented: .constant(true), onSelect: { _ in }, debugStart: ("night", .track)), width: 760, height: 720, scheme: scheme, name: "tracks")
+                await render(GlobalSearchOverlay(isPresented: .constant(true), onSelect: { _ in }, debugStart: ("", nil)), width: 760, height: 300, scheme: scheme, name: "empty")
+                await render(GlobalSearchOverlay(isPresented: .constant(true), onSelect: { _ in }, allowedKinds: [.track], debugStart: ("night", nil)), width: 760, height: 720, scheme: scheme, name: "tracks-only-picker")
+                await render(GlobalSearchOverlay(isPresented: .constant(true), onSelect: { _ in }, debugStart: ("night", nil)), width: 420, height: 600, scheme: scheme, name: "narrow")
+            }
+            print("SEARCH snapshots written")
+            exit(0)
+        }
+    }
+
     private static func snapshotPlaylistDialog(into folder: String) {
         Task { @MainActor in
             try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)

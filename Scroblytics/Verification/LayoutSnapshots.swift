@@ -319,16 +319,21 @@ enum LayoutSnapshots {
                 model.displayedMonth = calendar.date(from: DateComponents(year: year, month: month, day: 1))
             }
             await model.reload(container: container, context: context, metric: .scrobbles)
-            if let busiest = model.month?.days.max(by: { $0.plays < $1.plays }) { model.selectedDay = busiest.dayStart }
+            if let marked = model.month?.days.max(by: { ($0.highlights.count, $0.plays) < ($1.highlights.count, $1.plays) }) { model.selectedDay = marked.dayStart }
             for scheme in ["dark", "light"] {
-                for width in [1100, 760, 480] as [CGFloat] {
-                    let view = ScrollView { TimelineCalendarSection(model: model, metric: .scrobbles, width: width - 48).padding(24) }
-                        .frame(width: width, height: width < 600 ? 760 : 900)
+                for width in [1400, 900, 520] as [CGFloat] {
+                    let height: CGFloat = width < 600 ? 1500 : (width < 1000 ? 1350 : 900)
+                    let view = NavigationStack {
+                        ScrollView { TimelineCalendarSection(model: model, metric: .scrobbles, width: width - 48, openQuery: { _, _ in }).padding(24) }
+                    }
+                        .environment(LovedTracksStore()).environment(FlaggedTracksStore()).environment(LibraryGapBadgeStore())
+                        .environment(PopularityStore()).environment(CustomIconStore()).environment(ArtistMapRouter())
+                        .frame(width: width, height: height)
                         .background(Color(nsColor: .windowBackgroundColor))
                         .environment(\.colorScheme, scheme == "dark" ? .dark : .light)
                         .modelContainer(container)
                     let host = NSHostingView(rootView: view)
-                    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: width < 600 ? 760 : 900), styleMask: [.titled], backing: .buffered, defer: false)
+                    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled], backing: .buffered, defer: false)
                     window.appearance = NSAppearance(named: scheme == "dark" ? .darkAqua : .aqua)
                     window.contentView = host
                     for _ in 0..<15 { try? await Task.sleep(for: .milliseconds(150)); host.layoutSubtreeIfNeeded() }

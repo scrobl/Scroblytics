@@ -196,7 +196,13 @@ struct ContentView: View {
             MilestonesView(modelContainer: modelContainer, settings: chartDateSettings, isActive: selectedTab == .milestones, navigation: milestonesNavigation)
                 .tabItem { Label("Milestones", systemImage: "trophy.fill") }
                 .tag(Tab.milestones)
-            TimelineView(modelContainer: modelContainer, settings: chartDateSettings, isActive: selectedTab == .timeline, navigation: timelineNavigation)
+            TimelineView(
+                modelContainer: modelContainer, settings: chartDateSettings, isActive: selectedTab == .timeline, navigation: timelineNavigation,
+                openQuery: { spec, detail in
+                    selectedTab = .tools
+                    askQueryRequest = QueryHandoff.request(spec: spec, source: "Timeline", detail: detail, action: .run, onReturn: { selectedTab = .timeline })
+                }
+            )
                 .tabItem { Label("Timeline", systemImage: "calendar") }
                 .tag(Tab.timeline)
             ToolsView(

@@ -58,6 +58,8 @@ struct TimelineView: View {
     @Environment(\.modelContext) private var modelContext
     /// Owned by `ContentView`, so picking the tab can return it to its landing page.
     let navigation: DetailNavigationCoordinator
+    /// Opens a spec in Query (the calendar's "Open in Query" for a day).
+    var openQuery: ((QuerySpec, String) -> Void)? = nil
     @State private var result: TimelineResult?
     @State private var errorMessage: String?
     @State private var isLoading = false
@@ -214,7 +216,7 @@ struct TimelineView: View {
     @ViewBuilder
     private func content(layout: TimelineResponsiveLayout, width: CGFloat) -> some View {
         if presentation == .calendar {
-            TimelineCalendarSection(model: calendarModel, metric: settings.metric, width: width)
+            TimelineCalendarSection(model: calendarModel, metric: settings.metric, width: width, openQuery: openQuery)
         } else if let errorMessage, result == nil {
             ContentUnavailableView("Failed to load Timeline", systemImage: "exclamationmark.triangle", description: Text(errorMessage))
         } else if result == nil {

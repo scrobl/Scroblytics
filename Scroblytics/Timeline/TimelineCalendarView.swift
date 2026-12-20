@@ -183,10 +183,16 @@ struct TimelineCalendarSection: View {
     @Bindable var model: TimelineCalendarModel
     let metric: TopChartsMetric
     let width: CGFloat
+    /// Opens a day's plays in Query (nil hides the button).
+    var openQuery: ((QuerySpec, String) -> Void)? = nil
     @FocusState private var gridFocused: Bool
 
     private var calendar: Calendar { AppCalendars.listening }
     private static let spacing: CGFloat = 4
+    private static let panelWidth: CGFloat = 310
+    /// Wide enough for the day panel beside the grid; narrower, it goes below.
+    private var panelBeside: Bool { width >= 980 }
+    private var gridWidth: CGFloat { panelBeside ? width - Self.panelWidth - 16 : width }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -205,8 +211,20 @@ struct TimelineCalendarSection: View {
                 }
             } else if let displayed = model.displayedMonth {
                 monthHeader(displayed)
-                grid(displayed)
-                legend
+                if panelBeside {
+                    HStack(alignment: .top, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            grid(displayed)
+                            legend
+                        }
+                        .frame(width: gridWidth)
+                        dayPanel.frame(width: Self.panelWidth)
+                    }
+                } else {
+                    grid(displayed)
+                    dayPanel
+                    legend
+                }
             }
         }
     }
@@ -266,7 +284,13 @@ struct TimelineCalendarSection: View {
 
     // MARK: Grid
 
-    private var cellWidth: CGFloat { max(36, (width - Self.spacing * 6) / 7) }
+    private var cellWidth: CGFloat { max(36, (gridWidth - Self.spacing * 6) / 7) }
+
+    private var dayPanel: some View {
+        let selected = model.selectedDay
+        let day = selected.flatMap { s in model.month?.days.first { $0.dayStart == s } }
+        return CalendarDayPanel(date: selected, day: day, metric: metric, openQuery: openQuery)
+    }
     private var cellHeight: CGFloat { min(124, max(58, cellWidth * 0.8)) }
 
     private func grid(_ displayed: Date) -> some View {

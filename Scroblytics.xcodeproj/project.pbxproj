@@ -365,6 +365,7 @@
 		CC694911B7969CFF319301F9 /* SyncSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3C2AABE02B3FA2C61D7AE25 /* SyncSetupView.swift */; };
 		CC9D1B4A56DEDD221E457CC1 /* ShareProfileCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D64F7223BFEA111C35D60B6 /* ShareProfileCardView.swift */; };
 		CCCE8AA75ABE320D323F2D2C /* BuildStamp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 474A1D8F44E57598BEB0A315 /* BuildStamp.swift */; };
+		CE631D22454671A1877E2AE0 /* CalendarDayPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1922F6DCA3B6C2419C60376B /* CalendarDayPanel.swift */; };
 		CE6C4DFB145E567804F60D13 /* ArtistMapRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0CA56EFF6B643A42FC77C6A /* ArtistMapRouter.swift */; };
 		CF2D6C7D306EF3AD006ABB24 /* RabbitHole.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF2D6C7C306EF3AD006ABB24 /* RabbitHole.swift */; };
 		CF2D6C7F306EF3FA006ABB24 /* RabbitHoleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF2D6C7E306EF3FA006ABB24 /* RabbitHoleView.swift */; };
@@ -520,6 +521,7 @@
 		16BD1A3863840A239DF5A883 /* CollageQueryChecks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CollageQueryChecks.swift; sourceTree = "<group>"; };
 		17C629FC2B46F91C893C4A04 /* ToolFilterSettingsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ToolFilterSettingsStore.swift; sourceTree = "<group>"; };
 		188A6972748B76EAA85FE35E /* TrendsLoyalty.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrendsLoyalty.swift; sourceTree = "<group>"; };
+		1922F6DCA3B6C2419C60376B /* CalendarDayPanel.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarDayPanel.swift; sourceTree = "<group>"; };
 		1948E6E58F2067CC9B8F6F40 /* AppleMusicPlaylistReader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppleMusicPlaylistReader.swift; sourceTree = "<group>"; };
 		1A26E08C13C09BBA902D4594 /* AskExamples.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskExamples.swift; sourceTree = "<group>"; };
 		1A7AE081398615384E0D42B6 /* MilestonesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MilestonesView.swift; sourceTree = "<group>"; };
@@ -1267,6 +1269,7 @@
 				510FD7B2F9D1E9F33783ED51 /* TimelineView.swift */,
 				28924FC09497F07EA0885242 /* CalendarEngine.swift */,
 				A6F29F8D9EEF65A917447645 /* TimelineCalendarView.swift */,
+				1922F6DCA3B6C2419C60376B /* CalendarDayPanel.swift */,
 			);
 			path = Timeline;
 			sourceTree = "<group>";
@@ -2335,6 +2338,7 @@
 				7C0BCDB6D5668511AFBEFA1F /* CalendarEngine.swift in Sources */,
 				BAD6C96343C0AEB6C338B2BC /* CalendarChecks.swift in Sources */,
 				24CEA29309025B5D2C679155 /* TimelineCalendarView.swift in Sources */,
+				CE631D22454671A1877E2AE0 /* CalendarDayPanel.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

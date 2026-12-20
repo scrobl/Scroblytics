@@ -252,6 +252,26 @@ enum CalendarChecks {
                   CalendarGridLayout.shade(value: 0, yearMax: 100) == 0 && CalendarGridLayout.shade(value: 10, yearMax: 100) < CalendarGridLayout.shade(value: 50, yearMax: 100)
                     && CalendarGridLayout.shade(value: 100, yearMax: 100) == CalendarGridLayout.shade(value: 200, yearMax: 100))
             check("short lengths for small cells", CalendarGridLayout.compactDuration(2_700) == "45m" && CalendarGridLayout.compactDuration(11_520) == "3h 12m" && CalendarGridLayout.compactDuration(7_200) == "2h")
+            // Open in Query: the day's query finds exactly that day's plays, also on the days the clocks change.
+            var queryMismatches = 0
+            func queryPlays(_ day: Date, over all: [ScrobbleSnapshot]) -> Int? {
+                guard let drill = CalendarEngine.queryDrill(for: day), let validated = try? drill.spec.validate(against: .standard) else { return nil }
+                let run = QueryRun(target: drill.spec.target, asOf: Date(), scrobbles: drill.spec.countedPlays(all), allTimeScrobbles: all, snapshots: QuerySnapshots())
+                return QueryEngine.evaluate(validated, run: run).matchedCount
+            }
+            for d in index.days.prefix(60) where queryPlays(d, over: plays) != index.dayRanges[d]?.count { queryMismatches += 1 }
+            check("Open in Query lists exactly the day's plays (60 days)", queryMismatches == 0, "\(queryMismatches)")
+            if cal.timeZone.identifier == "America/New_York" || cal.timeZone.nextDaylightSavingTimeTransition != nil {
+                let shift = plays.first { cal.dateComponents([.month, .day], from: $0.playedAt) == DateComponents(month: 3, day: 10) }
+                if let shift {
+                    let d = cal.startOfDay(for: shift.playedAt)
+                    check("Open in Query is right on a day the clocks change", queryPlays(d, over: plays) == index.dayRanges[d]?.count)
+                }
+            }
+            check("Open in Query names the day", CalendarEngine.queryDrill(for: at(2024, 7, 8, 0))?.detail.contains("Jul 8, 2024") == true,
+                  CalendarEngine.queryDrill(for: at(2024, 7, 8, 0))?.detail ?? "nil")
+            let sessionWords = CalendarEngine.sessionText(CalendarSession(start: at(2024, 7, 8, 9, 34), end: at(2024, 7, 8, 15, 0), plays: 80))
+            check("the session line gives times, length and plays", sessionWords.hasSuffix("5 h 26 min, 80 plays"), sessionWords)
             check("words: lengths of time", CalendarEngine.durationText(59) == "0 min" && CalendarEngine.durationText(3_600) == "1 h" && CalendarEngine.durationText(5_520) == "1 h 32 min")
 
             print(failures == 0 ? "CalendarChecks: all passed" : "CalendarChecks: \(failures) failed")

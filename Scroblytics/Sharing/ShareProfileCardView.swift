@@ -337,7 +337,7 @@ struct ShareChipFlow: View {
     private func rankChip(_ chip: ShareChip) -> some View {
         let tint = Color(red: 0.55, green: 0.38, blue: 0.90)
         return HStack(spacing: 8) {
-            Image(systemName: "medal.fill").font(.system(size: 22, weight: .semibold))
+            Image(systemName: chip.symbol ?? "medal.fill").font(.system(size: 22, weight: .semibold))
             Text(chip.text)
                 .font(.system(size: 26, weight: .semibold, design: .rounded))
                 .lineLimit(1)

@@ -73,7 +73,7 @@ enum CalendarChecks {
             var plain: [Date: [ScrobbleSnapshot]] = [:]
             for p in plays { plain[cal.startOfDay(for: p.playedAt), default: []].append(p) }
             check("the same days as a plain count", Set(index.days) == Set(plain.keys) && index.days.count == plain.count, "\(index.days.count) vs \(plain.count)")
-            var dayMismatches = 0, monthMismatches = 0, topMismatches = 0
+            var dayMismatches = 0, monthMismatches = 0, topMismatches = 0, hourMismatches = 0
             let timeline = TimelineEngine.fetch(scrobbles: plays, metric: .scrobbles)
             for month in timeline.months {
                 let result = CalendarEngine.month(month.monthStart, index: index, metric: .scrobbles)
@@ -84,6 +84,10 @@ enum CalendarChecks {
                     if d.plays != own.count || d.value != own.count || d.artists != Set(own.map(\.artistName)).count || d.albums != albums
                         || d.tracks != Set(own.map { "\($0.artistName)|\($0.trackName)" }).count
                         || d.firstPlay != own.first?.playedAt || d.lastPlay != own.last?.playedAt { dayMismatches += 1 }
+                    // Plays by hour, counted again plainly, and every hour of the day accounted for.
+                    var hours = Array(repeating: 0, count: 24)
+                    for play in own { hours[AppCalendars.listening.component(.hour, from: play.playedAt)] += 1 }
+                    if d.hourly != hours { hourMismatches += 1 }
                     // Timeline's own ranking over just this day's plays must pick the same top artist, album and track.
                     let alone = TimelineEngine.fetch(scrobbles: own, metric: .scrobbles).months.first?.top
                     if alone?.artist?.name != d.topArtists.first?.name || alone?.album?.name != d.topAlbums.first?.name
@@ -91,6 +95,7 @@ enum CalendarChecks {
                     if d.topArtists.count > CalendarEngine.topCount || zip(d.topArtists, d.topArtists.dropFirst()).contains(where: { $0.playcount < $1.playcount }) { topMismatches += 1 }
                 }
             }
+            check("plays by hour equal a plain count of each day's plays by hour", hourMismatches == 0, "\(hourMismatches) days differ")
             check("every day's plays, artists, albums, tracks and first and last play equal a plain count", dayMismatches == 0, "\(dayMismatches) days")
             check("every month's days add up to Timeline's month total", monthMismatches == 0 && !timeline.months.isEmpty, "\(monthMismatches) months")
             check("each day's top artist, album and track are the ones Timeline's ranking picks", topMismatches == 0, "\(topMismatches) days")
@@ -272,6 +277,86 @@ enum CalendarChecks {
                   CalendarEngine.queryDrill(for: at(2024, 7, 8, 0))?.detail ?? "nil")
             let sessionWords = CalendarEngine.sessionText(CalendarSession(start: at(2024, 7, 8, 9, 34), end: at(2024, 7, 8, 15, 0), plays: 80))
             check("the session line gives times, length and plays", sessionWords.hasSuffix("5 h 26 min, 80 plays"), sessionWords)
+            // A day's weather: low and high of its hours; the commonest weather while you played (all its hours without plays).
+            let wxDay = at(2024, 6, 10, 0)
+            var series = WeatherSeries(startHour: WeatherSeries.hour(of: wxDay) - 24, count: 24 * 3)
+            for h in 0..<24 {
+                let time = wxDay.addingTimeInterval(Double(h) * 3600)
+                series.set(hour: WeatherSeries.hour(of: time), WeatherSample(temperature: Double(h), precipitation: nil, rain: nil, snowfall: nil, code: h < 6 ? 61 : 0))
+            }
+            series.set(hour: WeatherSeries.hour(of: wxDay) - 1, WeatherSample(temperature: -20, precipitation: nil, rain: nil, snowfall: nil, code: 71))
+            let wx = WeatherSnapshot(series: series, placeName: "City A, Country A", percentiles: (20, 80))
+            let rainyPlays = [wxDay.addingTimeInterval(2 * 3600), wxDay.addingTimeInterval(3 * 3600 + 60)]
+            let wxPlayed = CalendarEngine.dayWeather(start: wxDay, playTimes: rainyPlays, weather: wx, calendar: cal)
+            check("weather: the day's own low and high, not the hour before midnight", wxPlayed?.low == 0 && wxPlayed?.high == 23, "\(String(describing: wxPlayed))")
+            check("weather: what it mostly was while you played", wxPlayed?.condition == .rain)
+            check("weather: on a day without plays, what it mostly was all day", CalendarEngine.dayWeather(start: wxDay, playTimes: [], weather: wx, calendar: cal)?.condition == .clear)
+            check("weather: a tie goes to the more notable weather",
+                  CalendarEngine.dayWeather(start: wxDay, playTimes: [wxDay.addingTimeInterval(2 * 3600), wxDay.addingTimeInterval(10 * 3600)], weather: wx, calendar: cal)?.condition == .rain)
+            check("weather: in words, with the place", wxPlayed?.text(unit: .celsius) == "Rain · 0–23 °C in City A", wxPlayed?.text(unit: .celsius) ?? "nil")
+            check("weather: none downloaded for the day, none shown", CalendarEngine.dayWeather(start: at(2024, 6, 20, 0), playTimes: [], weather: wx, calendar: cal) == nil
+                  && CalendarEngine.dayWeather(start: wxDay, playTimes: [], weather: .empty, calendar: cal) == nil)
+
+            // Trips: which day of a trip, how long, and which days of the month were away.
+            let place = WeatherPlace(typedName: "City B")
+            // Trips are whole days: midnight of the first day to midnight after the last, where they were entered.
+            let trip = WeatherTrip(place: place, from: at(2024, 7, 1, 0), until: at(2024, 7, 6, 0))
+            func tripOn(_ d: Int, _ t: WeatherTrip = trip) -> CalendarTripDay? { CalendarEngine.tripDay(start: at(2024, 7, d, 0), trips: [t], calendar: cal) }
+            check("trip: day 3 of 5", tripOn(3) == CalendarTripDay(place: "City B", dayNumber: 3, length: 5), "\(String(describing: tripOn(3)))")
+            check("trip: first and last day in words", tripOn(1)?.detail == "First day of 5 away" && tripOn(5)?.detail == "Last day of 5 away")
+            check("trip: the day after it ended is home", tripOn(6) == nil && tripOn(30) == nil)
+            // Entered in a time zone 3 hours behind (midnight there is 3 a.m. here) or 3 hours ahead (9 p.m. the evening before here).
+            let behind = WeatherTrip(place: place, from: at(2024, 7, 1, 3), until: at(2024, 7, 6, 3))
+            let ahead = WeatherTrip(place: place, from: at(2024, 6, 30, 21), until: at(2024, 7, 5, 21))
+            check("trip: entered in another time zone, the same five days",
+                  [behind, ahead].allSatisfy { t in tripOn(1, t)?.dayNumber == 1 && tripOn(5, t)?.length == 5 && tripOn(6, t) == nil
+                      && CalendarEngine.tripDay(start: at(2024, 6, 30, 0), trips: [t], calendar: cal) == nil })
+            check("trip: one with no end yet", tripOn(9, WeatherTrip(place: place, from: at(2024, 7, 1, 0), until: nil))?.detail == "Day 9 away")
+            let away = CalendarEngine.awayDays(in: at(2024, 7, 1, 0), trips: [trip], calendar: cal)
+            check("trip: the month's away days", Set(away.keys) == Set((1...5).map { at(2024, 7, $0, 0) }) && away.values.allSatisfy { $0 == "City B" }, "\(away.count)")
+            check("trip: no trips, no away days", CalendarEngine.awayDays(in: at(2024, 7, 1, 0), trips: [], calendar: cal).isEmpty)
+
+            // On this day: the same date in earlier years with plays, newest first; February 29 only in leap years.
+            let pastPlays = [
+                snap("Artist A", "Album One", "Song 1", at(2020, 2, 29, 10)),
+                snap("Artist A", "Album One", "Song 1", at(2021, 7, 8, 10)),
+                snap("Artist B", "Album Two", "Song 2", at(2022, 7, 8, 9)),
+                snap("Artist C", "Album Three", "Song 3", at(2022, 7, 8, 10)),
+                snap("Artist C", "Album Three", "Song 4", at(2022, 7, 8, 11)),
+                snap("Artist B", "Album Two", "Song 5", at(2022, 7, 8, 12)),
+                snap("Artist A", "Album One", "Song 1", at(2023, 3, 1, 10)),
+                snap("Artist A", "Album One", "Song 1", at(2024, 7, 8, 10)),
+            ]
+            let pastIndex = CalendarEngine.buildIndex(scrobbles: pastPlays)
+            let july = CalendarEngine.pastYears(of: at(2024, 7, 8, 0), index: pastIndex, calendar: cal)
+            check("on this day: earlier years with plays, newest first", july.map(\.yearsAgo) == [2, 3] && july.map(\.plays) == [4, 1], "\(july.map(\.yearsAgo))")
+            check("on this day: a tie for top artist goes to the one played first", july.first?.topArtist == "Artist B", july.first?.topArtist ?? "nil")
+            check("on this day: February 29 only in leap years",
+                  CalendarEngine.pastYears(of: at(2024, 2, 29, 0), index: pastIndex, calendar: cal).map(\.date) == [at(2020, 2, 29, 0)]
+                    && CalendarEngine.pastYears(of: at(2025, 3, 1, 0), index: pastIndex, calendar: cal).map(\.date) == [at(2023, 3, 1, 0)])
+            check("on this day: the first year has none", CalendarEngine.pastYears(of: at(2020, 2, 29, 0), index: pastIndex, calendar: cal).isEmpty)
+
+            // The day's Share card.
+            if let shareDay = CalendarEngine.month(at(2022, 7, 1), index: pastIndex, metric: .scrobbles).days.first(where: { $0.dayStart == at(2022, 7, 8, 0) }) {
+                let ctx = CalendarDayContext(weather: wxPlayed, trip: tripOn(3), pastYears: [])
+                let (card, noContext) = await MainActor.run {
+                    (ShareCards.calendarDay(shareDay, context: ctx, unit: .celsius, metric: .scrobbles),
+                     ShareCards.calendarDay(shareDay, context: .empty, unit: .celsius, metric: .scrobbles))
+                }
+                check("share: the day's date and totals", card.title.contains("July 8, 2022") && card.profile?.stats.first?.value == "4", card.title)
+                check("share: top artist and album, and no top track when every track was played once",
+                      card.profile?.highlights.map(\.role) == ["Top Artist", "Top Album"], "\(card.profile?.highlights.map(\.role) ?? [])")
+                check("share: the trip first among the chips, each highlight with its own icon",
+                      card.profile?.chips.first?.symbol == CalendarDayContext.awaySymbol
+                        && Array(card.profile?.chips.dropFirst().map(\.symbol) ?? []) == shareDay.highlights.prefix(8).map { Optional($0.kind.symbol) })
+                check("share: the weather only when chosen", card.hasWeather && card.profile?.weather?.value == "Rain · 0–23 °C in City A"
+                      && !card.visibleStats(for: ShareOptions()).contains { $0.label == "Weather" })
+                check("share: today's date is off until chosen (the card is about another day)", !card.defaultOptions.showDate && ShareOptions().showDate)
+                check("share: without weather or a trip, neither appears", !noContext.hasWeather && noContext.profile?.chips.first?.symbol != CalendarDayContext.awaySymbol)
+            } else {
+                check("share: the day exists", false)
+            }
+
             check("words: lengths of time", CalendarEngine.durationText(59) == "0 min" && CalendarEngine.durationText(3_600) == "1 h" && CalendarEngine.durationText(5_520) == "1 h 32 min")
 
             print(failures == 0 ? "CalendarChecks: all passed" : "CalendarChecks: \(failures) failed")

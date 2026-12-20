@@ -41,6 +41,12 @@ struct ShareCard: Sendable, Equatable {
     var iconChoice = false
     /// Set for a card about one artist, album or track (numbers, rank chips, trend) instead of a ranked list.
     var profile: ShareProfile? = nil
+    /// The preview's switch for `profile.weather`, when it means something other than the weather an item is played in.
+    var weatherToggleLabel: String? = nil
+    /// Whether the card starts with today's date in its corner (until the person chooses): off for a card that is about another day.
+    var showsDateByDefault = true
+    /// A calendar day's card: what it draws beyond a recap (its hours, covers, top lists and times).
+    var day: ShareDayDetail? = nil
 }
 
 /// A path drawn as a tree: each step is the track that was taken, with the other tracks that were on offer at that step hanging beside it.
@@ -113,6 +119,8 @@ struct ShareChip: Sendable, Equatable {
     /// A milestone chip: its tier (100, 250, 1000…), which picks the colour as the app draws it, and what follows the number.
     var tier: Int? = nil
     var detail: String? = nil
+    /// The SF Symbol drawn before the text of a chip that is not a milestone (a calendar highlight); a medal when nil (a yearly rank).
+    var symbol: String? = nil
 }
 
 struct ShareRow: Sendable, Equatable {
@@ -294,6 +302,12 @@ extension ShareCard {
     func pictureURLs(for options: ShareOptions) -> [String?] {
         if let native { return native.imageURLs }
         if snapshot != nil { return [] }
+        if let day, let profile {
+            var urls: [String?] = profile.highlights.map(\.imageURL)
+            if options.flag(ShareDayDetail.coversFlag, true) { urls += day.covers.prefix(day.coverLimit(options.size)).map { $0 } }
+            if options.flag(ShareDayDetail.listsFlag, true) { urls += day.lists.flatMap { $0.entries.map(\.imageURL) } }
+            return urls
+        }
         if let profile { return [profile.heroImageURL] + profile.highlights.map(\.imageURL) }
         if options.layout == .tree, let tree {
             return tree.steps.prefix(max(1, options.rowCount)).flatMap { [$0.chosen.imageURL] + $0.others.map(\.imageURL) }
@@ -340,6 +354,7 @@ extension ShareCard {
     /// What the preview starts from before the person has chosen anything for this kind of card: a chart is wider than tall, so wide.
     var defaultOptions: ShareOptions {
         var options = ShareOptions()
+        options.showDate = showsDateByDefault
         if snapshot != nil { options.size = .wide; options.fitToChart = true }
         if let native {
             options.size = native.preferredSize
@@ -379,4 +394,65 @@ extension ShareCard {
 
     /// Whether the Rows and values options mean anything for this card.
     var isList: Bool { profile == nil && snapshot == nil && native == nil }
+}
+
+/// What a calendar day's Share card draws beyond the totals: plays across the hours, the day's album covers, its top three artists, albums
+/// and tracks, and its times. Each part has a switch in the popover (`controls`).
+struct ShareDayDetail: Sendable, Equatable {
+    struct Entry: Sendable, Equatable {
+        var title: String
+        var subtitle: String?
+        var value: String
+        var imageURL: String?
+    }
+    struct List: Sendable, Equatable {
+        var title: String
+        var entries: [Entry]
+    }
+
+    /// 24 values, midnight first.
+    var hourly: [Int]
+    /// "plays" or "min", for the busiest hour's label.
+    var hourUnit: String
+    var covers: [String]
+    var lists: [List]
+    /// First and last play, longest session.
+    var times: [ShareStat]
+    /// The weekday, for the small line above the date.
+    var weekday: String
+    /// The date without its weekday, the card's title unless the person typed one.
+    var date: String
+    /// "In Seattle · day 2 of 5", when the day was spent away.
+    var trip: String?
+    /// The weather's symbol, beside its line.
+    var weatherSymbol: String?
+
+    static let hoursFlag = "day.hours"
+    static let coversFlag = "day.covers"
+    static let listsFlag = "day.lists"
+    static let timesFlag = "day.times"
+    static let highlightsFlag = "day.highlights"
+
+    static let controls: [ShareNativeControl] = [
+        ShareNativeControl(id: "day.heading", label: "Show", kind: .heading),
+        ShareNativeControl(id: hoursFlag, label: "Plays by hour", kind: .toggle(defaultValue: true)),
+        ShareNativeControl(id: coversFlag, label: "Album covers", kind: .toggle(defaultValue: true)),
+        ShareNativeControl(id: listsFlag, label: "Top 3 lists", kind: .toggle(defaultValue: true)),
+        ShareNativeControl(id: timesFlag, label: "First and last play", kind: .toggle(defaultValue: true)),
+        ShareNativeControl(id: highlightsFlag, label: "Highlights", kind: .toggle(defaultValue: true)),
+    ]
+
+    /// How many covers fit across the card.
+    func coverLimit(_ size: ShareSize) -> Int { size == .wide ? 8 : 6 }
+
+    /// The busiest hour (the earliest of equals), nil for a day with nothing in any hour.
+    var peakHour: Int? {
+        guard let most = hourly.max(), most > 0 else { return nil }
+        return hourly.firstIndex(of: most)
+    }
+
+    static func hourLabel(_ hour: Int) -> String {
+        let h = hour % 12 == 0 ? 12 : hour % 12
+        return "\(h) \(hour < 12 ? "AM" : "PM")"
+    }
 }

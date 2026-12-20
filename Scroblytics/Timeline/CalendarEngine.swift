@@ -60,6 +60,10 @@ struct CalendarDay: Identifiable, Hashable, Sendable {
     let longestSession: CalendarSession?
     /// In `CalendarHighlightKind` order, then by time.
     let highlights: [CalendarHighlight]
+    /// The day's value (plays, or seconds listened) in each local hour, midnight first: 24 entries.
+    var hourly: [Int] = []
+    /// The covers of the day's albums, most played first (at most `CalendarEngine.coverCount`, only albums with a real picture).
+    var covers: [String] = []
     var id: Date { dayStart }
 }
 
@@ -96,6 +100,8 @@ struct CalendarIndex: Sendable {
 enum CalendarEngine {
     /// How many artists, albums and tracks a day keeps for its panel.
     static let topCount = 3
+    /// How many album covers a day keeps for its Share card.
+    static let coverCount = 12
     /// A first play is a highlight only for an artist or album played at least this often in the end, so one-off plays don't crowd the badges.
     static let firstPlayMinimum = 10
     /// A streak is a highlight when it becomes the longest yet and is at least this many days long (early on every streak is a record).
@@ -332,7 +338,7 @@ enum CalendarEngine {
         var days: [CalendarDay] = []
         for d in index.days where d >= start && d < end {
             guard let range = index.dayRanges[d] else { continue }
-            days.append(day(d, plays: index.plays[range], index: index, metric: metric, value: value, lovedSet: lovedSet, imageLookup: imageLookup))
+            days.append(day(d, plays: index.plays[range], index: index, metric: metric, value: value, lovedSet: lovedSet, imageLookup: imageLookup, calendar: calendar))
         }
         // The shading scale: the biggest day of the month's year.
         let year = calendar.component(.year, from: start)
@@ -355,8 +361,9 @@ enum CalendarEngine {
 
     private static func day(
         _ dayStart: Date, plays: ArraySlice<ScrobbleSnapshot>, index: CalendarIndex, metric: TopChartsMetric,
-        value: (ScrobbleSnapshot) -> Int, lovedSet: Set<String>, imageLookup: [String: String]
+        value: (ScrobbleSnapshot) -> Int, lovedSet: Set<String>, imageLookup: [String: String], calendar: Calendar = AppCalendars.listening
     ) -> CalendarDay {
+        var hourly = Array(repeating: 0, count: 24)
         var artists: [String: Group] = [:], albums: [String: Group] = [:], tracks: [String: Group] = [:]
         var albumRows: [String: (artist: String, name: String)] = [:]
         var total = 0
@@ -377,6 +384,8 @@ enum CalendarEngine {
             let s = plays[i]
             let v = value(s)
             total += v
+            let hour = calendar.component(.hour, from: s.playedAt)
+            if hourly.indices.contains(hour) { hourly[hour] += v }
             add(s, at: i, value: v, to: &artists, key: s.artistName)
             if !s.albumName.isEmpty {
                 let row = index.compilations.albumRow(artist: s.artistName, album: s.albumName)
@@ -388,13 +397,13 @@ enum CalendarEngine {
         }
 
         // Timeline's order: value, then the earlier first play, then the artist's name.
-        func top(_ groups: [String: Group], entity: TopChartsEntity) -> [TimelineTopItem] {
+        func top(_ groups: [String: Group], entity: TopChartsEntity, count: Int = topCount) -> [TimelineTopItem] {
             let ranked = groups.sorted { a, b in
                 if a.value.value != b.value.value { return a.value.value > b.value.value }
                 if a.value.firstAt != b.value.firstAt { return a.value.firstAt < b.value.firstAt }
                 return index.plays[a.value.sampleIndex].artistName.localizedCompare(index.plays[b.value.sampleIndex].artistName) == .orderedAscending
             }
-            return ranked.prefix(topCount).map { key, group in
+            return ranked.prefix(count).map { key, group in
                 var sample = index.plays[group.sampleIndex]
                 if entity == .album, let row = albumRows[key] {
                     sample = ScrobbleSnapshot(artistName: row.artist, albumName: row.name, trackName: sample.trackName, imageURL: sample.imageURL, playedAt: sample.playedAt)
@@ -423,7 +432,16 @@ enum CalendarEngine {
             firstPlay: plays.first?.playedAt ?? dayStart, lastPlay: plays.last?.playedAt ?? dayStart,
             topArtists: top(artists, entity: .artist), topAlbums: top(albums, entity: .album), topTracks: top(tracks, entity: .track),
             longestSession: longestSession(plays, gap: index.sessionGap),
-            highlights: index.highlights[dayStart] ?? []
+            highlights: index.highlights[dayStart] ?? [],
+            hourly: hourly,
+            // Covers for the Share card: the albums in play order of rank, only those with a real picture, each once.
+            covers: {
+                var seen: Set<String> = []
+                return top(albums, entity: .album, count: coverCount * 2)
+                    .compactMap(\.imageURL)
+                    .filter { !TextNormalization.isLastfmPlaceholderImage($0) && seen.insert($0).inserted }
+                    .prefix(coverCount).map { $0 }
+            }()
         )
     }
 

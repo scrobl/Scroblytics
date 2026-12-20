@@ -270,6 +270,8 @@ struct ChartFilterBar: View {
 
 struct ChartMetricToggle: View {
     @Binding var metric: TopChartsMetric
+    /// Taller buttons where the bar sits beside a roomier control (Timeline's List | Calendar).
+    var roomy = false
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -299,20 +301,21 @@ struct ChartMetricToggle: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, roomy ? 10 : 0)
+                        .padding(.vertical, roomy ? 7 : 5)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(metric == option ? Color.white : Color.primary)
                 .background(
                     metric == option ? Color.accentColor : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: roomy ? 7 : 6, style: .continuous)
                 )
                 .accessibilityAddTraits(metric == option ? .isSelected : [])
             }
         }
-        .padding(2)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(roomy ? 3 : 2)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: roomy ? 10 : 8, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Metric")
     }

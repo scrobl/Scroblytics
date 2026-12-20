@@ -178,6 +178,77 @@ enum ShareCards {
         )
     }
 
+    /// A day of Timeline's calendar: its totals, its top artist, album and track, what made it stand out, and (when the person turns it on)
+    /// its weather.
+    static func calendarDay(_ day: CalendarDay, context: CalendarDayContext, unit: TemperatureUnit, metric: TopChartsMetric, now: Date = Date()) -> ShareCard {
+        func pick(_ role: String, _ item: TimelineTopItem?) -> ShareHighlight? {
+            guard let item else { return nil }
+            let value = metric == .timeListened
+                ? DurationEngine.formatTimeListened(item.timeListenedSeconds ?? 0)
+                : "\(item.playcount.formatted()) \(item.playcount == 1 ? "play" : "plays")"
+            return ShareHighlight(role: role, title: item.name, subtitle: item.artist, value: value, imageURL: item.imageURL)
+        }
+        // A top track only when one was played more than once: otherwise it is just the first of many tied at one play.
+        let track = (day.topTracks.first?.playcount ?? 0) > 1 || metric == .timeListened ? day.topTracks.first : nil
+        let highlights = [pick("Top Artist", day.topArtists.first), pick("Top Album", day.topAlbums.first), pick("Top Track", track)].compactMap { $0 }
+        var chips = day.highlights.prefix(8).map { ShareChip(kind: .rank, text: $0.title, symbol: $0.kind.symbol) }
+        if let trip = context.trip { chips.insert(ShareChip(kind: .rank, text: "In \(trip.place)", symbol: CalendarDayContext.awaySymbol), at: 0) }
+        var stats = [ShareStat(label: "Plays", value: day.plays.formatted())]
+        if metric == .timeListened { stats.append(ShareStat(label: "Time", value: DurationEngine.formatTimeListened(day.value))) }
+        stats += [ShareStat(label: "Artists", value: day.artists.formatted()), ShareStat(label: "Albums", value: day.albums.formatted()),
+                  ShareStat(label: "Tracks", value: day.tracks.formatted())]
+        func list(_ title: String, _ items: [TimelineTopItem]) -> ShareDayDetail.List {
+            ShareDayDetail.List(title: title, entries: items.map { item in
+                ShareDayDetail.Entry(
+                    title: item.name, subtitle: item.artist,
+                    value: metric == .timeListened ? DurationEngine.formatTimeListened(item.timeListenedSeconds ?? 0)
+                        : "\(item.playcount.formatted()) \(item.playcount == 1 ? "play" : "plays")",
+                    imageURL: item.imageURL
+                )
+            })
+        }
+        let card = ShareCard(
+            title: day.dayStart.formatted(.dateTime.weekday(.wide).month(.wide).day().year()),
+            period: "Day",
+            measure: "",
+            rows: [],
+            valueLabel: metric == .timeListened ? "Time" : "Plays",
+            hasMovement: false,
+            generatedAt: now,
+            kindID: "calendar.day",
+            profile: ShareProfile(
+                kind: "Day", subtitle: "", heroImageURL: nil,
+                stats: stats, chips: Array(chips), highlights: highlights, trend: [],
+                weather: context.weather.map { ShareStat(label: "Weather", value: $0.text(unit: unit)) }
+            ),
+            weatherToggleLabel: "Include the day’s weather",
+            showsDateByDefault: false,
+            day: ShareDayDetail(
+                hourly: day.hourly.count == 24 ? (metric == .timeListened ? day.hourly.map { $0 / 60 } : day.hourly) : Array(repeating: 0, count: 24),
+                hourUnit: metric == .timeListened ? "min" : "plays",
+                covers: day.covers,
+                lists: [list("Top artists", day.topArtists), list("Top albums", day.topAlbums), list("Top tracks", track == nil ? [] : day.topTracks)].filter { !$0.entries.isEmpty },
+                times: dayTimes(day),
+                weekday: day.dayStart.formatted(.dateTime.weekday(.wide)),
+                date: day.dayStart.formatted(.dateTime.month(.wide).day().year()),
+                trip: context.trip.map { "\($0.place) · \($0.detail)" },
+                weatherSymbol: context.weather?.condition?.symbolName
+            )
+        )
+
+        return card
+    }
+
+    /// A day's first and last play and its longest session, as short labelled figures.
+    static func dayTimes(_ day: CalendarDay) -> [ShareStat] {
+        var times = [ShareStat(label: "First play", value: day.firstPlay.formatted(date: .omitted, time: .shortened)),
+                     ShareStat(label: "Last play", value: day.lastPlay.formatted(date: .omitted, time: .shortened))]
+        if let session = day.longestSession, session.plays > 1 {
+            times.append(ShareStat(label: "Longest session", value: "\(CalendarEngine.durationText(session.seconds)) · \(session.plays) plays"))
+        }
+        return times
+    }
+
     /// A Rabbit Hole path, track by track from where it started: each with its artist and, when the person wants it, why it was chosen.
     /// The image shows plays, the last play or the match score; the text copies carry them all.
     static func rabbitHole(path: [RabbitHoleNode], tree: RabbitHoleTree? = nil, now: Date = Date()) -> ShareCard {

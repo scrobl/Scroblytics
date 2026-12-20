@@ -99,6 +99,8 @@ struct ShareCardView: View {
             ShareChartCardView(card: card, snapshot: snapshot, options: options, identity: identity)
         } else if card.drawsTree(for: options) {
             ShareTreeCardView(card: card, options: options, identity: identity, images: images)
+        } else if let day = card.day {
+            ShareDayCardView(card: card, day: day, options: options, identity: identity, images: images)
         } else if card.profile?.highlights.isEmpty == false {
             ShareRecapCardView(card: card, options: options, identity: identity, images: images)
         } else if card.profile != nil {

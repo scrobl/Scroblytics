@@ -196,10 +196,10 @@ struct TimelineView: View {
     private func headerControls(layout: TimelineResponsiveLayout, onJump: @escaping (Date) -> Void) -> some View {
         HStack {
             TimelinePresentationToggle(selection: Binding(get: { presentation }, set: { presentationRaw = $0.rawValue }))
-                .frame(width: 170)
+                .fixedSize()
             // The app's own button bar, as on every other page (a native segmented control could be left with a stale, too-small size).
-            ChartMetricToggle(metric: $settings.metric)
-                .frame(maxWidth: 360)
+            ChartMetricToggle(metric: $settings.metric, roomy: true)
+                .frame(maxWidth: 380)
 
             if layout.isCompact && showsYearStrip {
                 Menu("Jump to Year") {
@@ -728,7 +728,7 @@ struct TimelinePresentationToggle: View {
     @Binding var selection: TimelinePresentation
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             ForEach(TimelinePresentation.allCases) { option in
                 Button {
                     selection = option
@@ -737,17 +737,18 @@ struct TimelinePresentationToggle: View {
                         .labelStyle(.titleAndIcon)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(selection == option ? Color.white : Color.primary)
-                .background(selection == option ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .background(selection == option ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .accessibilityAddTraits(selection == option ? .isSelected : [])
             }
         }
-        .padding(2)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .padding(3)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Show as")
     }

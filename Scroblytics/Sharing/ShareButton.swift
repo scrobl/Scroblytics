@@ -444,6 +444,7 @@ private struct SharePopover: View {
                 nativeControls(native.controls)
                 if native.footnote != nil { Toggle("Show how it’s worked out", isOn: flagBinding("footnote", false)) }
             }
+            if card.day != nil { nativeControls(ShareDayDetail.controls) }
             if card.iconChoice {
                 HStack {
                     Text("Picture for the total")
@@ -482,7 +483,7 @@ private struct SharePopover: View {
                 Toggle("Show why each track was chosen", isOn: $options.showNotes)
             }
             if card.hasWeather {
-                Toggle("Include the weather it’s played in", isOn: $options.showWeather)
+                Toggle(card.weatherToggleLabel ?? "Include the weather it’s played in", isOn: $options.showWeather)
             }
             Toggle("Show today’s date", isOn: $options.showDate)
             if card.hasMovement {

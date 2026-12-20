@@ -320,9 +320,14 @@ enum LayoutSnapshots {
             }
             await model.reload(container: container, context: context, metric: .scrobbles)
             if let marked = model.month?.days.max(by: { ($0.highlights.count, $0.plays) < ($1.highlights.count, $1.plays) }) { model.selectedDay = marked.dayStart }
+            // A chosen day (YYYY-MM-DD) in the month shown, for one with weather or a trip.
+            if let wanted = ProcessInfo.processInfo.environment["SCROBLYTICS_SNAPSHOT_CALENDAR_DAY"] {
+                let parts = wanted.split(separator: "-").compactMap { Int($0) }
+                if parts.count == 3, let day = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) { model.selectedDay = day }
+            }
             for scheme in ["dark", "light"] {
                 for width in [1400, 900, 520] as [CGFloat] {
-                    let height: CGFloat = width < 600 ? 1500 : (width < 1000 ? 1350 : 900)
+                    let height: CGFloat = width < 600 ? 1500 : (width < 1000 ? 1350 : 1900)
                     let view = NavigationStack {
                         ScrollView { TimelineCalendarSection(model: model, metric: .scrobbles, width: width - 48, openQuery: { _, _ in }).padding(24) }
                     }
@@ -341,6 +346,35 @@ enum LayoutSnapshots {
                         host.cacheDisplay(in: host.bounds, to: rep)
                         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "calendar-\(Int(width))-\(scheme).png"))
                     }
+                }
+            }
+            // Timeline's header toggles side by side, to check they sit at one height with room around their labels.
+            for scheme in ["dark", "light"] {
+                let view = HStack {
+                    TimelinePresentationToggle(selection: .constant(.calendar)).fixedSize()
+                    ChartMetricToggle(metric: .constant(.scrobbles), roomy: true).frame(maxWidth: 380)
+                }
+                    .padding(20).frame(width: 700)
+                    .background(Color(nsColor: .windowBackgroundColor))
+                    .environment(\.colorScheme, scheme == "dark" ? .dark : .light)
+                let host = NSHostingView(rootView: view)
+                host.frame = NSRect(x: 0, y: 0, width: 700, height: 80)
+                host.layoutSubtreeIfNeeded()
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "calendar-toggles-\(scheme).png"))
+                }
+            }
+            // The selected day's Share card, with the weather turned on, in two sizes.
+            if let selected = model.selectedDay, let day = model.month?.days.first(where: { $0.dayStart == selected }) {
+                let card = ShareCards.calendarDay(day, context: model.selectedContext, unit: model.weather.unit, metric: .scrobbles)
+                for size in [ShareSize.square, .portrait, .wide] {
+                    var options = card.defaultOptions
+                    options.size = size
+                    options.showWeather = true
+                    let images = await ShareArtwork.load(ShareRenderer.imageURLs(card: card, options: options))
+                    try? ShareRenderer.png(card: card, options: options, identity: ShareIdentity(name: nil, showsFooter: false), images: images, scale: 0.5)?
+                        .write(to: URL(fileURLWithPath: folder).appending(path: "calendar-share-\(size.rawValue).png"))
                 }
             }
             print("CALENDAR snapshots written")

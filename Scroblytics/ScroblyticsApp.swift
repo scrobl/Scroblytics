@@ -268,6 +268,7 @@ struct ScroblyticsApp: App {
         HelpClaimChecks.runStoreCheckIfRequested(container: modelContainer)
         ConsistencyChecks.runHeadlessIfRequested(container: modelContainer)
         SearchChecks.runHeadlessIfRequested(container: modelContainer)
+        CalendarChecks.runHeadlessIfRequested(container: modelContainer)
         WeatherPerfChecks.runHeadlessIfRequested(container: modelContainer)
         OfflineChecks.runHeadlessIfRequested(container: modelContainer)
         TimelineDebugDump.runHeadlessIfRequested(container: modelContainer)

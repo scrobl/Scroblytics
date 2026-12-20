@@ -1,0 +1,279 @@
+import Foundation
+import SwiftData
+
+#if DEBUG
+/// `SCROBLYTICS_CALENDAR_CHECK=1` (with `SCROBLYTICS_STORE_PATH` on a scratch path): the calendar's days and highlights over made-up plays,
+/// against answers worked out a different way: day bounds (midnight and the days the clocks change), each day's totals against a plain
+/// count, months against Timeline's totals, top items against Timeline's own ranking, time listened, the shading scale, and every
+/// highlight rule. Sends nothing.
+///
+/// `SCROBLYTICS_CALENDAR_REAL=1` (with a store copy and `SCROBLYTICS_OFFLINE=1`): the same agreement over a real library, with timings.
+enum CalendarChecks {
+    static func runHeadlessIfRequested(container: ModelContainer) {
+        let env = ProcessInfo.processInfo.environment
+        if env["SCROBLYTICS_CALENDAR_REAL"] != nil { runReal(container: container); return }
+        guard env["SCROBLYTICS_CALENDAR_CHECK"] != nil else { return }
+        Task.detached {
+            var failures = 0
+            func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
+                print("\(ok ? "PASS" : "FAIL")  \(name)\(ok ? "" : "  [\(detail())]")")
+                if !ok { failures += 1 }
+            }
+            let cal = AppCalendars.listening
+            func at(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 12, _ min: Int = 0, calendar: Calendar = AppCalendars.listening) -> Date {
+                calendar.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min))!
+            }
+            func snap(_ artist: String, _ album: String, _ track: String, _ date: Date) -> ScrobbleSnapshot {
+                ScrobbleSnapshot(artistName: artist, albumName: album, trackName: track, imageURL: nil, playedAt: date)
+            }
+
+            // Day bounds: a minute either side of midnight, and the days the clocks change (23 and 25 hours long).
+            var newYork = Calendar(identifier: .gregorian)
+            newYork.timeZone = TimeZone(identifier: "America/New_York")!
+            let boundary = [
+                snap("Artist A", "Album One", "Song 1", at(2025, 3, 8, 23, 59, calendar: newYork)),
+                snap("Artist A", "Album One", "Song 2", at(2025, 3, 9, 0, 1, calendar: newYork)),
+                snap("Artist A", "Album One", "Song 3", at(2025, 3, 9, 23, 30, calendar: newYork)),
+                snap("Artist A", "Album One", "Song 4", at(2025, 11, 2, 0, 30, calendar: newYork)),
+                snap("Artist A", "Album One", "Song 5", at(2025, 11, 2, 23, 30, calendar: newYork)),
+                snap("Artist A", "Album One", "Song 6", at(2025, 11, 3, 0, 0, calendar: newYork)),
+            ]
+            let bounds = CalendarEngine.buildIndex(scrobbles: boundary, calendar: newYork)
+            check("a minute either side of midnight are two days", bounds.dayRanges[newYork.startOfDay(for: boundary[0].playedAt)]?.count == 1)
+            check("the day the clocks go forward keeps both its plays", bounds.dayRanges[newYork.startOfDay(for: boundary[1].playedAt)]?.count == 2)
+            check("the day the clocks go back keeps both its plays, and midnight starts the next day",
+                  bounds.dayRanges[newYork.startOfDay(for: boundary[3].playedAt)]?.count == 2 && bounds.dayRanges[newYork.startOfDay(for: boundary[5].playedAt)]?.count == 1)
+            check("four days in all", bounds.days.count == 4 && bounds.days == bounds.days.sorted(), "\(bounds.days.count)")
+            let march = CalendarEngine.month(at(2025, 3, 20, calendar: newYork), index: bounds, metric: .scrobbles, calendar: newYork)
+            check("a month lists only its own days", march.days.count == 2 && march.days.map(\.plays) == [1, 2], "\(march.days.map(\.plays))")
+
+            // A made-up library: three years, a handful of artists, played most days in sittings.
+            var seed: UInt64 = 7
+            func next(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Int((seed >> 33) % UInt64(n)) }
+            var plays: [ScrobbleSnapshot] = []
+            var day = at(2023, 1, 1, 0)
+            while day < at(2025, 12, 31, 0) {
+                if next(5) > 0 {
+                    for _ in 0..<(next(3) + 1) {
+                        var time = cal.date(bySettingHour: 7 + next(16), minute: next(60), second: 0, of: day)!
+                        let artist = next(8)
+                        for t in 0..<(next(6) + 1) {
+                            let album = artist == 7 ? "" : "Album \(artist)-\(next(3))"
+                            plays.append(snap("Artist \(artist)", album, "Track \(artist)-\(next(10))", time))
+                            time = time.addingTimeInterval(Double(150 + next(200)) + Double(t))
+                        }
+                    }
+                }
+                day = cal.date(byAdding: .day, value: 1, to: day)!
+            }
+            plays.sort { $0.playedAt < $1.playedAt }
+            let index = CalendarEngine.buildIndex(scrobbles: plays)
+
+            // Every day's totals against a plain count.
+            var plain: [Date: [ScrobbleSnapshot]] = [:]
+            for p in plays { plain[cal.startOfDay(for: p.playedAt), default: []].append(p) }
+            check("the same days as a plain count", Set(index.days) == Set(plain.keys) && index.days.count == plain.count, "\(index.days.count) vs \(plain.count)")
+            var dayMismatches = 0, monthMismatches = 0, topMismatches = 0
+            let timeline = TimelineEngine.fetch(scrobbles: plays, metric: .scrobbles)
+            for month in timeline.months {
+                let result = CalendarEngine.month(month.monthStart, index: index, metric: .scrobbles)
+                if result.days.reduce(0, { $0 + $1.plays }) != month.totals.plays { monthMismatches += 1 }
+                for d in result.days {
+                    let own = plain[d.dayStart] ?? []
+                    let albums = Set(own.filter { !$0.albumName.isEmpty }.map { "\($0.artistName)|\($0.albumName)" }).count
+                    if d.plays != own.count || d.value != own.count || d.artists != Set(own.map(\.artistName)).count || d.albums != albums
+                        || d.tracks != Set(own.map { "\($0.artistName)|\($0.trackName)" }).count
+                        || d.firstPlay != own.first?.playedAt || d.lastPlay != own.last?.playedAt { dayMismatches += 1 }
+                    // Timeline's own ranking over just this day's plays must pick the same top artist, album and track.
+                    let alone = TimelineEngine.fetch(scrobbles: own, metric: .scrobbles).months.first?.top
+                    if alone?.artist?.name != d.topArtists.first?.name || alone?.album?.name != d.topAlbums.first?.name
+                        || alone?.track?.name != d.topTracks.first?.name || alone?.track?.artist != d.topTracks.first?.artist { topMismatches += 1 }
+                    if d.topArtists.count > CalendarEngine.topCount || zip(d.topArtists, d.topArtists.dropFirst()).contains(where: { $0.playcount < $1.playcount }) { topMismatches += 1 }
+                }
+            }
+            check("every day's plays, artists, albums, tracks and first and last play equal a plain count", dayMismatches == 0, "\(dayMismatches) days")
+            check("every month's days add up to Timeline's month total", monthMismatches == 0 && !timeline.months.isEmpty, "\(monthMismatches) months")
+            check("each day's top artist, album and track are the ones Timeline's ranking picks", topMismatches == 0, "\(topMismatches) days")
+
+            // Ties: equal plays go to the one played first that day, as Timeline breaks them.
+            let tie = [snap("Artist B", "Album B", "Song B", at(2024, 5, 1, 9)), snap("Artist C", "Album C", "Song C", at(2024, 5, 1, 10)),
+                       snap("Artist C", "Album C", "Song C", at(2024, 5, 1, 11)), snap("Artist B", "Album B", "Song B", at(2024, 5, 1, 12))]
+            let tieDay = CalendarEngine.month(at(2024, 5, 1), index: CalendarEngine.buildIndex(scrobbles: tie), metric: .scrobbles).days.first
+            check("a tie goes to the artist played first that day", tieDay?.topArtists.map(\.name) == ["Artist B", "Artist C"], "\(tieDay?.topArtists.map(\.name) ?? [])")
+
+            // Time listened: a day's value is the sum of its tracks' lengths, and the shading scale is the biggest day of the year.
+            var lengths: [String: Int] = [:]
+            for p in plays { lengths[TextNormalization.lovedKey(artist: p.artistName, track: p.trackName)] = 120 + (p.trackName.hashValue & 0xff) }
+            let june = CalendarEngine.month(at(2024, 6, 15), index: index, metric: .timeListened, durationLookup: lengths)
+            let juneOK = june.days.allSatisfy { d in d.value == (plain[d.dayStart] ?? []).reduce(0) { $0 + (lengths[TextNormalization.lovedKey(artist: $1.artistName, track: $1.trackName)] ?? 0) } }
+            let yearMax = plain.filter { cal.component(.year, from: $0.key) == 2024 }.values.map { $0.reduce(0) { $0 + (lengths[TextNormalization.lovedKey(artist: $1.artistName, track: $1.trackName)] ?? 0) } }.max() ?? -1
+            check("time listened sums the tracks' lengths", juneOK && june.days.first?.topTracks.first?.timeListenedSeconds != nil)
+            check("the shading scale is the biggest day of the month's year", june.yearMaxValue == yearMax, "\(june.yearMaxValue) vs \(yearMax)")
+            let juneScrobbles = CalendarEngine.month(at(2024, 6, 15), index: index, metric: .scrobbles)
+            check("with scrobbles the scale is the most plays in a day that year",
+                  juneScrobbles.yearMaxValue == plain.filter { cal.component(.year, from: $0.key) == 2024 }.values.map(\.count).max())
+
+            // Highlights.
+            func highlights(_ kind: CalendarHighlightKind, in idx: CalendarIndex) -> [(day: Date, h: CalendarHighlight)] {
+                idx.highlights.flatMap { d, list in list.filter { $0.kind == kind }.map { (d, $0) } }.sorted { $0.day < $1.day }
+            }
+            // Records: busiest ever, and of each year; the earlier of two equal days wins.
+            let busiest = plain.max { a, b in a.value.count != b.value.count ? a.value.count < b.value.count : a.key > b.key }!
+            let records = highlights(.record, in: index)
+            check("the busiest day ever is marked once, on the right day", records.filter { $0.h.title == "Your busiest day ever" }.map(\.day) == [busiest.key])
+            let yearsMarked = records.filter { $0.h.title.hasPrefix("Busiest day of") }
+            let busiestYear = cal.component(.year, from: busiest.key)
+            check("each other year's busiest day is marked (the year of the busiest ever needs no second mark)",
+                  Set(yearsMarked.map { cal.component(.year, from: $0.day) }) == Set([2023, 2024, 2025]).subtracting([busiestYear]), "\(yearsMarked.map(\.h.title))")
+            let recordsOK = yearsMarked.allSatisfy { mark in
+                let year = cal.component(.year, from: mark.day)
+                let best = plain.filter { cal.component(.year, from: $0.key) == year }.max { a, b in a.value.count != b.value.count ? a.value.count < b.value.count : a.key > b.key }!
+                return best.key == mark.day
+            }
+            check("each year's mark is on that year's busiest day", recordsOK)
+            let sameCount = [snap("Artist A", "A", "1", at(2024, 1, 1)), snap("Artist A", "A", "2", at(2024, 1, 1, 13)),
+                             snap("Artist A", "A", "3", at(2024, 1, 2)), snap("Artist A", "A", "4", at(2024, 1, 2, 13))]
+            check("of two equally busy days the earlier is the record", highlights(.record, in: CalendarEngine.buildIndex(scrobbles: sameCount)).map(\.day) == [at(2024, 1, 1, 0)])
+
+            // Milestones: the same ones Timeline marks, each on its day.
+            let milestones = highlights(.milestone, in: index)
+            let expected = TimelineEngine.allMilestones(scrobbles: plays)
+            check("every milestone Timeline counts is on the calendar, on the day it happened",
+                  milestones.count == expected.count && Set(expected.map { cal.startOfDay(for: $0.achievedAt) }) == Set(milestones.map(\.day)), "\(milestones.count) vs \(expected.count)")
+            check("the library's 1,000th play is a milestone on its day",
+                  milestones.contains { $0.h.title == "1,000 scrobbles" && $0.day == cal.startOfDay(for: plays[999].playedAt) })
+
+            // First plays: an artist (or album) played often enough gets one, on the day of its first play; a rare one doesn't.
+            var firstPlays = plays
+            firstPlays.append(contentsOf: (0..<10).map { snap("Artist Often", "Album Often", "Song \($0)", at(2025, 12, 1, 8 + $0)) })
+            firstPlays.append(contentsOf: (0..<9).map { snap("Artist Rare", "Album Rare", "Song \($0)", at(2025, 12, 2, 8 + $0)) })
+            firstPlays.sort { $0.playedAt < $1.playedAt }
+            let firstIndex = CalendarEngine.buildIndex(scrobbles: firstPlays)
+            let firstArtists = highlights(.firstArtist, in: firstIndex)
+            check("an artist played 10 times is marked on its first day", firstArtists.contains { $0.h.artist == "Artist Often" && $0.day == at(2025, 12, 1, 0) && $0.h.detail == "Played 10 times since" })
+            check("an artist played 9 times is not", !firstArtists.contains { $0.h.artist == "Artist Rare" })
+            check("every artist of the made-up library is marked once", Set(firstArtists.compactMap(\.h.artist)).count == firstArtists.count && firstArtists.count == 9, "\(firstArtists.count)")
+            let firstAlbums = highlights(.firstAlbum, in: firstIndex)
+            check("an album played 10 times is marked, a play with no album never is",
+                  firstAlbums.contains { $0.h.name == "Album Often" } && !firstAlbums.contains { $0.h.name == "Album Rare" || ($0.h.name ?? "").isEmpty })
+
+            // Countries: the first artist from each, from the passport.
+            var origins = QueryOriginSnapshot(lookupsOn: true)
+            origins.entries["artist 1"] = OriginEntrySnapshot(status: .found, mbid: "m", matchedName: nil, kind: .group,
+                                                             place: OriginPlace(city: "City A", region: nil, country: "Japan", countryCode: "JP"), candidates: [], resolvedAt: Date())
+            origins.entries["artist 2"] = OriginEntrySnapshot(status: .found, mbid: "m", matchedName: nil, kind: .group,
+                                                             place: OriginPlace(city: "City B", region: nil, country: "Japan", countryCode: "JP"), candidates: [], resolvedAt: Date())
+            let withOrigins = CalendarEngine.buildIndex(scrobbles: plays, origins: origins)
+            let countries = highlights(.newCountry, in: withOrigins)
+            let firstJapan = plays.first { $0.artistName == "Artist 1" || $0.artistName == "Artist 2" }!
+            check("a country is marked once, on the first play of any artist from it",
+                  countries.count == 1 && countries.first?.day == cal.startOfDay(for: firstJapan.playedAt) && countries.first?.h.artist == firstJapan.artistName,
+                  "\(countries.map(\.h.title))")
+            check("with no origins known, no country is marked", highlights(.newCountry, in: index).isEmpty)
+
+            // Whole albums: every track of the saved tracklist within one sitting.
+            let listed = ["One", "Two", "Three", "Four"]
+            var turnover = AlbumTurnoverEngine.Snapshot()
+            turnover.resolutions[TextNormalization.albumIdentityKey(artist: "Artist W", album: "Album W")] = .manual(tracks: listed)
+            var albumPlays: [ScrobbleSnapshot] = []
+            func sitting(_ titles: [String], _ start: Date, step: TimeInterval = 240) {
+                for (i, title) in titles.enumerated() { albumPlays.append(snap("Artist W", "Album W", title, start.addingTimeInterval(Double(i) * step))) }
+            }
+            sitting(["One", "Two", "Three", "Four"], at(2024, 2, 1, 20))                       // whole, in order
+            sitting(["Four", "Two", "Two", "One", "Three"], at(2024, 2, 2, 20))               // whole, shuffled with a repeat
+            sitting(["One", "Two", "Three"], at(2024, 2, 3, 20))                               // one track short
+            sitting(["One", "Two"], at(2024, 2, 4, 20)); sitting(["Three", "Four"], at(2024, 2, 4, 23))  // a three-hour break
+            albumPlays.sort { $0.playedAt < $1.playedAt }
+            let wholes = highlights(.wholeAlbum, in: CalendarEngine.buildIndex(scrobbles: albumPlays, turnover: turnover))
+            check("an album played whole in one sitting is marked, in order or not, and not when a track is missing or the sitting breaks",
+                  wholes.map(\.day) == [at(2024, 2, 1, 0), at(2024, 2, 2, 0)], "\(wholes.map(\.day))")
+            check("it is marked at the play that completed it", wholes.first?.h.at == at(2024, 2, 1, 20).addingTimeInterval(720) && wholes.first?.h.detail.contains("all 4 tracks") == true)
+            check("with no tracklists saved, no album is marked", highlights(.wholeAlbum, in: CalendarEngine.buildIndex(scrobbles: albumPlays)).isEmpty)
+
+            // Sessions: the longest unbroken run in a day, and the longest of each year.
+            let sessionDay = [snap("A", "B", "1", at(2024, 3, 1, 9)), snap("A", "B", "2", at(2024, 3, 1, 9, 20)), snap("A", "B", "3", at(2024, 3, 1, 9, 45)),
+                              snap("A", "B", "4", at(2024, 3, 1, 14)), snap("A", "B", "5", at(2024, 3, 1, 14, 10))]
+            let session = CalendarEngine.longestSession(sessionDay, gap: 30 * 60)
+            check("a pause over the gap starts a new session; the longest wins", session?.plays == 3 && session?.seconds == 45 * 60, "\(String(describing: session))")
+            check("a longer gap joins them", CalendarEngine.longestSession(sessionDay, gap: 5 * 3600)?.plays == 5)
+            let sessionMarks = highlights(.longSession, in: index)
+            check("one longest session is marked for each year", Set(sessionMarks.map { cal.component(.year, from: $0.day) }) == [2023, 2024, 2025], "\(sessionMarks.count)")
+            let sessionsOK = sessionMarks.allSatisfy { mark in
+                let year = cal.component(.year, from: mark.day)
+                let longest = plain.filter { cal.component(.year, from: $0.key) == year }.values.compactMap { CalendarEngine.longestSession($0, gap: 30 * 60)?.seconds }.max()
+                return CalendarEngine.longestSession(plain[mark.day] ?? [], gap: 30 * 60)?.seconds == longest
+            }
+            check("each is on the day with that year's longest session", sessionsOK)
+
+            // Streaks: 3 days, then 8 (a record, marked on its 4th day), then another 8 (not longer), then 10 (marked on its 9th day).
+            var streakPlays: [ScrobbleSnapshot] = []
+            var streakDay = at(2024, 1, 1)
+            for (length, pause) in [(3, 2), (8, 3), (8, 1), (10, 1), (5, 0)] {
+                for _ in 0..<length { streakPlays.append(snap("A", "B", "C", streakDay)); streakDay = cal.date(byAdding: .day, value: 1, to: streakDay)! }
+                streakDay = cal.date(byAdding: .day, value: pause, to: streakDay)!
+            }
+            let streaks = highlights(.streak, in: CalendarEngine.buildIndex(scrobbles: streakPlays))
+            let streakStart2 = cal.date(byAdding: .day, value: 5, to: at(2024, 1, 1, 0))!
+            let streakStart4 = cal.date(byAdding: .day, value: 5 + 8 + 3 + 8 + 1, to: at(2024, 1, 1, 0))!
+            check("two streaks set a record, each marked on the day it passed the old one",
+                  streaks.map(\.day) == [cal.date(byAdding: .day, value: 3, to: streakStart2)!, cal.date(byAdding: .day, value: 8, to: streakStart4)!], "\(streaks.map(\.day))")
+            check("the words name the old record and the new length",
+                  streaks.map(\.h.detail) == ["Passed your old record of 3 days; this streak went on to 8 days.", "Passed your old record of 8 days; this streak went on to 10 days."],
+                  "\(streaks.map(\.h.detail))")
+
+            // A day lists its highlights in a fixed order.
+            let ordered = index.highlights.values.allSatisfy { list in zip(list, list.dropFirst()).allSatisfy { $0.kind <= $1.kind } }
+            check("each day's highlights are in kind order", ordered)
+            check("no plays: an empty calendar", CalendarEngine.buildIndex(scrobbles: []).days.isEmpty
+                  && CalendarEngine.month(Date(), index: .empty, metric: .scrobbles).days.isEmpty)
+            check("words: lengths of time", CalendarEngine.durationText(59) == "0 min" && CalendarEngine.durationText(3_600) == "1 h" && CalendarEngine.durationText(5_520) == "1 h 32 min")
+
+            print(failures == 0 ? "CalendarChecks: all passed" : "CalendarChecks: \(failures) failed")
+            exit(failures == 0 ? 0 : 1)
+        }
+    }
+
+    /// Over a real library copy: each month's days add up to Timeline's month, each day equals a plain count, and how long it takes.
+    private static func runReal(container: ModelContainer) {
+        Task { @MainActor in
+            let plays = (try? await ScrobbleHistoryCache.shared.displaySnapshots(container: container)) ?? []
+            let context = ModelContext(container)
+            let origins = QueryOriginSnapshot.load(context: context)
+            let turnover = AlbumTurnoverEngine.loadSnapshot(context: context)
+            let lovedSet = LovedTracksEngine.lovedSet(context: context)
+            let imageLookup = (try? ImageResolutionEngine.imageLookup(context: context)) ?? [:]
+            await Task.detached {
+                let clock = ContinuousClock()
+                var index = CalendarIndex.empty
+                let build = clock.measure { index = CalendarEngine.buildIndex(scrobbles: plays, origins: origins, turnover: turnover) }
+                let timeline = TimelineEngine.fetch(scrobbles: plays, metric: .scrobbles)
+                var monthTimes: [Duration] = []
+                var monthMismatch = 0, dayMismatch = 0
+                let cal = AppCalendars.listening
+                var plain: [Date: Int] = [:]
+                for p in plays { plain[cal.startOfDay(for: p.playedAt), default: 0] += 1 }
+                for month in timeline.months {
+                    var result: CalendarMonthResult?
+                    monthTimes.append(clock.measure { result = CalendarEngine.month(month.monthStart, index: index, metric: .scrobbles, lovedSet: lovedSet, imageLookup: imageLookup) })
+                    if result?.days.reduce(0, { $0 + $1.plays }) != month.totals.plays { monthMismatch += 1 }
+                    for d in result?.days ?? [] where plain[d.dayStart] != d.plays { dayMismatch += 1 }
+                }
+                var kinds: [CalendarHighlightKind: Int] = [:]
+                for list in index.highlights.values { for h in list { kinds[h.kind, default: 0] += 1 } }
+                let sorted = monthTimes.sorted()
+                print("CALENDAR plays=\(plays.count) days=\(index.days.count) months=\(timeline.months.count)")
+                print("CALENDAR build=\(build) monthMedian=\(sorted[sorted.count / 2]) monthMax=\(sorted.last!)")
+                print("CALENDAR monthMismatches=\(monthMismatch) dayMismatches=\(dayMismatch)")
+                print("CALENDAR highlights " + CalendarHighlightKind.allCases.map { "\($0.label)=\(kinds[$0] ?? 0)" }.joined(separator: ", "))
+                print("CALENDAR daysWithHighlights=\(index.highlights.count)")
+                // A few albums played whole, for checking by hand against the database (run time only, nothing kept).
+                let wholes = index.highlights.values.flatMap { $0 }.filter { $0.kind == .wholeAlbum }.sorted { $0.at < $1.at }
+                for h in stride(from: 0, to: wholes.count, by: max(1, wholes.count / 3)).prefix(3).map({ wholes[$0] }) {
+                    print("CALENDAR sample whole|\(h.artist ?? "")|\(h.name ?? "")|\(Int(h.at.timeIntervalSince1970))|\(h.detail)")
+                }
+                exit(monthMismatch == 0 && dayMismatch == 0 ? 0 : 1)
+            }.value
+        }
+    }
+}
+#endif

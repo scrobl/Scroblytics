@@ -308,10 +308,9 @@ enum TimelineEngine {
         return byMonth
     }
 
-    /// Every milestone threshold crossed (total + per artist/album/track),
-    /// bucketed by the local month it happened in — reuses `MilestonesEngine`'s
-    /// cumulative walk rather than a second copy of it.
-    private static func monthlyMilestones(scrobbles: [ScrobbleSnapshot]) -> [Date: [TimelineMilestone]] {
+    /// Every milestone threshold crossed (total + per artist/album/track), in no particular order: the one list Timeline and the
+    /// calendar both use. `scrobbles` carry canonical artist names, ascending.
+    static func allMilestones(scrobbles: [ScrobbleSnapshot]) -> [TimelineMilestone] {
         let result = MilestonesEngine.fetch(scrobbles: scrobbles)
         var all: [TimelineMilestone] = result.total.achieved.map {
             TimelineMilestone(kind: .total, name: "Total scrobbles", artist: nil, milestone: $0.milestone, achievedAt: $0.achievedAt)
@@ -321,8 +320,15 @@ enum TimelineEngine {
                 TimelineMilestone(kind: kind, name: $0.name, artist: $0.artist, milestone: $0.milestone, achievedAt: $0.achievedAt)
             }
         }
+        return all
+    }
+
+    /// Every milestone threshold crossed (total + per artist/album/track),
+    /// bucketed by the local month it happened in — reuses `MilestonesEngine`'s
+    /// cumulative walk rather than a second copy of it.
+    private static func monthlyMilestones(scrobbles: [ScrobbleSnapshot]) -> [Date: [TimelineMilestone]] {
         var byMonth: [Date: [TimelineMilestone]] = [:]
-        for m in all {
+        for m in allMilestones(scrobbles: scrobbles) {
             byMonth[TrendEngine.bucketStart(m.achievedAt, granularity: .month), default: []].append(m)
         }
         return byMonth.mapValues {

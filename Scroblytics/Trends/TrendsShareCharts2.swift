@@ -371,7 +371,6 @@ struct ShareRankBumpChart: View {
     let points: Bool
     let height: CGFloat
 
-    private static let palette: [Color] = [.blue, .green, .orange, .purple, .red, .teal, .pink, .yellow, .indigo, .brown]
     private var shown: [(index: Int, series: TrendsRankBump.Series)] { Array(data.series.enumerated().prefix(lines).map { ($0.offset, $0.element) }) }
     private func height(_ rank: Int) -> Double { Double(data.topN + 1 - rank) }
     private func run(_ series: TrendsRankBump.Series, _ bucket: Int) -> Int {
@@ -388,12 +387,12 @@ struct ShareRankBumpChart: View {
                     ForEach(data.buckets) { bucket in
                         if let rank = item.series.ranks[safe: bucket.index] ?? nil {
                             LineMark(x: .value("Date", bucket.start), y: .value("Rank", height(rank)), series: .value("Item", "\(item.index)-\(run(item.series, bucket.index))"))
-                                .foregroundStyle(Self.palette[item.index % Self.palette.count])
+                                .foregroundStyle(RankBumpColors.color(item.index, scheme: palette.colorScheme))
                                 .lineStyle(StrokeStyle(lineWidth: 3))
                                 .interpolationMethod(.linear)
                             if points {
                                 PointMark(x: .value("Date", bucket.start), y: .value("Rank", height(rank)))
-                                    .foregroundStyle(Self.palette[item.index % Self.palette.count]).symbolSize(55)
+                                    .foregroundStyle(RankBumpColors.color(item.index, scheme: palette.colorScheme)).symbolSize(55)
                             }
                         }
                     }
@@ -411,7 +410,7 @@ struct ShareRankBumpChart: View {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(shown, id: \.series.id) { item in
                         HStack(spacing: 6) {
-                            Circle().fill(Self.palette[item.index % Self.palette.count]).frame(width: 8, height: 8)
+                            Circle().fill(RankBumpColors.color(item.index, scheme: palette.colorScheme)).frame(width: 8, height: 8)
                             Text("#\(item.series.overallRank)").font(AppTypography.denseBadge.monospacedDigit()).foregroundStyle(.secondary)
                             Text(item.series.title).font(AppTypography.compactMetadata).lineLimit(1)
                             if let subtitle = item.series.subtitle { Text(subtitle).font(AppTypography.compactMetadata).foregroundStyle(.secondary).lineLimit(1) }

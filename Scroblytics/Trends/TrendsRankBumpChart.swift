@@ -28,7 +28,7 @@ struct TrendsRankBumpChart: View {
 
     private var entity: QueryTarget { QueryTarget(rawValue: entityRaw) ?? .artist }
     private var metric: TrendsMetric { TrendsMetric(rawValue: metricRaw) ?? .plays }
-    private static let palette: [Color] = [.blue, .green, .orange, .purple, .red, .teal, .pink, .yellow, .indigo, .brown]
+    @Environment(\.colorScheme) private var colorScheme
     private struct ComputeKey: Equatable { let entity: QueryTarget; let topN: Int; let metric: TrendsMetric; let inputs: Inputs }
     private struct NativeKey: Equatable { let compute: ComputeKey; let ready: Bool }
 
@@ -92,7 +92,7 @@ struct TrendsRankBumpChart: View {
     /// #1 is drawn at the top: the vertical position is the rank counted from the bottom of the chart.
     private func height(_ rank: Int, _ data: TrendsRankBump) -> Double { Double(data.topN + 1 - rank) }
 
-    private func color(_ index: Int) -> Color { Self.palette[index % Self.palette.count] }
+    private func color(_ index: Int) -> Color { RankBumpColors.color(index, scheme: colorScheme) }
 
     /// The picture each line carries: an artist's own; an album's cover; for a track its own saved picture, else its artist's. A line with no
     /// picture saved stays a plain coloured dot.
@@ -277,4 +277,21 @@ struct TrendsRankBumpChart: View {
 private struct FlowLegend<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View { AskFlowLayout(spacing: 14) { content } }
+}
+
+/// The line colours of the rankings chart (on screen and in its shared picture), in a fixed order. They are the system colours
+/// except two: the system pink sat next to red and indigo next to blue (hard to tell apart on a chart where every line can cross
+/// every other), so slot 7 is a lighter or deeper pink and slot 9 a grey, each chosen per appearance. Checked so that every pair
+/// stays apart for full colour vision in both light and dark; yellow and orange are the closest pair left.
+enum RankBumpColors {
+    private static let system: [Color] = [.blue, .green, .orange, .purple, .red, .teal, .pink, .yellow, .indigo, .brown]
+
+    static func color(_ index: Int, scheme: ColorScheme) -> Color {
+        let slot = index % system.count
+        switch slot {
+        case 6: return scheme == .dark ? Color(red: 1.0, green: 0.561, blue: 0.784) : Color(red: 0.957, green: 0.447, blue: 0.714)  // #FF8FC8 / #F472B6
+        case 8: return scheme == .dark ? Color(red: 0.820, green: 0.820, blue: 0.839) : Color(red: 0.282, green: 0.282, blue: 0.290)  // #D1D1D6 / #48484A
+        default: return system[slot]
+        }
+    }
 }

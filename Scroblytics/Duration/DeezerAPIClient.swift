@@ -136,24 +136,25 @@ actor DeezerAPIClient {
     ///    tracks simply aren't indexed by track search at all even though the
     ///    album's own tracklist carries them with a real duration.
     func fetchTrackDuration(artist: String, track: String, album: String?) async throws -> Int? {
-        if let exact = try await searchTrack(query: "artist:\"\(artist)\" track:\"\(track)\""), let duration = exact.duration, duration > 0 {
+        // Each search takes only a result that is this song (`isSameSong`): a broad search otherwise returns the artist's best-known song.
+        if let exact = try await searchSameSong(query: "artist:\"\(artist)\" track:\"\(track)\"", artist: artist, track: track), let duration = exact.duration, duration > 0 {
             return duration
         }
 
-        if let fallback = try await searchTrack(query: "\(artist) \(track)"), let duration = fallback.duration, duration > 0 {
+        if let fallback = try await searchSameSong(query: "\(artist) \(track)", artist: artist, track: track), let duration = fallback.duration, duration > 0 {
             return duration
         }
 
         let bareTitle = stripParentheticalAnnotations(track)
         if !bareTitle.isEmpty, bareTitle != track {
-            if let stripped = try await searchTrack(query: "\(artist) \(bareTitle)"), let duration = stripped.duration, duration > 0 {
+            if let stripped = try await searchSameSong(query: "\(artist) \(bareTitle)", artist: artist, track: track), let duration = stripped.duration, duration > 0 {
                 return duration
             }
         }
 
         let spacedTitle = spaceOutApostrophes(track)
         if !spacedTitle.isEmpty, spacedTitle != track, spacedTitle != bareTitle {
-            if let spaced = try await searchTrack(query: "\(artist) \(spacedTitle)"), let duration = spaced.duration, duration > 0 {
+            if let spaced = try await searchSameSong(query: "\(artist) \(spacedTitle)", artist: artist, track: track), let duration = spaced.duration, duration > 0 {
                 return duration
             }
         }
@@ -168,19 +169,23 @@ actor DeezerAPIClient {
     }
 
     /// Fetches a track's tempo. Search results carry no `bpm`, so this finds the track (exact, then unquoted, then
-    /// with `(...)`/`[...]` tags stripped) and reads its full record. A result by a different artist is skipped — a
-    /// wrong tempo is worse than none. Deezer reports 0 when it never detected one, which is a genuine miss (`nil`);
+    /// with `(...)`/`[...]` tags stripped) and reads its full record. A result that isn't this song (another artist, or the
+    /// artist's best-known song returned for a title Deezer doesn't have) is skipped — a wrong tempo is worse than none. Deezer reports 0 when it never detected one, which is a genuine miss (`nil`);
     /// a network or API failure throws so it is never cached as one.
     func fetchTrackBPM(artist: String, track: String) async throws -> Double? {
         let bareTitle = stripParentheticalAnnotations(track)
         var queries = ["artist:\"\(artist)\" track:\"\(track)\"", "\(artist) \(track)"]
         if !bareTitle.isEmpty, bareTitle != track { queries.append("\(artist) \(bareTitle)") }
         for query in queries {
-            guard let match = try await searchTrack(query: query), let id = match.id,
-                  TextNormalization.trackMatchesArtistContext(trackArtist: match.artist?.name ?? "", context: artist) else { continue }
-            let response: TrackDetailResponse = try await request(url: URL(string: "https://api.deezer.com/track/\(id)")!)
-            if let error = response.error { throw DeezerAPIError.api(message: error.message ?? error.type ?? "unknown") }
-            if let bpm = response.bpm, bpm > 0 { return bpm }
+            // Deezer often has no tempo (0) on one copy of a song and has it on another (a remaster, another release),
+            // so up to three copies of this song are read before it counts as a miss.
+            let matches = try await searchSameSongs(query: query, artist: artist, track: track).compactMap(\.id).prefix(3)
+            guard !matches.isEmpty else { continue }
+            for id in matches {
+                let response: TrackDetailResponse = try await request(url: URL(string: "https://api.deezer.com/track/\(id)")!)
+                if let error = response.error { throw DeezerAPIError.api(message: error.message ?? error.type ?? "unknown") }
+                if let bpm = response.bpm, bpm > 0 { return bpm }
+            }
             return nil
         }
         return nil
@@ -287,6 +292,53 @@ actor DeezerAPIClient {
             throw DeezerAPIError.api(message: error.message ?? error.type ?? "unknown")
         }
         return response.data?.first
+    }
+
+    /// The first of the top results that is the song asked for (`isSameSong`), or nil. Looks past the first result, which a broad
+    /// search often fills with a different song by the same artist.
+    private func searchSameSong(query: String, artist: String, track: String) async throws -> TrackResult? {
+        try await searchSameSongs(query: query, artist: artist, track: track).first
+    }
+
+    /// Every one of the top results that is the song asked for, in Deezer's order.
+    private func searchSameSongs(query: String, artist: String, track: String) async throws -> [TrackResult] {
+        var components = URLComponents(string: "https://api.deezer.com/search/track")!
+        components.queryItems = [.init(name: "q", value: query), .init(name: "limit", value: "5")]
+        let response: TrackSearchResponse = try await request(url: components.url!)
+        if let error = response.error {
+            throw DeezerAPIError.api(message: error.message ?? error.type ?? "unknown")
+        }
+        return (response.data ?? []).filter { Self.isSameSong(resultArtist: $0.artist?.name ?? "", resultTitle: $0.title ?? "", artist: artist, track: track) }
+    }
+
+    /// Whether a Deezer result is the song asked for: the same artist (a credit naming them counts, and any artist for a Various
+    /// Artists play; "&" and "and" are the same), and the same title once edition and recording notes, "feat." credits, brackets,
+    /// apostrophes and a spelled-out contraction are set aside ("Song - 2011 Remaster", "Song (Live)" and "Song" are one title;
+    /// "Might've", "Mightve" and "Might Have" too).
+    nonisolated static func isSameSong(resultArtist: String, resultTitle: String, artist: String, track: String) -> Bool {
+        let andFolded = { (name: String) in name.replacingOccurrences(of: #"\s+(&|and)\s+"#, with: " and ", options: [.regularExpression, .caseInsensitive]) }
+        guard !resultTitle.isEmpty,
+              TextNormalization.trackMatchesArtistContext(trackArtist: resultArtist, context: artist)
+                || TextNormalization.trackMatchesArtistContext(trackArtist: andFolded(resultArtist), context: andFolded(artist)) else { return false }
+        func keys(_ title: String) -> Set<String> {
+            let expanded = expandingContractions(title)
+            let bare = { (t: String) in
+                t.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]\s*"#, with: " ", options: .regularExpression)
+            }
+            let folded = [title, expanded, bare(title), bare(expanded)].map(TextNormalization.normalizeTrackTitleFolded)
+            let noApostrophes = folded.map { $0.replacingOccurrences(of: "['\u{2019}]", with: "", options: .regularExpression) }
+            return Set((folded + noApostrophes).filter { !$0.isEmpty })
+        }
+        return !keys(resultTitle).isDisjoint(with: keys(track))
+    }
+
+    /// "Might've" → "Might have", "Don't" → "Do not": Deezer sometimes spells a title's contractions out.
+    nonisolated private static func expandingContractions(_ title: String) -> String {
+        var result = title.replacingOccurrences(of: "\u{2019}", with: "'")
+        for (short, long) in [("n't", " not"), ("'ve", " have"), ("'ll", " will"), ("'re", " are"), ("'m", " am"), ("'d", " would")] {
+            result = result.replacingOccurrences(of: short, with: long, options: .caseInsensitive)
+        }
+        return result
     }
 
     private func searchAlbumId(artist: String, album: String) async throws -> Int? {

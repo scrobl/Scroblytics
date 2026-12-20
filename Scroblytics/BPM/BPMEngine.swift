@@ -452,12 +452,38 @@ enum BPMChecks {
               cell("timeSignature", "Song A") == .value(.text("4/4")) && cell("musicalKey", "Song A") == .value(.text("Cm"))
                 && cell("timeSignature", "Song B") == .missing && cell("musicalKey", "Song B") == .missing)
 
-        print(failures == 0 ? "ALL CHECKS PASSED" : "\(failures) CHECK(S) FAILED")
-        // SCROBLYTICS_BPM_LIVE="Artist|Track": also asks Deezer for that one track's tempo (sends only those two names).
-        if let live = ProcessInfo.processInfo.environment["SCROBLYTICS_BPM_LIVE"] {
-            let parts = live.split(separator: "|", maxSplits: 1).map(String.init)
-            guard parts.count == 2 else { exit(2) }
-            Task {
+        // Deezer matching: a result counts only when it is the song asked for.
+        let same = { (ra: String, rt: String, a: String, t: String) in DeezerAPIClient.isSameSong(resultArtist: ra, resultTitle: rt, artist: a, track: t) }
+        check("Deezer: the same artist and title is the song", same("Artist A", "Song One", "Artist A", "Song One"))
+        check("Deezer: case, punctuation and edition notes don't matter",
+              same("ARTIST A", "Song One - 2011 Remaster", "Artist A", "song one") && same("Artist A", "Song One", "Artist A", "Song One (Remastered)")
+                && same("Artist A", "Song One [Live]", "Artist A", "Song One (Live)") && same("Artist A", "Song One (feat. Artist B)", "Artist A", "Song One"))
+        check("Deezer: an artist's other song is never taken for this one",
+              !same("Artist A", "Best Known Song", "Artist A", "Song One") && !same("Artist A", "Best Known Song", "Artist A", "Song One (Artist C Cover)"))
+        check("Deezer: a cover note or a dash note is set aside, the title still has to match",
+              same("Artist A", "Song One", "Artist A", "Song One (Artist C Cover)") && same("Artist A", "Song One", "Artist A", "Song One - (Artist C Acoustic Cover)"))
+        check("Deezer: another artist's song with the same title is not this one", !same("Artist Z", "Song One", "Artist A", "Song One"))
+        check("Deezer: a credit naming the artist counts, and any artist for Various Artists",
+              same("Artist A & Artist B", "Song One", "Artist A", "Song One") && same("Artist Z", "Song One", "Various Artists", "Song One"))
+        check("Deezer: a spelled-out contraction is the same title", same("Artist A", "What Might Have Been", "Artist A", "What Might've Been"))
+        check("Deezer: a title written without its apostrophes is the same title",
+              same("Artist A", "Once in Artist B's Town", "Artist A", "Once In Artist Bs Town") && same("Artist A", "It's Song Time!", "Artist A", "Its Song Time!"))
+        check("Deezer: \"&\" and \"and\" in an artist's name are the same", same("Artist A & Artist B", "Song One", "Artist A and Artist B", "Song One"))
+        check("Deezer: an empty result title is never a match", !same("Artist A", "", "Artist A", "Song One"))
+
+        let syncFailures = failures
+        Task {
+            var asyncFailures = 0
+            for (name, ok, detail) in await deezerStubChecks() {
+                print("\(ok ? "PASS" : "FAIL")  \(name)\(ok || detail.isEmpty ? "" : " — " + detail)")
+                if !ok { asyncFailures += 1 }
+            }
+            let total = syncFailures + asyncFailures
+            print(total == 0 ? "ALL CHECKS PASSED" : "\(total) CHECK(S) FAILED")
+            // SCROBLYTICS_BPM_LIVE="Artist|Track": also asks Deezer for that one track's tempo (sends only those two names).
+            if let live = ProcessInfo.processInfo.environment["SCROBLYTICS_BPM_LIVE"] {
+                let parts = live.split(separator: "|", maxSplits: 1).map(String.init)
+                guard parts.count == 2 else { exit(2) }
                 do {
                     let bpm = try await DeezerAPIClient().fetchTrackBPM(artist: parts[0], track: parts[1])
                     print("LIVE Deezer \(parts[0]) — \(parts[1]): \(bpm.map { String($0) } ?? "no tempo")")
@@ -466,11 +492,59 @@ enum BPMChecks {
                         print("LIVE GetSongBPM \(parts[0]) — \(parts[1]): \(found.map { "\($0.bpm) \($0.timeSignature ?? "-") \($0.musicalKey ?? "-")" } ?? "no tempo")")
                     } else { print("LIVE GetSongBPM: no key") }
                 } catch { print("LIVE Deezer failed: \(error)") }
-                exit(failures == 0 ? 0 : 1)
             }
-            return
+            exit(total == 0 ? 0 : 1)
         }
-        exit(failures == 0 ? 0 : 1)
+    }
+
+    /// The Deezer lookups end to end against canned answers (a stub transport; nothing is sent): a broad search that returns the
+    /// artist's best-known song is skipped, the right song further down the results is found, and a miss stays a miss.
+    private static func deezerStubChecks() async -> [(String, Bool, String)] {
+        typealias Stub = FirstRunChecks.StubTransport
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [Stub.self]
+        let client = DeezerAPIClient(session: URLSession(configuration: configuration))
+        func hit(_ id: Int, _ artist: String, _ title: String, duration: Int) -> String {
+            #"{"id":\#(id),"title":"\#(title)","duration":\#(duration),"artist":{"name":"\#(artist)"},"album":{"id":1}}"#
+        }
+        // Exact searches (with artist:"…" track:"…") find nothing; broad ones return the artist's best-known song first,
+        // and for "Song Two" the right song second.
+        Stub.responder = { request in
+            let url = request.url!.absoluteString.removingPercentEncoding ?? ""
+            if url.contains("/track/1") { return (200, #"{"bpm":128}"#) }
+            if url.contains("/track/2") { return (200, #"{"bpm":96.5}"#) }
+            if url.contains("/track/3") { return (200, #"{"bpm":0}"#) }
+            if url.contains("/track/4") { return (200, #"{"bpm":110}"#) }
+            guard url.contains("/search/track") else { return (404, "{}") }
+            if url.contains("artist:") { return (200, #"{"data":[]}"#) }
+            if url.contains("Song Three") {
+                return (200, #"{"data":["# + hit(3, "Artist A", "Song Three", duration: 200) + "," + hit(4, "Artist A", "Song Three (Remastered)", duration: 200) + "]}")
+            }
+            if url.contains("Song Two") {
+                return (200, #"{"data":["# + hit(1, "Artist A", "Best Known Song", duration: 240) + "," + hit(2, "Artist A", "Song Two (Remastered)", duration: 187) + "]}")
+            }
+            return (200, #"{"data":["# + hit(1, "Artist A", "Best Known Song", duration: 240) + "]}")
+        }
+        let wasOffline = ConnectivityGate.isOffline
+        ConnectivityGate.set(offline: false)
+        defer { ConnectivityGate.set(offline: wasOffline) }
+        var results: [(String, Bool, String)] = []
+        do {
+            let wrongBPM = try await client.fetchTrackBPM(artist: "Artist A", track: "Song One (Artist C Cover)")
+            results.append(("Deezer tempo: the artist's best-known song is not taken for a song Deezer doesn't have", wrongBPM == nil, "\(String(describing: wrongBPM))"))
+            let rightBPM = try await client.fetchTrackBPM(artist: "Artist A", track: "Song Two")
+            results.append(("Deezer tempo: the right song further down the results is used", rightBPM == 96.5, "\(String(describing: rightBPM))"))
+            let laterCopy = try await client.fetchTrackBPM(artist: "Artist A", track: "Song Three")
+            results.append(("Deezer tempo: a copy with no tempo (0) is passed over for another copy of the song that has one", laterCopy == 110, "\(String(describing: laterCopy))"))
+            let wrongLength = try await client.fetchTrackDuration(artist: "Artist A", track: "Song One", album: nil)
+            results.append(("Deezer length: the artist's best-known song is not taken for a song Deezer doesn't have", wrongLength == nil, "\(String(describing: wrongLength))"))
+            let rightLength = try await client.fetchTrackDuration(artist: "Artist A", track: "Song Two", album: nil)
+            results.append(("Deezer length: the right song further down the results is used", rightLength == 187, "\(String(describing: rightLength))"))
+        } catch {
+            results.append(("Deezer stub lookups run without an error", false, "\(error)"))
+        }
+        Stub.responder = { _ in nil }
+        return results
     }
 }
 #endif

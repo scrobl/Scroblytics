@@ -246,6 +246,8 @@ enum LibraryHealthChecks {
         let state = try context.fetch(FetchDescriptor<SyncState>())[0]
         state.lastSyncedAt = now
         context.insert(LovedTrackEntry(cacheKey: TextNormalization.lovedKey(artist: "Artist A", track: "Song two"), artist: "Artist A", track: "Song two"))
+        // Loved under a name no play uses (the song was renamed after it was loved).
+        context.insert(LovedTrackEntry(cacheKey: TextNormalization.lovedKey(artist: "Artist A", track: "Old song one"), artist: "Artist A", track: "Old song one"))
         let broken = AutoPlaylist(name: "Playlist one", recipeKind: "none", recipeData: Data(), sourceSummary: "")
         broken.lastStatus = AutoPlaylistStatus.playlistMissing.rawValue
         let waiting = AutoPlaylist(name: "Playlist two", recipeKind: "none", recipeData: Data(), sourceSummary: "")
@@ -315,6 +317,7 @@ enum LibraryHealthChecks {
         check("with Music closed its five checks are skipped", Set(closed.skipped) == Set(HealthCheck.allCases.filter(\.needsMusic)) && closed.skipped.count == 5,
               "\(closed.skipped)")
         check("and the others run", closed.failed.isEmpty && store.state.lastCheckedAt != nil, "\(closed.failed)")
+        check("loves without plays need no Music", store.state[.staleLoves]?.status == .found, "\(String(describing: store.state[.staleLoves]?.status))")
 
         await store.runAll(container: container, runner: runner())
         let state1 = store.state
@@ -340,7 +343,11 @@ enum LibraryHealthChecks {
         check("the album with no picture is the one looked up, not the one still waiting", state1[.albumPictures]?.examples.map(\.title) == ["Album one — Artist A"],
               "\(state1[.albumPictures]?.examples ?? [])")
         expect(.unscrobbled, 1)
+        // "Old song one" is an uncertain near match of "Song one" in Music, which the loved check doesn't count; the next check does.
         expect(.loved, 1)
+        expect(.staleLoves, 1)
+        check("the love with no plays is the one under the old name", state1[.staleLoves]?.examples.map(\.title) == ["Old song one — Artist A"],
+              "\(state1[.staleLoves]?.examples ?? [])")
         expect(.releaseYear, 1)
         expect(.noAlbum, 1)
         // Song three was never scrobbled, so the gaps are among scrobbled songs only: "Song five" is the one missing from the library.

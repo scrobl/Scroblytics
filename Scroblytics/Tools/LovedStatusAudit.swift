@@ -235,6 +235,59 @@ enum LovedStatusAuditEngine {
     /// `decisions` change what is matched, never what is stored: a **same track** verdict makes the Apple Music spelling
     /// count as the Last.fm one, so ordinary exact matching then pairs them (loved on both agrees; loved on one side only
     /// is a confirmed discrepancy); a **different tracks** verdict stops that pairing being suggested.
+    /// Loves whose name no scrobble uses, matched the way the audit matches (editions such as "Remastered" ignored), in the loved list's
+    /// order. The same songs as the audit's "Loved, no scrobbles" rows, but without reading Music.
+    nonisolated static func lovedWithoutScrobbles(lovedOnLastfm: [Entry], history: [Entry]) -> [Entry] {
+        func key(_ e: Entry) -> String { AppleMusicMatcher.durationMatchKey(artist: e.artist, track: e.track) }
+        let historyKeys = Set(history.map(key))
+        var seen = Set<String>()
+        return lovedOnLastfm.filter { e in
+            let k = key(e)
+            return !historyKeys.contains(k) && seen.insert(k).inserted
+        }
+    }
+
+    /// One song loved more than once under spellings the audit counts as the same song ("&" and "and", "Mr." and "Mr") but that
+    /// differ by more than case and spacing, so places that compare loves exactly (Goals) see two songs. `extra` is a spelling to unlove;
+    /// `kept` is the one with the most plays under its exact name.
+    struct LovedTwice: Sendable, Equatable {
+        let extra: Entry
+        let kept: Entry
+        let extraPlays: Int
+        let keptPlays: Int
+    }
+
+    /// Songs loved under two or more such spellings, one result per spelling beyond the most played. Songs with no plays under any
+    /// spelling are left to `lovedWithoutScrobbles`.
+    nonisolated static func lovedTwice(lovedOnLastfm: [Entry], history: [Entry]) -> [LovedTwice] {
+        func song(_ e: Entry) -> String { AppleMusicMatcher.durationMatchKey(artist: e.artist, track: e.track) }
+        func exact(_ e: Entry) -> String { NameKeys.foldedKey(TextNormalization.lovedKey(artist: e.artist, track: e.track)) }
+        var plays: [String: Int] = [:]
+        var songsPlayed = Set<String>()
+        for e in history {
+            plays[exact(e), default: 0] += 1
+            songsPlayed.insert(song(e))
+        }
+        var order: [String] = []
+        var spellings: [String: [Entry]] = [:]
+        for e in lovedOnLastfm {
+            let s = song(e)
+            if spellings[s] == nil { order.append(s) }
+            if !(spellings[s] ?? []).contains(where: { exact($0) == exact(e) }) { spellings[s, default: []].append(e) }
+        }
+        var result: [LovedTwice] = []
+        for s in order where songsPlayed.contains(s) {
+            let group = spellings[s] ?? []
+            guard group.count > 1 else { continue }
+            let ranked = group.enumerated().sorted { (plays[exact($0.element)] ?? 0, -$0.offset) > (plays[exact($1.element)] ?? 0, -$1.offset) }.map(\.element)
+            let kept = ranked[0]
+            for extra in ranked.dropFirst() {
+                result.append(LovedTwice(extra: extra, kept: kept, extraPlays: plays[exact(extra)] ?? 0, keptPlays: plays[exact(kept)] ?? 0))
+            }
+        }
+        return result
+    }
+
     nonisolated static func audit(lovedOnLastfm: [Entry], history: [Entry], apple: AppleMusicSnapshot, decisions: [Decision] = []) -> LovedAudit {
         func key(_ e: Entry) -> String { AppleMusicMatcher.durationMatchKey(artist: e.artist, track: e.track) }
         func appleEntry(_ t: AppleMusicSnapshot.Track) -> Entry { Entry(artist: t.artist, track: t.name) }

@@ -43,7 +43,7 @@ final class LibraryHealthRunner {
 
     /// The order the checks run in: the quick ones first, so the page fills in while the slower ones read.
     static let runOrder: [HealthCheck] = [
-        .sync, .historyRecheck, .backup, .playlists, .goals, .oddNames, .staleRecords, .originChanged, .duplicates, .releaseDate, .albumMatch,
+        .sync, .historyRecheck, .backup, .playlists, .goals, .staleLoves, .oddNames, .staleRecords, .originChanged, .duplicates, .releaseDate, .albumMatch,
         .mergedEditions, .songLengths, .albumPictures, .unscrobbled, .loved, .releaseYear, .noAlbum, .libraryGaps,
     ]
 
@@ -57,6 +57,7 @@ final class LibraryHealthRunner {
             case .backup: return backup()
             case .playlists: return try playlists()
             case .goals: return try await goals()
+            case .staleLoves: return try await staleLoves()
             case .oddNames: return try await oddNames()
             case .staleRecords: return await staleRecords()
             case .duplicates: return try await duplicates()
@@ -443,6 +444,36 @@ final class LibraryHealthRunner {
             },
             subtitle: "Last.fm accepts them for about \(UnscrobbledPlaysScrobbling.windowDays) days; the oldest has \(deadline)",
             note: "Only plays that can still be sent are counted.", urgent: true
+        ))
+    }
+
+    /// Loves Last.fm keeps under a name no scrobble uses: a song renamed or edited after it was loved keeps its love under the old name,
+    /// so its plays count for nothing that follows loves (Goals, the Loved filters). Needs no Music: the loved list and the scrobbles.
+    private func staleLoves() async throws -> HealthOutcome {
+        let loves = try context.fetch(FetchDescriptor<LovedTrackEntry>()).map { LovedStatusAuditEngine.Entry(artist: $0.artist, track: $0.track) }
+        guard !loves.isEmpty else { return .clean }
+        let raw = try await rawPlays()
+        let (stale, twice) = await Task.detached(priority: .userInitiated) {
+            let history = raw.map { LovedStatusAuditEngine.Entry(artist: $0.artistName, track: $0.trackName) }
+            return (LovedStatusAuditEngine.lovedWithoutScrobbles(lovedOnLastfm: loves, history: history),
+                    LovedStatusAuditEngine.lovedTwice(lovedOnLastfm: loves, history: history))
+        }.value
+        let staleItems = stale.map {
+            HealthItem(key: "stalelove\u{1F}\($0.artist)\u{1F}\($0.track)", title: "\($0.track) — \($0.artist)",
+                       detail: "Loved on Last.fm; no scrobble uses this name", artist: $0.artist)
+        }
+        let twiceItems = twice.map {
+            HealthItem(key: "lovedtwice\u{1F}\($0.extra.artist)\u{1F}\($0.extra.track)", title: "\($0.extra.track) — \($0.extra.artist)",
+                       detail: "Also loved as “\($0.kept.track)”, which has \(Self.plural($0.keptPlays, "play", "plays")); this spelling has \($0.extraPlays == 0 ? "none" : Self.plural($0.extraPlays, "play", "plays"))",
+                       artist: $0.extra.artist)
+        }
+        var parts: [String] = []
+        if !stale.isEmpty { parts.append("\(Self.plural(stale.count, "love", "loves")) under a name none of your scrobbles uses") }
+        if !twice.isEmpty { parts.append("\(Self.plural(twice.count, "song", "songs")) loved twice under different spellings") }
+        return .of(HealthFindings(
+            items: staleItems + twiceItems,
+            subtitle: parts.joined(separator: ", "),
+            note: "Last.fm keeps a love as the artist and title it had when you loved it. Renaming the song in Music or editing its scrobbles leaves the love under the old name, so plays under the new name don’t count toward it (in Goals, for example). Unlove the old name on Last.fm and love the one you play. A song loved twice under spellings that differ only by “&” and “and” or similar punctuation counts as two songs in Goals; unlove the spelling you don’t play. The Loved Status Audit treats those spellings as one song, so it lists only the first kind."
         ))
     }
 

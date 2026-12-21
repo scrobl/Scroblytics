@@ -14,7 +14,7 @@ extension HealthCheck {
         case .unscrobbled: .unscrobbledPlays
         case .playlists: .autoPlaylists
         case .duplicates: .duplicateScrobbles
-        case .loved: .lovedStatusAudit
+        case .loved, .staleLoves: .lovedStatusAudit
         case .releaseDate, .albumMatch, .mergedEditions, .songLengths, .albumPictures: .missingData
         case .releaseYear: .releaseYearAudit
         case .oddNames: .nameCorrections

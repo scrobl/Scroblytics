@@ -99,6 +99,19 @@ enum LovedAuditChecks {
         let found = Set(base.rows.filter(\.isLovedWithoutScrobbles).map(\.track))
         check("loved, no scrobbles equals loved names minus scrobbled names", found == expected && base.lovedWithoutScrobblesCount == expected.count, "\(found) vs \(expected)")
         check("…and it names Sunhouse (scrobbled only as “Sun House”), not the ones with plays", found == ["Sunhouse"])
+        let withoutMusic = LovedStatusAuditEngine.lovedWithoutScrobbles(lovedOnLastfm: loved, history: history)
+        check("the library report\u{2019}s list without Music is the same songs", Set(withoutMusic.map(\.track)) == found && withoutMusic.count == found.count, "\(withoutMusic.map(\.track))")
+        // Loved twice: one song under two spellings the audit treats as one ("&" and "and"), which exact comparisons see as two.
+        let twiceLoves = [E(artist: "Artist T", track: "Me & You"), E(artist: "Artist T", track: "Me and You"), E(artist: "Artist T", track: "ME AND YOU"),
+                          E(artist: "Artist T", track: "Never & Played"), E(artist: "Artist T", track: "Never and Played"), E(artist: "Artist T", track: "Alone")]
+        let twiceHistory = [E(artist: "Artist T", track: "Me and You"), E(artist: "Artist T", track: "Me and You"), E(artist: "Artist T", track: "Alone")]
+        let twice = LovedStatusAuditEngine.lovedTwice(lovedOnLastfm: twiceLoves, history: twiceHistory)
+        check("a song loved as “Me & You” and “Me and You” is reported once, the unplayed spelling as the extra",
+              twice.count == 1 && twice.first?.extra.track == "Me & You" && twice.first?.kept.track == "Me and You" && twice.first?.keptPlays == 2 && twice.first?.extraPlays == 0,
+              "\(twice)")
+        check("…a spelling that differs only by case isn\u{2019}t a second love, and a song with no plays at all is left to the other list",
+              !twice.contains { $0.extra.track == "ME AND YOU" || $0.extra.track.hasPrefix("Never") }
+                && LovedStatusAuditEngine.lovedWithoutScrobbles(lovedOnLastfm: twiceLoves, history: twiceHistory).map(\.track) == ["Never & Played"], "\(twice)")
         check("…the same after a “same track” decision (the Last.fm name still has no plays)", Set(aSame.rows.filter(\.isLovedWithoutScrobbles).map(\.track)) == ["Sunhouse"])
 
         // Tidy-up: a decision whose tracks no longer exist on one side can go; one that still applies stays.

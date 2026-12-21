@@ -155,6 +155,11 @@ final class LibraryHealthStore {
                 $0.filter = .all
                 $0.hasRun = true
             }
+        case .staleLoves:
+            change(LovedStatusAuditView.Options.self, LovedStatusAuditView.toolId, .init()) {
+                $0.filter = .lovedNoScrobbles
+                $0.hasRun = true
+            }
         case .noAlbum:
             change(SongsWithoutAlbumsView.Options.self, SongsWithoutAlbumsView.toolId, .init()) {
                 $0.group = .noAlbum

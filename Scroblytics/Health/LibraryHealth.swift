@@ -6,7 +6,7 @@ import Foundation
 
 /// One thing the report checks, in the order the report lists them within a group.
 enum HealthCheck: String, CaseIterable, Codable, Identifiable, Sendable {
-    case unscrobbled, playlists, backup, sync, historyRecheck, duplicates, loved, releaseDate, releaseYear, albumMatch, mergedEditions,
+    case unscrobbled, playlists, backup, sync, historyRecheck, duplicates, loved, staleLoves, releaseDate, releaseYear, albumMatch, mergedEditions,
          songLengths, albumPictures,
          oddNames, staleRecords, originChanged, noAlbum, libraryGaps, goals
 
@@ -21,6 +21,7 @@ enum HealthCheck: String, CaseIterable, Codable, Identifiable, Sendable {
         case .historyRecheck: "Play totals differ from Last.fm"
         case .duplicates: "Plays that look counted twice"
         case .loved: "Loved and Favorite disagree"
+        case .staleLoves: "Loves with no plays under that name"
         case .releaseDate: "Albums with no release date"
         case .releaseYear: "Release year differs from Apple Music"
         case .albumMatch: "Uncertain album matches"
@@ -46,6 +47,7 @@ enum HealthCheck: String, CaseIterable, Codable, Identifiable, Sendable {
         case .historyRecheck: "play totals"
         case .duplicates: "plays counted twice"
         case .loved: "loved and favorite"
+        case .staleLoves: "loves without plays"
         case .releaseDate: "release dates"
         case .releaseYear: "release years"
         case .albumMatch: "album matches"
@@ -71,6 +73,7 @@ enum HealthCheck: String, CaseIterable, Codable, Identifiable, Sendable {
         case .historyRecheck: "Play totals"
         case .duplicates: "Plays counted twice"
         case .loved: "Loved and Favorite"
+        case .staleLoves: "Loves without plays"
         case .releaseDate: "Release dates"
         case .releaseYear: "Release years"
         case .albumMatch: "Album matches"
@@ -96,6 +99,7 @@ enum HealthCheck: String, CaseIterable, Codable, Identifiable, Sendable {
         case .historyRecheck: "A difference from Last.fm’s play total the last sync couldn’t settle"
         case .duplicates: "The same play scrobbled more than once"
         case .loved: "Songs loved on Last.fm but not a favorite in Music, or the other way round"
+        case .staleLoves: "Songs loved on Last.fm under a name none of your scrobbles uses"
         case .releaseDate: "Most-played albums with no release date"
         case .releaseYear: "Albums whose year differs from Apple Music’s"
         case .albumMatch: "Most-played albums whose Last.fm match is uncertain"
@@ -115,7 +119,7 @@ enum HealthCheck: String, CaseIterable, Codable, Identifiable, Sendable {
     var needsMusic: Bool {
         switch self {
         case .unscrobbled, .loved, .releaseYear, .noAlbum, .libraryGaps: true
-        case .playlists, .backup, .sync, .historyRecheck, .duplicates, .releaseDate, .albumMatch, .mergedEditions, .songLengths,
+        case .playlists, .backup, .sync, .historyRecheck, .duplicates, .staleLoves, .releaseDate, .albumMatch, .mergedEditions, .songLengths,
              .albumPictures, .oddNames, .staleRecords, .originChanged, .goals: false
         }
     }
@@ -123,7 +127,7 @@ enum HealthCheck: String, CaseIterable, Codable, Identifiable, Sendable {
     /// Where the fixing happens when it can't be done in Scroblytics.
     var fixElsewhere: HealthFixPlace? {
         switch self {
-        case .duplicates: .lastfm
+        case .duplicates, .staleLoves: .lastfm
         case .noAlbum, .libraryGaps: .music
         default: nil
         }

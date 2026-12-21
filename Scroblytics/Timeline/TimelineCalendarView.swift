@@ -130,8 +130,14 @@ final class TimelineCalendarModel {
                 isBuilding = false
             }
             weather = await offMain { WeatherSnapshot.load() }
-            lovedSet = LovedTracksEngine.lovedSet(context: context)
-            imageLookup = try ImageResolutionEngine.imageLookup(context: context)
+            // Read in a background context: the picture lookup alone takes a noticeable moment on a large library.
+            let (loved, images) = try await offMain(priority: .userInitiated) { [container] in
+                let background = ModelContext(container)
+                return (LovedTracksEngine.lovedSet(context: background), try ImageResolutionEngine.imageLookup(context: background))
+            }
+            guard requestID == id else { return }
+            lovedSet = loved
+            imageLookup = images
             durationLookup = metric == .timeListened
                 ? await DurationEngine.resolveDurationLookup(context: context, client: DeezerAPIClient(), scrobbles: plays)
                 : [:]

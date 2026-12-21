@@ -371,8 +371,14 @@ enum CalendarChecks {
             let context = ModelContext(container)
             let origins = QueryOriginSnapshot.load(context: context)
             let turnover = AlbumTurnoverEngine.loadSnapshot(context: context)
-            let lovedSet = LovedTracksEngine.lovedSet(context: context)
-            let imageLookup = (try? ImageResolutionEngine.imageLookup(context: context)) ?? [:]
+            let mainClock = ContinuousClock()
+            var lovedSet: Set<String> = []
+            var imageLookup: [String: String] = [:]
+            var weather = WeatherSnapshot.empty
+            let lovedTime = mainClock.measure { lovedSet = LovedTracksEngine.lovedSet(context: context) }
+            let imageTime = mainClock.measure { imageLookup = (try? ImageResolutionEngine.imageLookup(context: context)) ?? [:] }
+            let weatherTime = mainClock.measure { weather = WeatherSnapshot.load() }
+            print("CALENDAR mainThread loved=\(lovedTime) images=\(imageTime) (\(imageLookup.count)) weatherLoad=\(weatherTime)")
             await Task.detached {
                 let clock = ContinuousClock()
                 var index = CalendarIndex.empty
@@ -391,12 +397,50 @@ enum CalendarChecks {
                 }
                 var kinds: [CalendarHighlightKind: Int] = [:]
                 for list in index.highlights.values { for h in list { kinds[h.kind, default: 0] += 1 } }
+                // A selected day's context (weather, trip, earlier years) for every day with plays.
+                var contextTimes: [Duration] = []
+                for day in index.days {
+                    contextTimes.append(clock.measure { _ = CalendarEngine.context(for: day, index: index, weather: weather) })
+                }
+                let contexts = contextTimes.sorted()
+                if !contexts.isEmpty { print("CALENDAR context days=\(contexts.count) median=\(contexts[contexts.count / 2]) max=\(contexts.last!) homeWeather=\(weather.series != nil) trips=\(weather.trips.count)") }
                 let sorted = monthTimes.sorted()
                 print("CALENDAR plays=\(plays.count) days=\(index.days.count) months=\(timeline.months.count)")
                 print("CALENDAR build=\(build) monthMedian=\(sorted[sorted.count / 2]) monthMax=\(sorted.last!)")
                 print("CALENDAR monthMismatches=\(monthMismatch) dayMismatches=\(dayMismatch)")
                 print("CALENDAR highlights " + CalendarHighlightKind.allCases.map { "\($0.label)=\(kinds[$0] ?? 0)" }.joined(separator: ", "))
                 print("CALENDAR daysWithHighlights=\(index.highlights.count)")
+                // Whole albums the plain way (every play, every title tidied each time), against the faster one the index uses.
+                var plainSittings: [CalendarEngine.WholeAlbumSitting] = []
+                let plainTime = clock.measure {
+                    let groups = AlbumTurnoverEngine.filedByArtist(index.plays).flatMap { artist, artistPlays in
+                        AlbumTurnoverEngine.buildAlbumGroups(from: artistPlays, separateEditions: turnover.separateEditions,
+                                                             filedUnder: TextNormalization.isCompilationArtist(artist) ? artist : nil)
+                    }
+                    for group in groups {
+                        guard case .titles(let listed) = turnover.tracklist(for: group) else { continue }
+                        let required = Set(listed.map(TextNormalization.normalizeTrackTitleFolded).filter { !$0.isEmpty })
+                        guard required.count >= CalendarEngine.wholeAlbumMinimumTracks else { continue }
+                        var seen: Set<String> = [], last: Date?, done = false
+                        for play in group.scrobbles {
+                            if let last, play.playedAt.timeIntervalSince(last) > index.sessionGap { seen = []; done = false }
+                            last = play.playedAt
+                            guard !done else { continue }
+                            let title = TextNormalization.normalizeTrackTitleFolded(play.trackName)
+                            guard required.contains(title) else { continue }
+                            seen.insert(title)
+                            if seen.count == required.count {
+                                plainSittings.append(.init(at: play.playedAt, artist: group.artist, album: group.displayName, tracks: required.count))
+                                done = true
+                            }
+                        }
+                    }
+                }
+                var fast: [CalendarEngine.WholeAlbumSitting] = []
+                let fastTime = clock.measure { fast = CalendarEngine.wholeAlbumSittings(plays: index.plays, turnover: turnover, gap: index.sessionGap) }
+                let same = Set(plainSittings) == Set(fast) && plainSittings.count == fast.count
+                print("CALENDAR wholeAlbums plain=\(plainSittings.count) in \(plainTime) fast=\(fast.count) in \(fastTime) same=\(same)")
+                if !same { exit(1) }
                 // A few albums played whole, for checking by hand against the database (run time only, nothing kept).
                 let wholes = index.highlights.values.flatMap { $0 }.filter { $0.kind == .wholeAlbum }.sorted { $0.at < $1.at }
                 for h in stride(from: 0, to: wholes.count, by: max(1, wholes.count / 3)).prefix(3).map({ wholes[$0] }) {

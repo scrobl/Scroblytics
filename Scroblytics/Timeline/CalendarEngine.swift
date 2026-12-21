@@ -276,9 +276,23 @@ enum CalendarEngine {
             AlbumTurnoverEngine.buildAlbumGroups(from: artistPlays, separateEditions: turnover.separateEditions,
                                                  filedUnder: TextNormalization.isCompilationArtist(artist) ? artist : nil)
         }
+        // Each title is tidied once (a large library repeats the same titles hundreds of thousands of times).
+        var folded: [String: String] = [:]
+        func fold(_ title: String) -> String {
+            if let known = folded[title] { return known }
+            let made = TextNormalization.normalizeTrackTitleFolded(title)
+            folded[title] = made
+            return made
+        }
         for group in groups {
-            guard case .titles(let listed) = turnover.tracklist(for: group) else { continue }
-            let required = Set(listed.map(TextNormalization.normalizeTrackTitleFolded).filter { !$0.isEmpty })
+            // The match only asks which titles were played, so one play of each gives the same answer with far less work.
+            var titlesSeen: Set<String> = []
+            let onePerTitle = group.scrobbles.filter { titlesSeen.insert($0.trackName).inserted }
+            guard Set(onePerTitle.map { fold($0.trackName) }).count >= wholeAlbumMinimumTracks else { continue }
+            let probe = AlbumGroup(artist: group.artist, displayName: group.displayName, normalizedName: group.normalizedName,
+                                   variants: group.variants, scrobbles: onePerTitle, editionKey: group.editionKey)
+            guard case .titles(let listed) = turnover.tracklist(for: probe) else { continue }
+            let required = Set(listed.map(fold).filter { !$0.isEmpty })
             guard required.count >= wholeAlbumMinimumTracks else { continue }
             var seen: Set<String> = []
             var last: Date?
@@ -287,7 +301,7 @@ enum CalendarEngine {
                 if let last, play.playedAt.timeIntervalSince(last) > gap { seen = []; done = false }
                 last = play.playedAt
                 guard !done else { continue }
-                let title = TextNormalization.normalizeTrackTitleFolded(play.trackName)
+                let title = fold(play.trackName)
                 guard required.contains(title) else { continue }
                 seen.insert(title)
                 if seen.count == required.count {

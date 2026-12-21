@@ -66,7 +66,7 @@ struct NewInLibraryView: View {
                 } else if let result {
                     if result.readAt == nil {
                         ContentUnavailableView {
-                            Label("Your Apple Music library hasn’t been read", systemImage: "sparkles")
+                            Label("Your Apple Music library hasn’t been read", systemImage: "tray.and.arrow.down")
                         } description: {
                             Text("Turn on Apple Music library details in Settings › Sync.")
                         } actions: {
@@ -75,7 +75,7 @@ struct NewInLibraryView: View {
                         .frame(maxWidth: .infinity, minHeight: 240)
                     } else {
                         ContentUnavailableView(
-                            "Nothing waiting", systemImage: "sparkles",
+                            "Nothing waiting", systemImage: "tray",
                             description: Text(options.maximumPlays == Self.anyPlays
                                 ? "No album was added in this stretch. Try a longer one."
                                 : "No album added in this stretch has been played so little. Try a longer stretch or allow more plays.")

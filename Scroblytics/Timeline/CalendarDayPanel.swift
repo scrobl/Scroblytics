@@ -19,6 +19,9 @@ extension CalendarEngine {
 /// The selected day of the calendar: where it was spent and its weather, its totals, what made it stand out, its most played artists,
 /// albums and tracks (each opens its page), the same date in earlier years, and buttons that open the day in Query and share it.
 struct CalendarDayPanel: View {
+    /// The Query tool's own symbol (the magnifying glass means Search).
+    static let querySymbol = ToolDescriptor.all.first { $0.id == .query }?.systemImage ?? "line.3.horizontal.decrease.circle"
+
     @Environment(\.colorScheme) private var colorScheme
     let date: Date?
     let day: CalendarDay?
@@ -148,7 +151,7 @@ struct CalendarDayPanel: View {
     private func buttons(_ date: Date, day: CalendarDay) -> some View {
         HStack(spacing: 6) {
             if let openQuery, let drill = CalendarEngine.queryDrill(for: date) {
-                Button("Open in Query", systemImage: "magnifyingglass") { openQuery(drill.spec, drill.detail) }
+                Button("Open in Query", systemImage: Self.querySymbol) { openQuery(drill.spec, drill.detail) }
                     .help("List this day's plays in Query")
             }
             ShareButton(card: { [context, unit, metric] in
@@ -179,7 +182,7 @@ struct CalendarDayPanel: View {
 
     /// The same date in earlier years: plays, the top artist, and the artists and albums first played that day. Each year opens that day.
     private var pastYears: some View {
-        CalendarPanelSection("On this day", symbol: "clock.arrow.circlepath", spacing: 0) {
+        CalendarPanelSection("On this day", symbol: "calendar.badge.clock", spacing: 0) {
             ForEach(Array(context.pastYears.enumerated()), id: \.element.date) { index, past in
                 if index > 0 { Divider().padding(.vertical, 8) }
                 Button {
@@ -263,7 +266,7 @@ struct CalendarDayPanel: View {
                     .help(CalendarEngine.sessionText(session))
             }
             if metric == .timeListened {
-                Label("\(DurationEngine.formatTimeListened(day.value)) listened", systemImage: "hourglass")
+                Label("\(DurationEngine.formatTimeListened(day.value)) listened", systemImage: "timer")
                     .font(AppTypography.metadata).foregroundStyle(.secondary)
             }
         }
@@ -285,7 +288,7 @@ struct CalendarDayPanel: View {
     }
 
     private func highlights(_ day: CalendarDay) -> some View {
-        CalendarPanelSection("Highlights", symbol: "sparkles", spacing: 10) {
+        CalendarPanelSection("Highlights", symbol: "highlighter", spacing: 10) {
             ForEach(Array(day.highlights.enumerated()), id: \.offset) { _, highlight in
                 link(for: highlight) {
                     HStack(alignment: .top, spacing: 10) {

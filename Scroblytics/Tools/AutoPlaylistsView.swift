@@ -258,7 +258,7 @@ struct AutoPlaylistSourceStyle {
         case AutoPlaylistRecipe.topChartsKind: .init(symbol: "chart.bar.fill", color: .blue, name: "Top Charts")
         case AutoPlaylistRecipe.queryKind: .init(symbol: toolSymbol(.query, fallback: "line.3.horizontal.decrease.circle"), color: .indigo, name: "Query")
         case AutoPlaylistRecipe.mostRecentMostOftenKind: .init(symbol: toolSymbol(.mostRecentMostOften, fallback: "chart.line.uptrend.xyaxis"), color: .teal, name: "Most Recent, Most Often")
-        case AutoPlaylistRecipe.chartToppersKind: .init(symbol: toolSymbol(.chartToppers, fallback: "trophy.fill"), color: .yellow, name: "Chart Toppers")
+        case AutoPlaylistRecipe.chartToppersKind: .init(symbol: toolSymbol(.chartToppers, fallback: "medal.fill"), color: .yellow, name: "Chart Toppers")
         case AutoPlaylistRecipe.flaggedTracksKind: .init(symbol: toolSymbol(.flaggedTracks, fallback: "flag.fill"), color: .brown, name: "Flagged Tracks")
         case AutoPlaylistRecipe.goalRemainingKind: .init(symbol: toolSymbol(.goals, fallback: "target"), color: .mint, name: "Goal")
         case AutoPlaylistRecipe.entityTracksKind: .init(symbol: "person.fill", color: .cyan, name: "Artist page")

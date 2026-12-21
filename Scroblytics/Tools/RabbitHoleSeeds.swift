@@ -20,7 +20,7 @@ enum RabbitHoleStart: String, CaseIterable, Identifiable, Sendable {
         case .nowPlaying: "play.circle"
         case .forgottenFavourite: "clock.arrow.circlepath"
         case .topTracks: "star"
-        case .surprise: "sparkles"
+        case .surprise: "dice"
         }
     }
 }

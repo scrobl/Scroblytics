@@ -67,14 +67,16 @@ enum CalendarGridLayout {
 extension CalendarHighlightKind {
     var symbol: String {
         switch self {
-        case .record: "trophy.fill"
-        case .milestone: "flag.fill"
+        // The trophy means Milestones everywhere in the app and the flag means flagged tracks, so a record day wears the crown.
+        case .record: "crown.fill"
+        case .milestone: "trophy.fill"
         case .streak: "flame.fill"
         case .wholeAlbum: "opticaldisc.fill"
-        case .longSession: "hourglass"
+        case .longSession: "headphones"
         case .newCountry: "globe"
-        case .firstArtist: "sparkles"
-        case .firstAlbum: "plus.circle.fill"
+        // Sparkles mean Ask; "first play" is the artist or album symbol with a plus badge.
+        case .firstArtist: "person.badge.plus"
+        case .firstAlbum: "rectangle.stack.badge.plus"
         }
     }
 }

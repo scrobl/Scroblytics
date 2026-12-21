@@ -410,7 +410,7 @@ enum HealthTone {
     var symbol: String {
         switch self {
         case .attention: "exclamationmark.circle.fill"
-        case .changed: "sparkles"
+        case .changed: "arrow.left.arrow.right.circle.fill"
         case .look: "eye.circle.fill"
         case .failed: "exclamationmark.triangle.fill"
         case .clear: "checkmark.circle.fill"

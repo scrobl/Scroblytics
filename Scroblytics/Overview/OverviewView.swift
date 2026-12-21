@@ -1161,7 +1161,7 @@ private struct RecentMostOftenCard: View {
     let onOpen: () -> Void
 
     var body: some View {
-        OverviewCardContainer(title: "Most Recent, Most Often", systemImage: "sparkles", onOpen: onOpen) {
+        OverviewCardContainer(title: "Most Recent, Most Often", systemImage: "chart.line.uptrend.xyaxis", onOpen: onOpen) {
             if entries.isEmpty {
                 OverviewEmptyText("No recent discoveries yet.", font: AppTypography.contentTitle)
             } else {

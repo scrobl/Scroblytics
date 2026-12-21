@@ -429,7 +429,7 @@ struct ToolDescriptor: Identifiable, Hashable {
         ToolDescriptor(
             id: .chartToppers, name: "Chart Toppers",
             summary: "See each release period’s number one artist, album, or track—and expand the complete top 10.",
-            systemImage: "trophy.fill", category: "Analyze"
+            systemImage: "medal.fill", category: "Analyze"
         ),
         ToolDescriptor(
             id: .multiAlbumTracks, name: "Multi-Album Tracks",
@@ -454,7 +454,7 @@ struct ToolDescriptor: Identifiable, Hashable {
         ToolDescriptor(
             id: .newInLibrary, name: "New in Your Library",
             summary: "Albums you lately added to Apple Music, and how much you have played them.",
-            systemImage: "sparkles", category: "Discover"
+            systemImage: "tray.and.arrow.down.fill", category: "Discover"
         ),
         ToolDescriptor(
             id: .timeMachine, name: "Time Machine",

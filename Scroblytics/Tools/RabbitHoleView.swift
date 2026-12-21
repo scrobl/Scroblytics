@@ -609,7 +609,7 @@ struct RabbitHoleView: View {
                 Button(kind.title, systemImage: kind.systemImage) { start(from: kind) }
             }
         } label: {
-            Label(isStarting ? "Finding a track…" : "Start from…", systemImage: "sparkles")
+            Label(isStarting ? "Finding a track…" : "Start from…", systemImage: "arrow.turn.down.right")
         }
         .menuIndicator(.visible)
         .fixedSize()

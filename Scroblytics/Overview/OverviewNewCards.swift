@@ -172,7 +172,7 @@ struct NewInLibraryCard: View {
     private static let rows = 3
 
     var body: some View {
-        OverviewCardContainer(title: "New in Your Library", systemImage: "sparkles", onOpen: onOpen) {
+        OverviewCardContainer(title: "New in Your Library", systemImage: "tray.and.arrow.down.fill", onOpen: onOpen) {
             if let readAt {
                 if entries.isEmpty {
                     OverviewEmptyText("No barely played album was added in the last \(NewInLibraryEngine.days) days.")

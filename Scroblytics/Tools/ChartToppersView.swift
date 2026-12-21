@@ -278,14 +278,14 @@ private struct ChartToppersContent: View {
         } else if let errorMessage, periods.isEmpty {
             ContentUnavailableView(
                 "Couldn’t analyze chart toppers",
-                systemImage: "trophy",
+                systemImage: "medal",
                 description: Text(errorMessage)
             )
             .frame(maxWidth: .infinity, minHeight: 280)
         } else if periods.isEmpty {
             ContentUnavailableView(
                 "No chart toppers yet",
-                systemImage: "trophy",
+                systemImage: "medal",
                 description: Text("Release dates are still filling in. Resolve missing dates in Missing Data, then try again.")
             )
             .frame(maxWidth: .infinity, minHeight: 280)

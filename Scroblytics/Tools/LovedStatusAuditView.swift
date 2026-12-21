@@ -123,7 +123,8 @@ struct LovedStatusAuditView: View {
         guard let audit else { return [] }
         let base = options.showAgreement ? audit.rows : audit.discrepancies
         switch options.filter {
-        case .all: return base
+        // A love no scrobble uses is listed even when Apple Music agrees (a favorite under the same old name), so it can't hide here.
+        case .all: return options.showAgreement ? base : audit.rows.filter { !$0.agrees || $0.isLovedWithoutScrobbles }
         case .lastfmOnly: return base.filter { $0.uncertainty == nil && $0.lastfm == .loved && $0.appleMusic != .loved }
         case .appleOnly: return base.filter { $0.uncertainty == nil && $0.appleMusic == .loved && $0.lastfm != .loved }
         case .uncertain: return base.filter { $0.uncertainty != nil }

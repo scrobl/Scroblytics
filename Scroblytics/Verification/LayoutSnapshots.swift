@@ -318,33 +318,39 @@ enum LayoutSnapshots {
                let year = Int(wanted.prefix(4)), let month = Int(wanted.suffix(2)) {
                 model.displayedMonth = calendar.date(from: DateComponents(year: year, month: month, day: 1))
             }
-            await model.reload(container: container, context: context, metric: .scrobbles)
+            // Every day style; `SCROBLYTICS_SNAPSHOT_CALENDAR_TIME=1` shows time listened instead of plays.
+            let metric: TopChartsMetric = ProcessInfo.processInfo.environment["SCROBLYTICS_SNAPSHOT_CALENDAR_TIME"] != nil ? .timeListened : .scrobbles
+            await model.reload(container: container, context: context, metric: metric)
             if let marked = model.month?.days.max(by: { ($0.highlights.count, $0.plays) < ($1.highlights.count, $1.plays) }) { model.selectedDay = marked.dayStart }
             // A chosen day (YYYY-MM-DD) in the month shown, for one with weather or a trip.
             if let wanted = ProcessInfo.processInfo.environment["SCROBLYTICS_SNAPSHOT_CALENDAR_DAY"] {
                 let parts = wanted.split(separator: "-").compactMap { Int($0) }
                 if parts.count == 3, let day = calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) { model.selectedDay = day }
             }
-            for scheme in ["dark", "light"] {
-                for width in [1400, 900, 520] as [CGFloat] {
-                    let height: CGFloat = width < 600 ? 1500 : (width < 1000 ? 1350 : 1900)
-                    let view = NavigationStack {
-                        ScrollView { TimelineCalendarSection(model: model, metric: .scrobbles, width: width - 48, openQuery: { _, _ in }).padding(24) }
-                    }
-                        .environment(LovedTracksStore()).environment(FlaggedTracksStore()).environment(LibraryGapBadgeStore())
-                        .environment(PopularityStore()).environment(CustomIconStore()).environment(ArtistMapRouter())
-                        .frame(width: width, height: height)
-                        .background(Color(nsColor: .windowBackgroundColor))
-                        .environment(\.colorScheme, scheme == "dark" ? .dark : .light)
-                        .modelContainer(container)
-                    let host = NSHostingView(rootView: view)
-                    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled], backing: .buffered, defer: false)
-                    window.appearance = NSAppearance(named: scheme == "dark" ? .darkAqua : .aqua)
-                    window.contentView = host
-                    for _ in 0..<15 { try? await Task.sleep(for: .milliseconds(150)); host.layoutSubtreeIfNeeded() }
-                    if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
-                        host.cacheDisplay(in: host.bounds, to: rep)
-                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "calendar-\(Int(width))-\(scheme).png"))
+            // The last one shows the hover card, at the right edge, the left edge and the middle of the grid.
+            for (style, card) in CalendarDayStyle.allCases.map({ ($0, false) }) + [(CalendarDayStyle.smallCover, true)] {
+                for scheme in ["dark", "light"] {
+                    for width in [1400, 900, 520] as [CGFloat] {
+                        let height: CGFloat = width < 600 ? 1500 : (width < 1000 ? 1350 : 1900)
+                        let view = NavigationStack {
+                            ScrollView { TimelineCalendarSection(model: model, metric: metric, width: width - 48, openQuery: { _, _ in }, styleOverride: style,
+                                                                       hoverOverride: card ? (width == 900 ? model.selectedDay : model.month?.days.first { calendar.component(.weekday, from: $0.dayStart) == (width == 1400 ? 7 : 4) }?.dayStart) : nil).padding(24) }
+                        }
+                            .environment(LovedTracksStore()).environment(FlaggedTracksStore()).environment(LibraryGapBadgeStore())
+                            .environment(PopularityStore()).environment(CustomIconStore()).environment(ArtistMapRouter())
+                            .frame(width: width, height: height)
+                            .background(Color(nsColor: .windowBackgroundColor))
+                            .environment(\.colorScheme, scheme == "dark" ? .dark : .light)
+                            .modelContainer(container)
+                        let host = NSHostingView(rootView: view)
+                        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled], backing: .buffered, defer: false)
+                        window.appearance = NSAppearance(named: scheme == "dark" ? .darkAqua : .aqua)
+                        window.contentView = host
+                        for _ in 0..<15 { try? await Task.sleep(for: .milliseconds(150)); host.layoutSubtreeIfNeeded() }
+                        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                            host.cacheDisplay(in: host.bounds, to: rep)
+                            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "calendar-\(style.rawValue)\(card ? "-card" : "")-\(Int(width))-\(scheme).png"))
+                        }
                     }
                 }
             }

@@ -27,8 +27,11 @@ struct ShareDayCardView: View {
 
     /// The covers that have a loaded picture, as many as fit across.
     private var coverURLs: [String] {
-        Array(day.covers.filter { images[$0] != nil }.prefix(isSquare ? 8 : day.coverLimit(options.size)))
+        Array(day.covers.filter { images[$0] != nil }.prefix(day.coverLimit(options)))
     }
+
+    /// With no lists, or short ones, the hours chart grows to fill the card.
+    private var hoursFill: Bool { showsHours && (!showsLists || (day.lists.map(\.entries.count).max() ?? 0) < 3) }
 
     /// The day's highlights without the trip, which has its own line.
     private var highlightChips: [ShareChip] { profile.chips.filter { $0.symbol != CalendarDayContext.awaySymbol } }
@@ -59,12 +62,12 @@ struct ShareDayCardView: View {
         VStack(alignment: .leading, spacing: isSquare ? 20 : 28) {
             header(titleSize: isSquare ? 76 : 88)
             ShareStatGrid(stats: stats, columns: min(4, max(stats.count, 1)), valueSize: isSquare ? 36 : 42)
-            if showsHours { hoursPanel(barHeight: isSquare ? 74 : 120) }
+            if showsHours { hoursPanel(barHeight: isSquare ? 74 : 120, fills: hoursFill) }
             if showsCovers { coverStrip }
             if showsLists { lists(thumbnail: isSquare ? 0 : 52) }
             if showsTimes { timesRow }
             if showsHighlights { ShareChipFlow(chips: highlightChips, maxRows: isSquare ? 1 : 2) }
-            Spacer(minLength: 0)
+            if !hoursFill { Spacer(minLength: 0) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -74,16 +77,18 @@ struct ShareDayCardView: View {
             VStack(alignment: .leading, spacing: 28) {
                 header(titleSize: 96)
                 ShareStatGrid(stats: stats, columns: 2, valueSize: 46)
+                // With no highlights to follow, lined up with the bottom of the other side when that fills the card.
+                if hoursFill && !showsHighlights { Spacer(minLength: 0) }
                 if showsTimes { timesRow }
                 if showsHighlights { ShareChipFlow(chips: highlightChips, maxRows: 3) }
-                Spacer(minLength: 0)
+                if !hoursFill || showsHighlights { Spacer(minLength: 0) }
             }
             .frame(width: 680, alignment: .topLeading)
             VStack(alignment: .leading, spacing: 28) {
-                if showsHours { hoursPanel(barHeight: 170) }
+                if showsHours { hoursPanel(barHeight: 170, fills: hoursFill) }
                 if showsCovers { coverStrip }
                 if showsLists { lists(thumbnail: 52) }
-                Spacer(minLength: 0)
+                if !hoursFill { Spacer(minLength: 0) }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
@@ -152,8 +157,9 @@ struct ShareDayCardView: View {
             .foregroundStyle(palette.text(0.55))
     }
 
-    /// Plays in each hour of the day as bars from midnight to 11 PM, the busiest one in full colour and named.
-    private func hoursPanel(barHeight: CGFloat) -> some View {
+    /// Plays in each hour of the day as bars from midnight to 11 PM, the busiest one in full colour and named, in Overview's day and
+    /// night colours. The bars are `barHeight` tall, or at least that and as tall as the card has room for.
+    private func hoursPanel(barHeight: CGFloat, fills: Bool) -> some View {
         let most = max(day.hourly.max() ?? 1, 1)
         let peak = day.peakHour
         return VStack(alignment: .leading, spacing: 12) {
@@ -166,19 +172,19 @@ struct ShareDayCardView: View {
                         .foregroundStyle(palette.text(0.7))
                 }
             }
-            HStack(alignment: .bottom, spacing: isWide ? 8 : 6) {
-                ForEach(0..<24, id: \.self) { hour in
-                    let value = day.hourly.indices.contains(hour) ? day.hourly[hour] : 0
-                    VStack(spacing: 0) {
-                        Spacer(minLength: 0)
+            GeometryReader { geo in
+                HStack(alignment: .bottom, spacing: isWide ? 8 : 6) {
+                    ForEach(0..<24, id: \.self) { hour in
+                        let value = day.hourly.indices.contains(hour) ? day.hourly[hour] : 0
                         RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(value == 0 ? palette.fill(0.10) : palette.accentFill.opacity(hour == peak ? 1 : 0.55))
-                            .frame(height: value == 0 ? 3 : max(6, barHeight * CGFloat(value) / CGFloat(most)))
+                            .fill(value == 0 ? palette.fill(0.10) : HeatColorScale.hourColor(hour).opacity(hour == peak ? 1 : 0.55))
+                            .frame(height: value == 0 ? 3 : max(6, geo.size.height * CGFloat(value) / CGFloat(most)))
+                            .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: .infinity)
                 }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
             }
-            .frame(height: barHeight)
+            .frame(minHeight: barHeight, maxHeight: fills ? .infinity : barHeight)
             HStack(spacing: 0) {
                 ForEach([0, 6, 12, 18], id: \.self) { hour in
                     Text(ShareDayDetail.hourLabel(hour))
@@ -192,32 +198,28 @@ struct ShareDayCardView: View {
         .background(palette.fill(0.06), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
-    /// The day's album covers side by side, most played first.
+    /// The day's album covers side by side, most played first, in one row or two (`ShareDayDetail.coverGrid`), sized from the card's
+    /// width so they are square.
     private var coverStrip: some View {
-        let count = isSquare ? 8 : day.coverLimit(options.size)
+        let urls = coverURLs
+        let grid = day.coverGrid(options, available: urls.count)
         let spacing: CGFloat = isSquare ? 10 : 14
-        return GeometryReader { geo in
-            let side = (geo.size.width - spacing * CGFloat(count - 1)) / CGFloat(count)
-            HStack(spacing: spacing) {
-                ForEach(Array(coverURLs.enumerated()), id: \.offset) { _, url in
-                    if let image = images[url] {
-                        Image(nsImage: image).resizable().scaledToFill()
-                            .frame(width: side, height: side)
-                            .clipShape(RoundedRectangle(cornerRadius: side * 0.1, style: .continuous))
-                            .shadow(color: palette.shadow(0.35), radius: 8, y: 4)
+        let width = isWide ? size.width - margin * 2 - 680 - 56 : size.width - margin * 2
+        let side = (width - spacing * CGFloat(grid.columns - 1)) / CGFloat(grid.columns)
+        return VStack(alignment: .leading, spacing: spacing) {
+            ForEach(0..<grid.rows, id: \.self) { row in
+                HStack(spacing: spacing) {
+                    ForEach(Array(urls.dropFirst(row * grid.columns).prefix(grid.columns).enumerated()), id: \.offset) { _, url in
+                        if let image = images[url] {
+                            Image(nsImage: image).resizable().scaledToFill()
+                                .frame(width: side, height: side)
+                                .clipShape(RoundedRectangle(cornerRadius: side * 0.1, style: .continuous))
+                                .shadow(color: palette.shadow(0.35), radius: 8, y: 4)
+                        }
                     }
                 }
             }
         }
-        .frame(height: coverSide)
-    }
-
-    /// The height of the cover strip, worked out from the card's width so the covers are square.
-    private var coverSide: CGFloat {
-        let count = CGFloat(isSquare ? 8 : day.coverLimit(options.size))
-        let spacing: CGFloat = isSquare ? 10 : 14
-        let width = isWide ? size.width - margin * 2 - 680 - 56 : size.width - margin * 2
-        return (width - spacing * (count - 1)) / count
     }
 
     /// Top artists, albums and tracks, side by side.

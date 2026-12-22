@@ -188,9 +188,9 @@ enum ShareCards {
                 : "\(item.playcount.formatted()) \(item.playcount == 1 ? "play" : "plays")"
             return ShareHighlight(role: role, title: item.name, subtitle: item.artist, value: value, imageURL: item.imageURL)
         }
-        // A top track only when one was played more than once: otherwise it is just the first of many tied at one play.
-        let track = (day.topTracks.first?.playcount ?? 0) > 1 || metric == .timeListened ? day.topTracks.first : nil
-        let highlights = [pick("Top Artist", day.topArtists.first), pick("Top Album", day.topAlbums.first), pick("Top Track", track)].compactMap { $0 }
+        // Only what was played more than once: otherwise it is just the first of many tied at one play.
+        let highlights = [pick("Top Artist", day.repeatedArtists.first), pick("Top Album", day.repeatedAlbums.first),
+                          pick("Top Track", day.repeatedTracks.first)].compactMap { $0 }
         var chips = day.highlights.prefix(8).map { ShareChip(kind: .rank, text: $0.title, symbol: $0.kind.symbol) }
         if let trip = context.trip { chips.insert(ShareChip(kind: .rank, text: "In \(trip.place)", symbol: CalendarDayContext.awaySymbol), at: 0) }
         var stats = [ShareStat(label: "Plays", value: day.plays.formatted())]
@@ -227,7 +227,7 @@ enum ShareCards {
                 hourly: day.hourly.count == 24 ? (metric == .timeListened ? day.hourly.map { $0 / 60 } : day.hourly) : Array(repeating: 0, count: 24),
                 hourUnit: metric == .timeListened ? "min" : "plays",
                 covers: day.covers,
-                lists: [list("Top artists", day.topArtists), list("Top albums", day.topAlbums), list("Top tracks", track == nil ? [] : day.topTracks)].filter { !$0.entries.isEmpty },
+                lists: [list("Top artists", day.repeatedArtists), list("Top albums", day.repeatedAlbums), list("Top tracks", day.repeatedTracks)].filter { !$0.entries.isEmpty },
                 times: dayTimes(day),
                 weekday: day.dayStart.formatted(.dateTime.weekday(.wide)),
                 date: day.dayStart.formatted(.dateTime.month(.wide).day().year()),

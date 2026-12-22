@@ -9,6 +9,42 @@ enum TimelinePresentation: String, CaseIterable, Identifiable {
     static let storageKey = "timeline.presentation"
 }
 
+/// What a day of the calendar shows. Remembered between visits; an unknown saved value falls back to `standard`.
+enum CalendarDayStyle: String, CaseIterable, Identifiable {
+    case smallCover, fullCover, heatMap, hours
+    var id: String { rawValue }
+    static let storageKey = "timeline.calendar.dayStyle"
+    static let standard = CalendarDayStyle.smallCover
+
+    var label: String {
+        switch self {
+        case .smallCover: "Small Cover"
+        case .fullCover: "Full Cover"
+        case .heatMap: "Heat Map"
+        case .hours: "Shape of the Day"
+        }
+    }
+
+    /// Each hour's height (0…1) against the day's own busiest hour, so a quiet day's shape is as readable as a busy one's; the count
+    /// beside it says how much. An hour with plays is never flatter than a visible sliver.
+    static func hourHeights(_ hourly: [Int]) -> [Double] {
+        guard let peak = hourly.max(), peak > 0 else { return hourly.map { _ in 0 } }
+        return hourly.map { $0 <= 0 ? 0 : max(0.08, Double($0) / Double(peak)) }
+    }
+
+    /// Whether white text reads on `tint` laid at `opacity` over the window's background (contrast 4.5 or better); black is used when it
+    /// doesn't, so the count stays legible with any accent colour. Components are sRGB, 0…1.
+    static func usesWhiteText(red: Double, green: Double, blue: Double, opacity: Double, dark: Bool) -> Bool {
+        let base = dark ? 0.12 : 1.0
+        func linear(_ c: Double) -> Double {
+            let v = c * opacity + base * (1 - opacity)
+            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        return 1.05 / (luminance + 0.05) >= 4.5
+    }
+}
+
 /// The days a month's grid shows, and moving around them. Pure, so the checks can test it.
 enum CalendarGridLayout {
     /// The month's days in week rows: blanks (nil) before the 1st so it sits under its weekday (the week starts on the calendar's
@@ -54,6 +90,14 @@ enum CalendarGridLayout {
         let minutes = max(0, seconds) / 60
         if minutes < 60 { return "\(minutes)m" }
         return minutes % 60 == 0 ? "\(minutes / 60)h" : "\(minutes / 60)h \(minutes % 60)m"
+    }
+
+    /// The shortest useful length, for a tile that shares its width with a cover: "45m", "4.9h", "11h".
+    static func shortestDuration(_ seconds: Int) -> String {
+        let minutes = max(0, seconds) / 60
+        if minutes < 60 { return "\(minutes)m" }
+        let tenths = Int((Double(minutes) / 6).rounded())
+        return tenths >= 100 || tenths % 10 == 0 ? "\(Int((Double(minutes) / 60).rounded()))h" : "\(tenths / 10).\(tenths % 10)h"
     }
 
     /// How strongly a day is shaded: nothing for no plays, then from faint to strong against the year's busiest day (square root, so
@@ -207,7 +251,19 @@ struct TimelineCalendarSection: View {
     let width: CGFloat
     /// Opens a day's plays in Query (nil hides the button).
     var openQuery: ((QuerySpec, String) -> Void)? = nil
+    /// Fixes the day style instead of reading the saved one (layout snapshots).
+    var styleOverride: CalendarDayStyle? = nil
+    /// Shows this day's hover card without a pointer (layout snapshots).
+    var hoverOverride: Date? = nil
+    /// The day whose hover card is showing.
+    @State private var hoveredDay: Date?
+    /// The day under the pointer, whether or not its card is showing yet. Leaving one day can be reported after entering the next.
+    @State private var pointerDay: Date?
+    @State private var hoverTask: Task<Void, Never>?
+    @AppStorage(CalendarDayStyle.storageKey) private var savedStyle = CalendarDayStyle.standard
     @FocusState private var gridFocused: Bool
+
+    private var style: CalendarDayStyle { styleOverride ?? savedStyle }
 
     private var calendar: Calendar { AppCalendars.listening }
     private static let spacing: CGFloat = 6
@@ -243,7 +299,8 @@ struct TimelineCalendarSection: View {
                         dayPanel.frame(width: Self.panelWidth)
                     }
                 } else {
-                    grid(displayed)
+                    // Above the panel, which a hover card on the last weeks can reach over.
+                    grid(displayed).zIndex(1)
                     dayPanel
                     legend
                 }
@@ -287,6 +344,18 @@ struct TimelineCalendarSection: View {
                 gridFocused = true
             }
             .disabled(displayed == lastMonth && model.selectedDay == calendar.startOfDay(for: Date()))
+            Menu {
+                Picker("Day style", selection: $savedStyle) {
+                    ForEach(CalendarDayStyle.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                Text("Style: \(style.label)")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Choose what each day shows")
             Spacer(minLength: 8)
             if let month = model.month, month.monthStart == displayed {
                 Text(monthSummary(month))
@@ -334,14 +403,17 @@ struct TimelineCalendarSection: View {
                 ForEach(Array(cells.enumerated()), id: \.offset) { _, date in
                     if let date {
                         CalendarDayCell(
-                            date: date, day: byDay[date], away: model.awayDays[date], metric: metric, yearMax: model.month?.yearMaxValue ?? 0,
+                            style: style, date: date, day: byDay[date], away: model.awayDays[date], metric: metric, yearMax: model.month?.yearMaxValue ?? 0,
                             width: cellWidth, height: cellHeight,
                             isToday: date == today, isSelected: model.selectedDay == date,
-                            isOutsideHistory: date > today || (first.map { date < $0 } ?? true)
+                            isOutsideHistory: date > today || (first.map { date < $0 } ?? true),
+                            onHover: { hover(date, $0) }
                         ) {
+                            dismissHover()
                             model.select(date)
                             gridFocused = true
                         }
+                        .anchorPreference(key: CalendarTileBounds.self, value: .bounds) { [date: $0] }
                     } else {
                         Color.clear.frame(height: cellHeight)
                     }
@@ -362,30 +434,99 @@ struct TimelineCalendarSection: View {
             let from = model.selectedDay ?? (displayed == lastMonth ? today : displayed)
             let target = CalendarGridLayout.move(from, by: offset, calendar: calendar)
             guard target <= today, first.map({ target >= calendar.startOfDay(for: $0) }) ?? false else { return .handled }
+            dismissHover()
             model.select(target)
             return .handled
         }
+        .overlayPreferenceValue(CalendarTileBounds.self) { bounds in
+            GeometryReader { geo in
+                if let date = hoverOverride ?? hoveredDay, let anchor = bounds[date] {
+                    CalendarHoverCardPlacement(tile: geo[anchor]) {
+                        CalendarHoverCard(date: date, day: byDay[date], away: model.awayDays[date], metric: metric, yearMax: model.month?.yearMaxValue ?? 0)
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .allowsHitTesting(false)
+        }
+        .onChange(of: displayed) { dismissHover() }
+        .onDisappear { dismissHover() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Days of \(displayed.formatted(.dateTime.month(.wide).year()))")
     }
 
+    /// The card waits for the pointer to rest on a day; once one is showing, moving to another day swaps it at once.
+    private func hover(_ date: Date, _ inside: Bool) {
+        if inside {
+            pointerDay = date
+            hoverTask?.cancel()
+            if hoveredDay != nil { hoveredDay = date; return }
+            hoverTask = Task {
+                try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.12)) { hoveredDay = date }
+            }
+        } else if pointerDay == date {
+            pointerDay = nil
+            // A short grace, so crossing the gap between two days doesn't close the card.
+            hoverTask?.cancel()
+            hoverTask = Task {
+                try? await Task.sleep(for: .milliseconds(80))
+                guard !Task.isCancelled else { return }
+                hoveredDay = nil
+            }
+        }
+    }
+
+    private func dismissHover() {
+        hoverTask?.cancel()
+        hoveredDay = nil
+    }
+
     // MARK: Legend
+
+    private var legendText: String {
+        let time = metric == .timeListened
+        switch style {
+        case .smallCover: return "The day's most played album, and \(time ? "the time listened" : "all plays") that day"
+        case .fullCover: return "Brighter cover, longer bar: more \(time ? "time listened" : "plays"), against the year's busiest day"
+        case .heatMap: return "Stronger colour: more \(time ? "time listened" : "plays"), against the year's busiest day"
+        case .hours: return "\(time ? "Time listened" : "Plays") in each hour, midnight to midnight, against that day's own busiest hour. Orange is 6 AM to 6 PM, blue is night"
+        }
+    }
+
+    @ViewBuilder
+    private var legendSwatch: some View {
+        switch style {
+        case .smallCover:
+            EmptyView()
+        case .fullCover:
+            HStack(spacing: 3) {
+                ForEach([0.15, 0.4, 0.7, 1.0], id: \.self) { fraction in
+                    VStack(spacing: 0) {
+                        RoundedRectangle(cornerRadius: 3).fill(Color.accentColor.opacity(0.25 + 0.6 * fraction)).frame(width: 18, height: 14)
+                        Capsule().fill(Color.accentColor).frame(width: 18 * fraction, height: 2).frame(width: 18, alignment: .leading).padding(.top, 2)
+                    }
+                }
+            }
+        case .heatMap:
+            HStack(spacing: 3) {
+                ForEach([2, 15, 45, 100], id: \.self) { value in
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color.accentColor.opacity(CalendarGridLayout.shade(value: value, yearMax: 100)))
+                        .frame(width: 18, height: 14)
+                }
+            }
+        case .hours:
+            CalendarHourBars(hourly: [2, 1, 0, 0, 0, 0, 1, 3, 5, 4, 2, 0, 3, 5, 6, 3, 2, 0, 2, 4, 6, 5, 3, 1]).frame(width: 72, height: 14)
+        }
+    }
 
     private var legend: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                HStack(spacing: 3) {
-                    ForEach([0.15, 0.4, 0.7, 1.0], id: \.self) { fraction in
-                        VStack(spacing: 0) {
-                            RoundedRectangle(cornerRadius: 3).fill(Color.accentColor.opacity(0.25 + 0.6 * fraction)).frame(width: 18, height: 14)
-                            Capsule().fill(Color.accentColor).frame(width: 18 * fraction, height: 2).frame(width: 18, alignment: .leading).padding(.top, 2)
-                        }
-                    }
-                }
-                Text(metric == .timeListened
-                     ? "Brighter cover, longer bar: more time listened, against the year's busiest day"
-                     : "Brighter cover, longer bar: more plays, against the year's busiest day")
-                    .font(AppTypography.metadata).foregroundStyle(.secondary)
+                legendSwatch
+                Text(legendText).font(AppTypography.metadata).foregroundStyle(.secondary)
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), alignment: .leading)], alignment: .leading, spacing: 4) {
                 ForEach(CalendarHighlightKind.allCases, id: \.self) { kind in
@@ -404,9 +545,33 @@ struct TimelineCalendarSection: View {
     }
 }
 
-/// One day of the grid: the cover of the day's most played album fills the tile, brighter and more colourful the busier the day; a bar
-/// along the bottom shows the day against the year's busiest; the count and what it counts sit over the cover.
+/// A day's listening by the hour, midnight first, in Overview's day and night colours; hours without plays leave a faint baseline tick.
+struct CalendarHourBars: View {
+    let hourly: [Int]
+
+    var body: some View {
+        let heights = CalendarDayStyle.hourHeights(hourly)
+        GeometryReader { geo in
+            HStack(alignment: .bottom, spacing: 1) {
+                ForEach(Array(heights.enumerated()), id: \.offset) { hour, height in
+                    Rectangle()
+                        .fill(height > 0 ? HeatColorScale.hourColor(hour) : Color.primary.opacity(0.15))
+                        .frame(height: height > 0 ? max(2, geo.size.height * height) : 1)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .bottom)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// One day of the grid, drawn in the chosen style. Every style has the day number, the highlight icons and the day's count.
+/// Full Cover: the cover of the day's most played album fills the tile, brighter and more colourful the busier the day, with a bar along
+/// the bottom against the year's busiest. Small Cover: that cover as a thumbnail on a plain tile. Heat Map: the tile shaded by the count.
+/// Shape of the Day: the count over a bar for each hour.
 struct CalendarDayCell: View {
+    let style: CalendarDayStyle
     let date: Date
     let day: CalendarDay?
     /// Where the day was spent, when it was on a trip.
@@ -418,9 +583,12 @@ struct CalendarDayCell: View {
     let isToday: Bool
     let isSelected: Bool
     let isOutsideHistory: Bool
+    /// The pointer entered (true) or left the day.
+    var onHover: (Bool) -> Void = { _ in }
     let onSelect: () -> Void
 
     @State private var isHovered = false
+    @Environment(\.self) private var environment
 
     /// The icons of the day's highlights, each kind once, after the trip's when the day was spent away.
     private var symbols: [String] {
@@ -437,20 +605,23 @@ struct CalendarDayCell: View {
 
     private var valueText: String? {
         guard let day else { return nil }
-        return metric == .timeListened ? CalendarGridLayout.compactDuration(day.value) : day.value.formatted()
+        guard metric == .timeListened else { return day.value.formatted() }
+        return style == .smallCover ? CalendarGridLayout.shortestDuration(day.value) : CalendarGridLayout.compactDuration(day.value)
     }
 
     /// What the number counts, written under it when there is room.
     private var unitText: String {
         guard let day else { return "" }
-        if metric == .timeListened { return isLarge ? "listened that day" : "listened" }
-        if isLarge { return day.plays == 1 ? "play that day" : "plays that day" }
+        if metric == .timeListened { return fitsThatDay ? "listened that day" : "listened" }
+        if fitsThatDay { return day.plays == 1 ? "play that day" : "plays that day" }
         return day.plays == 1 ? "play" : "plays"
     }
 
     private var album: TimelineTopItem? { day?.topAlbums.first }
     private var hasArt: Bool { album?.imageURL != nil }
     private var isLarge: Bool { width >= 110 && height >= 96 }
+    /// Room for "plays that day" beside a three-digit count.
+    private var fitsThatDay: Bool { width >= 130 }
     private var isTiny: Bool { width < 64 }
     private var maxIcons: Int { width >= 110 ? 3 : (width >= 76 ? 2 : 1) }
     private var corner: CGFloat { isTiny ? 6 : 10 }
@@ -458,27 +629,23 @@ struct CalendarDayCell: View {
     var body: some View {
         Button(action: onSelect) {
             ZStack(alignment: .topLeading) {
-                backdrop
-                if day != nil && hasArt { scrim }
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .top, spacing: 2) {
-                        dayNumber
-                        Spacer(minLength: 0)
-                        highlightIcons
-                    }
-                    if isLarge, let album, day != nil { coverName(album).padding(.top, 2) }
-                    Spacer(minLength: 0)
-                    if day != nil { caption }
+                switch style {
+                case .fullCover: fullCoverTile
+                case .smallCover: smallCoverTile
+                case .heatMap: heatMapTile
+                case .hours: hoursTile
                 }
-                .padding(isTiny ? 4 : 7)
-                if day != nil { meter }
             }
             .frame(maxWidth: .infinity, minHeight: height, maxHeight: height)
+            // Opaque, so the shadow of a selected or hovered day can't show through a translucent tile and change its shade.
+            .background(Color(nsColor: .windowBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: corner, style: .continuous)
                     .strokeBorder(isSelected ? Color.accentColor : Color.primary.opacity(day == nil ? 0.06 : 0.0), lineWidth: isSelected ? 2.5 : 1)
             }
+            // One shape for the shadow, so the outline doesn't cast its own onto the tile.
+            .compositingGroup()
             .shadow(color: .black.opacity(isSelected || isHovered ? 0.35 : 0), radius: isSelected ? 8 : 5, y: 2)
             .scaleEffect(isHovered && day != nil && !isSelected ? 1.03 : 1)
             .opacity(isOutsideHistory ? 0.4 : 1)
@@ -486,12 +653,123 @@ struct CalendarDayCell: View {
         }
         .buttonStyle(.plain)
         .disabled(isOutsideHistory && day == nil)
-        .onHover { hovering in withAnimation(.easeOut(duration: 0.12)) { isHovered = hovering } }
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) { isHovered = hovering }
+            onHover(hovering)
+        }
         .zIndex(isHovered || isSelected ? 1 : 0)
-        .help(tooltip)
         .accessibilityLabel(accessibilityText)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
+
+    // MARK: Styles
+
+    private var topRow: some View {
+        HStack(alignment: .top, spacing: 2) {
+            dayNumber
+            Spacer(minLength: 0)
+            highlightIcons
+        }
+    }
+
+    @ViewBuilder
+    private var fullCoverTile: some View {
+        backdrop
+        if overCover { scrim }
+        VStack(alignment: .leading, spacing: 0) {
+            topRow
+            if isLarge, let album, day != nil { coverName(album).padding(.top, 4) }
+            Spacer(minLength: 0)
+            if day != nil { caption }
+        }
+        .padding(inset)
+        if day != nil { meter }
+    }
+
+    @ViewBuilder
+    private var smallCoverTile: some View {
+        plainTile
+        VStack(alignment: .leading, spacing: 0) {
+            topRow
+            Spacer(minLength: 0)
+            if day != nil {
+                HStack(alignment: .bottom, spacing: isTiny ? 3 : 6) {
+                    if width >= 48 { thumbnail }
+                    Spacer(minLength: 0)
+                    count(size: isTiny ? 11 : (isLarge ? 20 : 15), alignment: .trailing)
+                }
+            }
+        }
+        .padding(inset)
+    }
+
+    @ViewBuilder
+    private var heatMapTile: some View {
+        if day == nil { plainTile } else { shadedTile }
+        VStack(alignment: .leading, spacing: 0) {
+            topRow
+            Spacer(minLength: 0)
+            if day != nil { count(size: isTiny ? 14 : (isLarge ? 28 : 21), alignment: .leading) }
+        }
+        .padding(inset)
+    }
+
+    @ViewBuilder
+    private var hoursTile: some View {
+        plainTile
+        VStack(alignment: .leading, spacing: isTiny ? 1 : 3) {
+            // One height with or without icons, so every day's count and bars line up.
+            topRow.frame(height: isTiny ? 15 : 24, alignment: .top)
+            if let day {
+                count(size: isTiny ? 11 : (isLarge ? 17 : 13), alignment: .leading, inline: true)
+                CalendarHourBars(hourly: day.hourly).frame(maxHeight: .infinity)
+            } else {
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(inset)
+    }
+
+    private var inset: CGFloat { isTiny ? 4 : 7 }
+
+    /// The quiet background of the styles without a cover behind the text; fainter on a day without plays.
+    private var plainTile: some View {
+        Rectangle().fill(Color.primary.opacity(day != nil ? 0.075 : (isOutsideHistory ? 0.02 : 0.035)))
+    }
+
+    private var thumbnail: some View {
+        let side = isTiny ? 18 : min(width * 0.44, height * 0.52)
+        return ArtworkImage(urlString: album?.imageURL, contentMode: .fill) {
+            ZStack {
+                Rectangle().fill(Color.primary.opacity(0.08))
+                Image(systemName: "music.note").font(.system(size: side * 0.4)).foregroundStyle(.tertiary)
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(RoundedRectangle(cornerRadius: isTiny ? 3 : 6, style: .continuous))
+    }
+
+    /// The day's plays or time listened, with what it counts under it (or beside it, `inline`) when there is room.
+    @ViewBuilder
+    private func count(size: CGFloat, alignment: HorizontalAlignment, inline: Bool = false) -> some View {
+        let layout = inline ? AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 3)) : AnyLayout(VStackLayout(alignment: alignment, spacing: 0))
+        layout {
+            Text(valueText ?? "")
+                .font(.system(size: size, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            if !isTiny {
+                Text(metric == .timeListened ? "listened" : (day?.plays == 1 ? "play" : "plays"))
+                    .font(.system(size: isLarge ? 11 : 10, weight: .medium))
+                    .foregroundStyle(style == .heatMap ? ink.opacity(0.85) : Color.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+    }
+
+    // MARK: Parts
 
     /// The cover, or a shaded tile on a day without one; a faint tile on a day without plays.
     @ViewBuilder
@@ -530,17 +808,37 @@ struct CalendarDayCell: View {
         )
     }
 
-    /// Text over a cover is white; elsewhere it follows the appearance.
-    private var ink: Color { day != nil && hasArt ? .white : .primary }
+    /// The day's text sits on a picture.
+    private var overCover: Bool { style == .fullCover && day != nil && hasArt }
 
+    /// Text over a cover is white; on a shaded heat-map tile it is whichever of white and black reads; elsewhere it follows the appearance.
+    private var ink: Color {
+        if overCover { return .white }
+        guard style == .heatMap, let day else { return .primary }
+        let tint = Color.accentColor.resolve(in: environment)
+        let white = CalendarDayStyle.usesWhiteText(
+            red: Double(tint.red), green: Double(tint.green), blue: Double(tint.blue),
+            opacity: CalendarGridLayout.shade(value: day.value, yearMax: yearMax), dark: environment.colorScheme == .dark)
+        return white ? .white : .black
+    }
+
+    /// The date, in a pill with the tile's text colour reversed so it can't be read as part of the count: accent-coloured for today, and
+    /// a plain faint number on a day without plays.
     private var dayNumber: some View {
-        Text(date.formatted(.dateTime.day()))
-            .font(.system(size: isTiny ? 11 : (isLarge ? 15 : 13), weight: isToday ? .heavy : .semibold, design: .rounded).monospacedDigit())
-            .foregroundStyle(isToday ? Color.white : (day == nil ? Color.secondary : ink))
-            .padding(.horizontal, isToday ? 6 : 0)
-            .padding(.vertical, isToday ? 1 : 0)
-            .background(isToday ? Color.accentColor : Color.clear, in: Capsule())
-            .shadow(color: .black.opacity(day != nil && hasArt ? 0.5 : 0), radius: 2)
+        let filled = isToday || day != nil
+        return Text(date.formatted(.dateTime.day()))
+            .font(.system(size: isTiny ? 10 : (isLarge ? 13 : 11.5), weight: .bold, design: .rounded).monospacedDigit())
+            .foregroundStyle(isToday ? Color.white : (day == nil ? Color.secondary : pillText))
+            .padding(.horizontal, filled ? (isTiny ? 4 : 7) : 0)
+            .padding(.vertical, filled ? (isTiny ? 0.5 : 1.5) : 0)
+            .background(isToday ? Color.accentColor : (filled ? ink : Color.clear), in: Capsule())
+    }
+
+    /// The reverse of `ink`.
+    private var pillText: Color {
+        if overCover { return .black }
+        if style == .heatMap { return ink == .white ? .black : .white }
+        return Color(nsColor: .windowBackgroundColor)
     }
 
     /// The name of the album on the cover, under the day number, so it reads as the cover's caption rather than the count's.
@@ -607,11 +905,11 @@ struct CalendarDayCell: View {
                     Text("+\(all.count - shown.count)").font(.system(size: isLarge ? 10 : 8.5, weight: .semibold).monospacedDigit())
                 }
             }
-            .foregroundStyle(day != nil && hasArt ? Color.white : Color.secondary)
+            .foregroundStyle(overCover ? Color.white : (style == .heatMap && day != nil ? ink : Color.secondary))
             .padding(.horizontal, isTiny ? 0 : 5)
             .padding(.vertical, isTiny ? 0 : 3)
             .background {
-                if !isTiny { Capsule().fill(.ultraThinMaterial).environment(\.colorScheme, day != nil && hasArt ? .dark : .light).opacity(day != nil && hasArt ? 1 : 0) }
+                if !isTiny { Capsule().fill(.ultraThinMaterial).environment(\.colorScheme, overCover ? .dark : .light).opacity(overCover ? 1 : 0) }
             }
         }
     }
@@ -621,22 +919,10 @@ struct CalendarDayCell: View {
         return metric == .timeListened ? DurationEngine.formatTimeListened(day.value) : "\(day.plays.formatted()) \(day.plays == 1 ? "play" : "plays")"
     }
 
-    private var tooltip: String {
-        var lines = ["\(date.formatted(.dateTime.weekday(.wide).month(.wide).day().year())): \(amountText)"]
-        if let away { lines.append("Away: \(away)") }
-        if day != nil, yearMax > 0, let value = day?.value {
-            lines.append("\(Int((Double(value) / Double(yearMax) * 100).rounded()))% of the year's busiest day")
-        }
-        if let album = day?.topAlbums.first { lines.append("Top album: \(album.name)\(album.artist.map { " by \($0)" } ?? "")") }
-        if let artist = day?.topArtists.first { lines.append("Top artist: \(artist.name)") }
-        for h in (day?.highlights ?? []).prefix(4) { lines.append(h.title) }
-        if let extra = day.map({ $0.highlights.count - 4 }), extra > 0 { lines.append("and \(extra) more") }
-        return lines.joined(separator: "\n")
-    }
-
     private var accessibilityText: String {
         var text = "\(date.formatted(.dateTime.weekday(.wide).month(.wide).day())), \(amountText)"
         if let away { text += ", away in \(away)" }
+        if let album = day?.repeatedAlbums.first { text += ", top album \(album.name)" }
         if let h = day?.highlights, !h.isEmpty { text += ", \(h.count) \(h.count == 1 ? "highlight" : "highlights")" }
         return text
     }

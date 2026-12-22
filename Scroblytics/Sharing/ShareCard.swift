@@ -304,7 +304,7 @@ extension ShareCard {
         if snapshot != nil { return [] }
         if let day, let profile {
             var urls: [String?] = profile.highlights.map(\.imageURL)
-            if options.flag(ShareDayDetail.coversFlag, true) { urls += day.covers.prefix(day.coverLimit(options.size)).map { $0 } }
+            if options.flag(ShareDayDetail.coversFlag, true) { urls += day.covers.prefix(day.coverLimit(options)).map { $0 } }
             if options.flag(ShareDayDetail.listsFlag, true) { urls += day.lists.flatMap { $0.entries.map(\.imageURL) } }
             return urls
         }
@@ -442,8 +442,24 @@ struct ShareDayDetail: Sendable, Equatable {
         ShareNativeControl(id: highlightsFlag, label: "Highlights", kind: .toggle(defaultValue: true)),
     ]
 
-    /// How many covers fit across the card.
-    func coverLimit(_ size: ShareSize) -> Int { size == .wide ? 8 : 6 }
+    /// Whether the card leaves out the top 3 lists (switched off, or everything was played once), which leaves room for more covers.
+    func hasNoLists(_ options: ShareOptions) -> Bool { lists.isEmpty || !options.flag(Self.listsFlag, true) }
+
+    /// The covers in each row and how many rows: one strip across the card, or two rows of larger covers when there are no lists and
+    /// enough covers to fill both.
+    func coverGrid(_ options: ShareOptions, available: Int) -> (columns: Int, rows: Int) {
+        let strip = options.size == .portrait ? 6 : 8
+        guard hasNoLists(options) else { return (strip, 1) }
+        let columns = options.size == .square ? 6 : 4
+        if available >= columns * 2 { return (columns, 2) }
+        return (max(columns, min(available, strip)), 1)
+    }
+
+    /// The most covers the card can draw.
+    func coverLimit(_ options: ShareOptions) -> Int {
+        let grid = coverGrid(options, available: covers.count)
+        return grid.columns * grid.rows
+    }
 
     /// The busiest hour (the earliest of equals), nil for a day with nothing in any hour.
     var peakHour: Int? {

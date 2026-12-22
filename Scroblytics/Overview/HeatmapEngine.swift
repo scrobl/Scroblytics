@@ -35,10 +35,13 @@ enum HeatColorScale {
 
     static func isDayHour(_ hour: Int) -> Bool { hour >= 6 && hour < 18 }
 
+    /// The colour of an hour of the day wherever hours are drawn: orange by day, blue by night.
+    static func hourColor(_ hour: Int) -> Color { isDayHour(hour) ? .orange : .blue }
+
     static func cellColor(count: Int, thresholds: [Double], hour: Int, override: Color? = nil) -> Color {
         let lvl = level(for: count, thresholds: thresholds)
         guard lvl > 0 else { return Color.gray.opacity(0.12) }
-        let base = override ?? (isDayHour(hour) ? Color.orange : Color.blue)
+        let base = override ?? hourColor(hour)
         return base.opacity(levelOpacityPercent[lvl - 1] / 100)
     }
 }

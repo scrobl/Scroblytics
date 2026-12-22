@@ -106,6 +106,46 @@ enum CalendarChecks {
             let tieDay = CalendarEngine.month(at(2024, 5, 1), index: CalendarEngine.buildIndex(scrobbles: tie), metric: .scrobbles).days.first
             check("a tie goes to the artist played first that day", tieDay?.topArtists.map(\.name) == ["Artist B", "Artist C"], "\(tieDay?.topArtists.map(\.name) ?? [])")
 
+            // The panel lists only artists and albums with more than one play that day.
+            let mixed = [snap("Artist A", "Album A", "Song 1", at(2024, 5, 2, 8)), snap("Artist B", "Album B", "Song 2", at(2024, 5, 2, 9)),
+                         snap("Artist C", "Album C", "Song 3", at(2024, 5, 2, 10)), snap("Artist D", "Album D", "Song 4", at(2024, 5, 2, 11)),
+                         snap("Artist D", "Album E", "Song 5", at(2024, 5, 2, 12))]
+            let mixedIndex = CalendarEngine.buildIndex(scrobbles: mixed)
+            let mixedDay = CalendarEngine.month(at(2024, 5, 2), index: mixedIndex, metric: .scrobbles).days.first
+            check("the panel lists only artists and albums played more than once; none when all had one play",
+                  mixedDay?.repeatedArtists.map(\.name) == ["Artist D"] && mixedDay?.repeatedAlbums.isEmpty == true && mixedDay?.topAlbums.count == 3)
+            // By time, one long play each puts three others ahead of the only artist played twice, who must still be listed.
+            var longPlays: [String: Int] = [:]
+            for (i, p) in mixed.enumerated() { longPlays[TextNormalization.lovedKey(artist: p.artistName, track: p.trackName)] = i < 3 ? 1_000 : 60 }
+            let mixedTime = CalendarEngine.month(at(2024, 5, 2), index: mixedIndex, metric: .timeListened, durationLookup: longPlays).days.first
+            check("by time listened, an artist played twice is listed even when outside the day's top three",
+                  mixedTime?.repeatedArtists.map(\.name) == ["Artist D"] && mixedTime?.topArtists.contains { $0.name == "Artist D" } == false)
+
+            let once = CalendarEngine.month(at(2024, 5, 2), index: CalendarEngine.buildIndex(scrobbles: Array(mixed.prefix(4))), metric: .timeListened, durationLookup: longPlays).days.first
+            let (onceCard, mixedCard) = await MainActor.run {
+                (once.map { ShareCards.calendarDay($0, context: .empty, unit: .celsius, metric: .timeListened) },
+                 mixedDay.map { ShareCards.calendarDay($0, context: .empty, unit: .celsius, metric: .scrobbles) })
+            }
+            check("everything played once: no top artist, album or track anywhere, by plays or by time",
+                  once?.repeatedArtists.isEmpty == true && once?.repeatedAlbums.isEmpty == true && once?.repeatedTracks.isEmpty == true
+                    && onceCard?.day?.lists.isEmpty == true && onceCard?.profile?.highlights.isEmpty == true)
+            check("share: the lists hold only what was played more than once",
+                  mixedCard?.day?.lists.map(\.title) == ["Top artists"] && mixedCard?.day?.lists.first?.entries.map(\.title) == ["Artist D"])
+            if let bare = onceCard?.day, let listed = mixedCard?.day {
+                func grid(_ day: ShareDayDetail, _ size: ShareSize, _ covers: Int, lists: Bool = true) -> [Int] {
+                    var options = ShareOptions()
+                    options.size = size
+                    if !lists { options.flags[ShareDayDetail.listsFlag] = false }
+                    let g = day.coverGrid(options, available: covers)
+                    return [g.columns, g.rows]
+                }
+                check("share: without lists the covers take two rows when there are enough, otherwise one",
+                      grid(bare, .portrait, 12) == [4, 2] && grid(bare, .square, 12) == [6, 2] && grid(bare, .wide, 7) == [7, 1] && grid(bare, .wide, 2) == [4, 1]
+                        && grid(listed, .portrait, 12) == [6, 1] && grid(listed, .portrait, 12, lists: false) == [4, 2])
+            } else { check("share: the cards for the cover rows exist", false) }
+            check("tracks: one played twice is listed without the ones played once", tieDay?.repeatedTracks.map(\.name) == ["Song B", "Song C"]
+                  && CalendarEngine.month(at(2024, 5, 1), index: CalendarEngine.buildIndex(scrobbles: Array(tie.prefix(3))), metric: .scrobbles).days.first?.repeatedTracks.map(\.name) == ["Song C"])
+
             // Time listened: a day's value is the sum of its tracks' lengths, and the shading scale is the biggest day of the year.
             var lengths: [String: Int] = [:]
             for p in plays { lengths[TextNormalization.lovedKey(artist: p.artistName, track: p.trackName)] = 120 + (p.trackName.hashValue & 0xff) }
@@ -256,6 +296,27 @@ enum CalendarChecks {
             check("shading: none without plays, rising with plays, strongest on the busiest day",
                   CalendarGridLayout.shade(value: 0, yearMax: 100) == 0 && CalendarGridLayout.shade(value: 10, yearMax: 100) < CalendarGridLayout.shade(value: 50, yearMax: 100)
                     && CalendarGridLayout.shade(value: 100, yearMax: 100) == CalendarGridLayout.shade(value: 200, yearMax: 100))
+            let card = CGSize(width: 256, height: 300), wideGrid = CGSize(width: 1000, height: 700), narrowGrid = CGSize(width: 470, height: 360)
+            func place(_ x: CGFloat, _ y: CGFloat, _ side: CGFloat, _ area: CGSize) -> CGPoint {
+                CalendarHoverCardPlacement.origin(card: card, tile: CGRect(x: x, y: y, width: side, height: side), in: area)
+            }
+            check("hover card: right of a day, left at the right edge, and kept above the grid's bottom",
+                  place(0, 0, 130, wideGrid) == CGPoint(x: 138, y: 0) && place(870, 0, 130, wideGrid) == CGPoint(x: 606, y: 0)
+                    && place(0, 570, 130, wideGrid) == CGPoint(x: 138, y: 400))
+            check("hover card: in a narrow grid it goes below or above, never over its own day",
+                  place(204, 0, 62, narrowGrid) == CGPoint(x: 107, y: 70) && place(204, 310, 50, narrowGrid) == CGPoint(x: 101, y: 2)
+                    && place(204, 150, 62, narrowGrid).y == 220)
+            check("shortest lengths beside a small cover", [2_700, 17_580, 39_720, 7_200, 35_940].map(CalendarGridLayout.shortestDuration) == ["45m", "4.9h", "11h", "2h", "10h"])
+            let heights = CalendarDayStyle.hourHeights([0, 1, 50, 100])
+            check("hour bars: against the day's own busiest hour, none for a silent hour, a sliver for a quiet one", heights == [0, 0.08, 0.5, 1])
+            check("hours: orange from 6 AM to 6 PM, blue otherwise, as on Overview",
+                  (0..<24).allSatisfy { HeatColorScale.hourColor($0) == ((6..<18).contains($0) ? .orange : .blue) })
+            check("hour bars: a day without plays has none", CalendarDayStyle.hourHeights([0, 0]) == [0, 0] && CalendarDayStyle.hourHeights([]).isEmpty)
+            check("an unknown saved day style falls back", CalendarDayStyle(rawValue: "gone") == nil && CalendarDayStyle.standard == .smallCover)
+            check("heat map text: white on a strong blue in dark mode, black on a faint one in light mode, black on a strong yellow",
+                  CalendarDayStyle.usesWhiteText(red: 0.04, green: 0.52, blue: 1, opacity: 0.75, dark: true)
+                    && !CalendarDayStyle.usesWhiteText(red: 0, green: 0.48, blue: 1, opacity: 0.2, dark: false)
+                    && !CalendarDayStyle.usesWhiteText(red: 1, green: 0.8, blue: 0, opacity: 0.75, dark: true))
             check("short lengths for small cells", CalendarGridLayout.compactDuration(2_700) == "45m" && CalendarGridLayout.compactDuration(11_520) == "3h 12m" && CalendarGridLayout.compactDuration(7_200) == "2h")
             // Open in Query: the day's query finds exactly that day's plays, also on the days the clocks change.
             var queryMismatches = 0

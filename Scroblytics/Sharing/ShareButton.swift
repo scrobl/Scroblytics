@@ -444,7 +444,10 @@ private struct SharePopover: View {
                 nativeControls(native.controls)
                 if native.footnote != nil { Toggle("Show how it’s worked out", isOn: flagBinding("footnote", false)) }
             }
-            if card.day != nil { nativeControls(ShareDayDetail.controls) }
+            if let day = card.day {
+                // No switch for lists the day doesn't have (everything was played once).
+                nativeControls(ShareDayDetail.controls.filter { $0.id != ShareDayDetail.listsFlag || !day.lists.isEmpty })
+            }
             if card.iconChoice {
                 HStack {
                     Text("Picture for the total")

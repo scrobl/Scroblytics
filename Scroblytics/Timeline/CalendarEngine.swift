@@ -57,6 +57,11 @@ struct CalendarDay: Identifiable, Hashable, Sendable {
     let topArtists: [TimelineTopItem]
     let topAlbums: [TimelineTopItem]
     let topTracks: [TimelineTopItem]
+    /// The same ranking over only what had more than one play that day: what the panel, the hover card and the Share card call "top"
+    /// (empty when everything was played once, when a "top" one would only be the first of many tied).
+    let repeatedArtists: [TimelineTopItem]
+    let repeatedAlbums: [TimelineTopItem]
+    let repeatedTracks: [TimelineTopItem]
     let longestSession: CalendarSession?
     /// In `CalendarHighlightKind` order, then by time.
     let highlights: [CalendarHighlight]
@@ -445,6 +450,9 @@ enum CalendarEngine {
             artists: artists.count, albums: albums.count, tracks: tracks.count,
             firstPlay: plays.first?.playedAt ?? dayStart, lastPlay: plays.last?.playedAt ?? dayStart,
             topArtists: top(artists, entity: .artist), topAlbums: top(albums, entity: .album), topTracks: top(tracks, entity: .track),
+            repeatedArtists: top(artists.filter { $0.value.count > 1 }, entity: .artist),
+            repeatedAlbums: top(albums.filter { $0.value.count > 1 }, entity: .album),
+            repeatedTracks: top(tracks.filter { $0.value.count > 1 }, entity: .track),
             longestSession: longestSession(plays, gap: index.sessionGap),
             highlights: index.highlights[dayStart] ?? [],
             hourly: hourly,

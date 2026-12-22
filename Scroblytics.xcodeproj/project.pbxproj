@@ -25,6 +25,7 @@
 		08EBC078D4F4700CE2ECF808 /* QuerySessionFields.swift in Sources */ = {isa = PBXBuildFile; fileRef = 359D06A2DE4BF1E1E56DD86D /* QuerySessionFields.swift */; };
 		09A3E4DC98BC1A065D761F92 /* QueryTimeMachineTemplates.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CE52C47DCFF00DD92BC63A7 /* QueryTimeMachineTemplates.swift */; };
 		0A018C81A9220C12DDE4F196 /* ImportStatusStrips.swift in Sources */ = {isa = PBXBuildFile; fileRef = E06AC6D84063B6907DCB5AC3 /* ImportStatusStrips.swift */; };
+		0A942D679FCA0578393A271C /* CalendarHoverCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3E667267A6A1ED947DF668B /* CalendarHoverCard.swift */; };
 		0AAEB8678A9F5007D8F6234D /* GlobalSearchOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AEFE98ECC5F9E457E010E89 /* GlobalSearchOverlay.swift */; };
 		0B36FBA6D083EF5A7EFD9271 /* ShareNativeChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A3B61A79908B20DB4FE1A58 /* ShareNativeChart.swift */; };
 		0C25F436149C9CA4BA052C9E /* FadingFavoritesEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD766E1015B595F2C849E708 /* FadingFavoritesEngine.swift */; };
@@ -912,6 +913,7 @@
 		E0670E1B706EFB4D0B25945F /* OverviewRandomSample.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OverviewRandomSample.swift; sourceTree = "<group>"; };
 		E06AC6D84063B6907DCB5AC3 /* ImportStatusStrips.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ImportStatusStrips.swift; sourceTree = "<group>"; };
 		E3C8FB10260276624EFF098B /* QueryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueryView.swift; sourceTree = "<group>"; };
+		E3E667267A6A1ED947DF668B /* CalendarHoverCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CalendarHoverCard.swift; sourceTree = "<group>"; };
 		E54F7C16E8C8435A56CDCA5B /* TheClimb.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TheClimb.swift; sourceTree = "<group>"; };
 		E561F241C9853E38E564D79C /* QueryReleaseDateFields.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueryReleaseDateFields.swift; sourceTree = "<group>"; };
 		E599CFE59FC37E1F81084BA9 /* RabbitHoleChecks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RabbitHoleChecks.swift; sourceTree = "<group>"; };
@@ -1275,6 +1277,7 @@
 				A6F29F8D9EEF65A917447645 /* TimelineCalendarView.swift */,
 				1922F6DCA3B6C2419C60376B /* CalendarDayPanel.swift */,
 				83A66C06DB71A982DE372362 /* CalendarContext.swift */,
+				E3E667267A6A1ED947DF668B /* CalendarHoverCard.swift */,
 			);
 			path = Timeline;
 			sourceTree = "<group>";
@@ -2347,6 +2350,7 @@
 				CE631D22454671A1877E2AE0 /* CalendarDayPanel.swift in Sources */,
 				DE0EE9BB8919FB34F59A95FF /* CalendarContext.swift in Sources */,
 				B07F556572FAEDD18B411C98 /* ShareDayCardView.swift in Sources */,
+				0A942D679FCA0578393A271C /* CalendarHoverCard.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

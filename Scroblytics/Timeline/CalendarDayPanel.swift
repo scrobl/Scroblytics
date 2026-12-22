@@ -40,15 +40,13 @@ struct CalendarDayPanel: View {
                     if let day {
                         throughTheDay(day)
                         if !day.highlights.isEmpty { highlights(day) }
-                        topSection("Top artists", symbol: "music.mic", day.topArtists)
-                        topSection("Top albums", symbol: "square.stack", day.topAlbums)
-                        if (day.topTracks.first?.playcount ?? 0) > 1 || metric == .timeListened {
-                            topSection("Top tracks", symbol: "music.note", day.topTracks)
-                        } else if !day.topTracks.isEmpty {
-                            CalendarPanelSection("Top tracks", symbol: "music.note") {
-                                Text("Every track was played once.").font(AppTypography.metadata).foregroundStyle(.secondary)
-                            }
-                        }
+                        // Anything with one play is left out: it would only be the first of many tied.
+                        topSection("Top artists", symbol: "music.mic", day.repeatedArtists,
+                                   ifEmpty: day.topArtists.isEmpty ? nil : "Every artist was played once.")
+                        topSection("Top albums", symbol: "square.stack", day.repeatedAlbums,
+                                   ifEmpty: day.topAlbums.isEmpty ? nil : "Every album was played once.")
+                        topSection("Top tracks", symbol: "music.note", day.repeatedTracks,
+                                   ifEmpty: day.topTracks.isEmpty ? nil : "Every track was played once.")
                     } else {
                         Text("No plays on this day.").font(AppTypography.metadata).foregroundStyle(.secondary)
                     }
@@ -74,6 +72,8 @@ struct CalendarDayPanel: View {
     private func hero(_ date: Date) -> some View {
         let album = day?.topAlbums.first
         let onArt = album?.imageURL != nil
+        // Its cover is always shown, but it is only called the most played when it had more than one play.
+        let isMostPlayed = (album?.playcount ?? 0) > 1
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 if let album {
@@ -84,7 +84,7 @@ struct CalendarDayPanel: View {
                             .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
                     }
                     .buttonStyle(.plain)
-                    .help("Most played album: \(album.name)\(album.artist.map { " by \($0)" } ?? "")")
+                    .help("\(isMostPlayed ? "Most played album: " : "")\(album.name)\(album.artist.map { " by \($0)" } ?? "")")
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(date.formatted(.dateTime.weekday(.wide)).uppercased())
@@ -97,12 +97,17 @@ struct CalendarDayPanel: View {
                     Text(date.formatted(.dateTime.year()))
                         .font(.system(size: 15, weight: .medium, design: .rounded))
                         .foregroundStyle(onArt ? Color.white.opacity(0.75) : Color.secondary)
-                    if let album {
-                        Text("Most played: \(album.name)")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(onArt ? Color.white.opacity(0.7) : Color.secondary)
-                            .lineLimit(1)
-                            .padding(.top, 4)
+                    if let album, isMostPlayed {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Most played: \(album.name)")
+                                .foregroundStyle(onArt ? Color.white.opacity(0.7) : Color.secondary)
+                                .lineLimit(1)
+                            Text(metric == .timeListened ? "\(album.amountText(metric: metric)) · \(album.playsText)" : album.playsText)
+                                .fontWeight(.semibold).monospacedDigit()
+                                .foregroundStyle(onArt ? Color.white.opacity(0.9) : Color.primary)
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .padding(.top, 4)
                     }
                 }
                 Spacer(minLength: 0)
@@ -241,7 +246,7 @@ struct CalendarDayPanel: View {
                         let value = hours[hour]
                         RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                             .fill(value == 0 ? AnyShapeStyle(Color.primary.opacity(0.1))
-                                  : AnyShapeStyle(Color.accentColor.opacity(hour == peak ? 1 : 0.5)))
+                                  : AnyShapeStyle(HeatColorScale.hourColor(hour).opacity(hour == peak ? 1 : 0.55)))
                             .frame(height: value == 0 ? 2 : max(3, 46 * CGFloat(value) / CGFloat(max(most, 1))))
                             .frame(maxWidth: .infinity)
                     }
@@ -325,8 +330,14 @@ struct CalendarDayPanel: View {
     }
 
     @ViewBuilder
-    private func topSection(_ title: String, symbol: String, _ items: [TimelineTopItem]) -> some View {
-        if !items.isEmpty {
+    private func topSection(_ title: String, symbol: String, _ items: [TimelineTopItem], ifEmpty: String?) -> some View {
+        if items.isEmpty {
+            if let ifEmpty {
+                CalendarPanelSection(title, symbol: symbol) {
+                    Text(ifEmpty).font(AppTypography.metadata).foregroundStyle(.secondary)
+                }
+            }
+        } else {
             let most = items.map { metric == .timeListened ? ($0.timeListenedSeconds ?? 0) : $0.playcount }.max() ?? 0
             CalendarPanelSection(title, symbol: symbol, spacing: 8) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in

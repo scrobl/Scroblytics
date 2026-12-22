@@ -418,6 +418,24 @@ enum CalendarChecks {
                 check("share: the day exists", false)
             }
 
+            // The hover card asks where the pointer really is.
+            let (tileA, tileB) = (at(2025, 5, 1, 0), at(2025, 5, 2, 0))
+            let tiles = [tileA: CGRect(x: 0, y: 0, width: 100, height: 90), tileB: CGRect(x: 106, y: 0, width: 100, height: 90)]
+            let spots: [(CGPoint?, Bool, Bool, Bool)] = [
+                (CGPoint(x: 50, y: 40), true, false, true), (CGPoint(x: 150, y: 40), false, true, true), (CGPoint(x: 103, y: 40), false, false, true),
+                (CGPoint(x: 50, y: 140), false, false, false), (CGPoint(x: 400, y: 40), false, false, false), (nil, false, false, false),
+            ]
+            let pointerRight = await MainActor.run {
+                spots.allSatisfy { spot, a, b, any in
+                    CalendarPointer.isOver(tileA, at: spot, tiles: tiles) == a && CalendarPointer.isOver(tileB, at: spot, tiles: tiles) == b
+                        && CalendarPointer.isOverTiles(at: spot, tiles: tiles) == any
+                }
+            }
+            check("hover: a card opens only for the day under the pointer, stays across the gap, and closes elsewhere", pointerRight)
+            // Until the other metric is ready, the numbers on screen keep the unit they were worked out in.
+            let unitIndex = CalendarEngine.buildIndex(scrobbles: boundary, calendar: newYork)
+            let unitMonths = [TopChartsMetric.scrobbles, .timeListened].map { CalendarEngine.month(at(2025, 3, 20, calendar: newYork), index: unitIndex, metric: $0, calendar: newYork).metric }
+            check("a month says which metric its numbers are", unitMonths == [.scrobbles, .timeListened])
             check("words: lengths of time", CalendarEngine.durationText(59) == "0 min" && CalendarEngine.durationText(3_600) == "1 h" && CalendarEngine.durationText(5_520) == "1 h 32 min")
 
             print(failures == 0 ? "CalendarChecks: all passed" : "CalendarChecks: \(failures) failed")

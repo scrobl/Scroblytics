@@ -333,7 +333,7 @@ enum LayoutSnapshots {
                     for width in [1400, 900, 520] as [CGFloat] {
                         let height: CGFloat = width < 600 ? 1500 : (width < 1000 ? 1350 : 1900)
                         let view = NavigationStack {
-                            ScrollView { TimelineCalendarSection(model: model, metric: metric, width: width - 48, openQuery: { _, _ in }, styleOverride: style,
+                            ScrollView { TimelineCalendarSection(model: model, chosenMetric: metric, width: width - 48, openQuery: { _, _ in }, styleOverride: style,
                                                                        hoverOverride: card ? (width == 900 ? model.selectedDay : model.month?.days.first { calendar.component(.weekday, from: $0.dayStart) == (width == 1400 ? 7 : 4) }?.dayStart) : nil).padding(24) }
                         }
                             .environment(LovedTracksStore()).environment(FlaggedTracksStore()).environment(LibraryGapBadgeStore())

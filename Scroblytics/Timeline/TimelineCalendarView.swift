@@ -184,10 +184,11 @@ final class TimelineCalendarModel {
             guard requestID == id else { return }
             lovedSet = loved
             imageLookup = images
-            durationLookup = metric == .timeListened
+            let durations = metric == .timeListened
                 ? await DurationEngine.resolveDurationLookup(context: context, client: DeezerAPIClient(), scrobbles: plays)
                 : [:]
             guard requestID == id else { return }
+            durationLookup = durations
             self.metric = metric
             errorMessage = nil
             if displayedMonth == nil {
@@ -247,7 +248,8 @@ final class TimelineCalendarModel {
 /// and the icons of its highlights.
 struct TimelineCalendarSection: View {
     @Bindable var model: TimelineCalendarModel
-    let metric: TopChartsMetric
+    /// The metric chosen at the top of the page.
+    let chosenMetric: TopChartsMetric
     let width: CGFloat
     /// Opens a day's plays in Query (nil hides the button).
     var openQuery: ((QuerySpec, String) -> Void)? = nil
@@ -260,8 +262,12 @@ struct TimelineCalendarSection: View {
     /// The day under the pointer, whether or not its card is showing yet. Leaving one day can be reported after entering the next.
     @State private var pointerDay: Date?
     @State private var hoverTask: Task<Void, Never>?
+    @State private var pointer = CalendarPointer()
     @AppStorage(CalendarDayStyle.storageKey) private var savedStyle = CalendarDayStyle.standard
     @FocusState private var gridFocused: Bool
+
+    /// The metric the numbers on screen were worked out for: until the chosen one is ready, the old numbers keep their own unit.
+    private var metric: TopChartsMetric { model.month?.metric ?? chosenMetric }
 
     private var style: CalendarDayStyle { styleOverride ?? savedStyle }
 
@@ -357,7 +363,15 @@ struct TimelineCalendarSection: View {
             .fixedSize()
             .help("Choose what each day shows")
             Spacer(minLength: 8)
-            if let month = model.month, month.monthStart == displayed {
+            if metric != chosenMetric, model.errorMessage == nil {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(chosenMetric == .timeListened ? "Calculating time listened…" : "Counting plays…")
+                        .font(AppTypography.metadata)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            } else if let month = model.month, month.monthStart == displayed {
                 Text(monthSummary(month))
                     .font(AppTypography.metadata)
                     .foregroundStyle(.secondary)
@@ -440,6 +454,7 @@ struct TimelineCalendarSection: View {
         }
         .overlayPreferenceValue(CalendarTileBounds.self) { bounds in
             GeometryReader { geo in
+                if hoverOverride == nil { CalendarPointerProbe(pointer: pointer, tiles: bounds.mapValues { geo[$0] }) }
                 if let date = hoverOverride ?? hoveredDay, let anchor = bounds[date] {
                     CalendarHoverCardPlacement(tile: geo[anchor]) {
                         CalendarHoverCard(date: date, day: byDay[date], away: model.awayDays[date], metric: metric, yearMax: model.month?.yearMaxValue ?? 0)
@@ -450,6 +465,13 @@ struct TimelineCalendarSection: View {
             .allowsHitTesting(false)
         }
         .onChange(of: displayed) { dismissHover() }
+        // Leaving can go unreported when the pointer moves fast, so an open card checks for itself that the pointer is still there.
+        .task(id: hoveredDay != nil) {
+            while hoveredDay != nil, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+                if !Task.isCancelled, !pointer.isOverTiles { hoveredDay = nil }
+            }
+        }
         .onDisappear { dismissHover() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Days of \(displayed.formatted(.dateTime.month(.wide).year()))")
@@ -463,7 +485,8 @@ struct TimelineCalendarSection: View {
             if hoveredDay != nil { hoveredDay = date; return }
             hoverTask = Task {
                 try? await Task.sleep(for: .milliseconds(450))
-                guard !Task.isCancelled else { return }
+                // The pointer may have left without a report.
+                guard !Task.isCancelled, pointer.isOver(date) else { return }
                 withAnimation(.easeOut(duration: 0.12)) { hoveredDay = date }
             }
         } else if pointerDay == date {

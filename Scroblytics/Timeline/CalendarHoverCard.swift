@@ -8,6 +8,55 @@ struct CalendarTileBounds: PreferenceKey {
     }
 }
 
+/// Where the pointer really is over the days, asked of the window rather than taken from hover reports, which a fast move can skip.
+@MainActor
+final class CalendarPointer {
+    fileprivate weak var view: NSView?
+    /// Each day's tile, in the view's coordinates.
+    fileprivate var tiles: [Date: CGRect] = [:]
+
+    private var location: CGPoint? {
+        guard let view, let window = view.window else { return nil }
+        return view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+    }
+
+    func isOver(_ date: Date) -> Bool { Self.isOver(date, at: location, tiles: tiles) }
+    var isOverTiles: Bool { Self.isOverTiles(at: location, tiles: tiles) }
+
+    static func isOver(_ date: Date, at location: CGPoint?, tiles: [Date: CGRect]) -> Bool {
+        guard let location, let tile = tiles[date] else { return false }
+        return tile.contains(location)
+    }
+
+    /// The narrow gaps between tiles count as over them, so a card doesn't close while the pointer crosses one.
+    static func isOverTiles(at location: CGPoint?, tiles: [Date: CGRect]) -> Bool {
+        guard let location else { return false }
+        return tiles.values.contains { $0.insetBy(dx: -4, dy: -4).contains(location) }
+    }
+}
+
+/// An invisible view over the grid that tells `CalendarPointer` where the tiles are.
+struct CalendarPointerProbe: NSViewRepresentable {
+    let pointer: CalendarPointer
+    let tiles: [Date: CGRect]
+
+    final class ProbeView: NSView {
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> ProbeView {
+        let view = ProbeView()
+        view.setAccessibilityElement(false)
+        return view
+    }
+
+    func updateNSView(_ view: ProbeView, context: Context) {
+        pointer.view = view
+        pointer.tiles = tiles
+    }
+}
+
 /// Puts the hover card next to a tile: right of it, else left, else (a narrow grid) below or above; never past the grid's sides or top.
 struct CalendarHoverCardPlacement: Layout {
     let tile: CGRect

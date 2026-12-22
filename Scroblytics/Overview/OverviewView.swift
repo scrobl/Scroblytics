@@ -336,7 +336,6 @@ struct OverviewView: View {
     @State private var turnedOverLoading = false
     private var overviewMetric: TopChartsMetric { settings.metric }
     @State private var timeListenedSeconds: Int?
-    @State private var timeListenedLoading = false
     @State private var durationRemaining: Int?
     /// Cached from the last full `reload()` so a metric-only toggle (no
     /// range/compare change) can re-derive Top Picks/Listening Totals
@@ -365,6 +364,12 @@ struct OverviewView: View {
         .merge(with: NotificationCenter.default.publisher(for: .weekStartDidChange))
         .merge(with: NotificationCenter.default.publisher(for: .lastfmCredentialsDidChange))
     @State private var isReloading = false
+    /// The Metric was switched, or more track lengths arrived, while the page was loading: worked out once the load is done, because
+    /// until then there is no history (or only the old one) to work from.
+    @State private var refreshAfterReload = false
+    @State private var lengthsArrivedWhileLoading = false
+    /// Counts loads, so a calculation started before a newer load can't put its old numbers back.
+    @State private var reloadCount = 0
 
     private var rangeOptions: [DateRangeOption] {
         DateRangePresets.build(oldestScrobbleDate: oldestScrobbleDate)
@@ -531,6 +536,7 @@ struct OverviewView: View {
             RedrawCounter.trigger("Overview: track lengths progress")
             #endif
             durationRemaining = progress.isComplete ? nil : progress.remaining
+            if isReloading { lengthsArrivedWhileLoading = true }
             metricCache = metricCache.filter { $0.key.metric != TopChartsMetric.timeListened.rawValue }
             if overviewMetric == .timeListened {
                 if isActive { refreshMetricDependentPicks() } else { needsReload = true }
@@ -553,7 +559,6 @@ struct OverviewView: View {
                 turnedOverLoading: turnedOverLoading,
                 metric: overviewMetric,
                 timeListenedSeconds: timeListenedSeconds,
-                timeListenedLoading: timeListenedLoading,
                 durationRemaining: durationRemaining,
                 columnCount: layout.listeningTotalsColumnCount,
                 openTopCharts: openTopCharts,
@@ -640,7 +645,6 @@ struct OverviewView: View {
     private func loadIfNeeded() async {
         guard isActive, !isReloading, !hasLoaded || needsReload else { return }
         isReloading = true
-        defer { isReloading = false }
 
         repeat {
             needsReload = false
@@ -648,6 +652,8 @@ struct OverviewView: View {
             await reload()
             hasLoaded = true
         } while isActive && needsReload
+        isReloading = false
+        if refreshAfterReload { refreshMetricDependentPicks() }
     }
 
     private func requestReload() {
@@ -665,6 +671,7 @@ struct OverviewView: View {
         RedrawCounter.trigger("Overview: full reload")
         #endif
         errorMessage = nil
+        reloadCount += 1
         metricCache.removeAll()
         let range = currentRange
         // Shared with Top Charts via ChartDateSettings — same control, same
@@ -697,7 +704,6 @@ struct OverviewView: View {
             // lookup instead of resolving anything itself.
             let durationLookup: [String: Int]
             if metric == .timeListened {
-                timeListenedLoading = true
                 let inRange = snapshots.filter { $0.playedAt >= range.from && $0.playedAt <= range.to }
                 durationLookup = await DurationEngine.resolveDurationLookup(context: modelContext, client: DeezerAPIClient(), scrobbles: inRange)
             } else {
@@ -722,7 +728,6 @@ struct OverviewView: View {
             if metric == .timeListened {
                 let inRange = snapshots.filter { $0.playedAt >= range.from && $0.playedAt <= range.to }
                 timeListenedSeconds = sumTimeListened(inRange, lookup: durationLookup)
-                timeListenedLoading = false
             } else {
                 timeListenedSeconds = nil
             }
@@ -877,7 +882,14 @@ struct OverviewView: View {
     /// snapshots. Duration resolution remains on-demand, while switching back
     /// to Scrobbles is a network-free local computation.
     private func refreshMetricDependentPicks() {
+        guard !isReloading else { refreshAfterReload = true; return }
+        refreshAfterReload = false
+        if lengthsArrivedWhileLoading {
+            lengthsArrivedWhileLoading = false
+            metricCache = metricCache.filter { $0.key.metric != TopChartsMetric.timeListened.rawValue }
+        }
         let metric = overviewMetric
+        let load = reloadCount
         let cacheKey = metricCacheKey(for: metric)
         if let cached = metricCache[cacheKey] {
             applyMetricResult(cached)
@@ -892,14 +904,15 @@ struct OverviewView: View {
         let container = modelContext.container
         Task {
             let lookup: [String: Int]
+            var listened: Int?
             if metric == .timeListened {
-                timeListenedLoading = true
                 let inRange = snapshots.filter { $0.playedAt >= range.from && $0.playedAt <= range.to }
                 lookup = await DurationEngine.resolveDurationLookup(
                     context: modelContext, client: DeezerAPIClient(), scrobbles: inRange
                 )
-                timeListenedSeconds = sumTimeListened(inRange, lookup: lookup)
-                timeListenedLoading = false
+                guard overviewMetric == metric, reloadCount == load else { return }
+                listened = sumTimeListened(inRange, lookup: lookup)
+                timeListenedSeconds = listened
             } else {
                 lookup = [:]
                 timeListenedSeconds = nil
@@ -927,7 +940,7 @@ struct OverviewView: View {
                 ).originMap
                 return (totals, longTail, recent, originMap)
             }.value
-            guard overviewMetric == metric else { return }
+            guard overviewMetric == metric, reloadCount == load else { return }
             let artistTrend = result.0.topArtist.map {
                 TrendEngine.fetch(scrobbles: snapshots, artist: $0.name, album: nil, track: nil, range: range)
             } ?? []
@@ -944,7 +957,7 @@ struct OverviewView: View {
                 topTrackTrend: trackTrend,
                 recentScrobbles: result.2,
                 longTailStats: result.1,
-                timeListenedSeconds: timeListenedSeconds,
+                timeListenedSeconds: listened,
                 originMap: result.3
             )
             metricCache[cacheKey] = cached
@@ -970,7 +983,6 @@ struct OverviewView: View {
         longTailStats = result.longTailStats
         libraryCards.originMap = result.originMap
         timeListenedSeconds = result.timeListenedSeconds
-        timeListenedLoading = false
     }
 
     private func sumTimeListened(_ scrobbles: [ScrobbleSnapshot], lookup: [String: Int]) -> Int {
@@ -1490,7 +1502,6 @@ private struct ListeningTotalsSection: View {
     let turnedOverLoading: Bool
     let metric: TopChartsMetric
     let timeListenedSeconds: Int?
-    let timeListenedLoading: Bool
     let durationRemaining: Int?
     let columnCount: Int
     @Environment(LovedTracksStore.self) private var lovedTracksStore
@@ -1507,7 +1518,7 @@ private struct ListeningTotalsSection: View {
                 }()
                 let firstTile: (label: String, value: String, sub: String) = {
                     if metric == .timeListened {
-                        let value = timeListenedLoading && timeListenedSeconds == nil ? "…" : DurationEngine.formatTimeListened(timeListenedSeconds ?? 0)
+                        let value = timeListenedSeconds.map { DurationEngine.formatTimeListened($0) } ?? "…"
                         let sub = durationRemaining.map { "\($0.formatted()) track lengths remaining" }
                             ?? "\(totals.scrobbles.formatted()) scrobbles"
                         return ("Time Listened", value, sub)

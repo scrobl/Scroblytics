@@ -157,7 +157,7 @@ enum PerfChecks {
                     cacheKey: DurationEngine.cacheKey(artist: play.artistName, track: play.trackName), seconds: n % 10 == 0 ? nil : 100 + n % 200, cachedAt: base
                 ))
             }
-            try lengthContext.save()
+            check("the made-up lengths are saved", (try? lengthContext.save()) != nil)
             let steady = ContinuousClock()
             var direct: [String: Int] = [:]
             let directTime = steady.measure {

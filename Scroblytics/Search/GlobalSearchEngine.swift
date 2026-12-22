@@ -279,11 +279,11 @@ actor GlobalSearchIndex {
         }
         let builder = Task<GlobalSearchEngine.Candidates, Never> {
             let (newKey, plays, lookup) = await task.value
-            if let candidates = await self.candidates, await self.key == newKey { return candidates }
+            if let candidates = self.candidates, self.key == newKey { return candidates }
             let made = await Task.detached(priority: .userInitiated) {
                 GlobalSearchEngine.makeCandidates(scrobbles: plays, imageLookup: lookup)
             }.value
-            await self.store(made, key: newKey)
+            self.store(made, key: newKey)
             return made
         }
         building = builder

@@ -491,7 +491,7 @@
 		0139290ED37C297353BFBD74 /* AskVocabulary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskVocabulary.swift; sourceTree = "<group>"; };
 		013F4B37379F01E31B43F939 /* ArtistOriginDataStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ArtistOriginDataStore.swift; sourceTree = "<group>"; };
 		023E1A32C25FAAD8DB801E3B /* OverviewDrill.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OverviewDrill.swift; sourceTree = "<group>"; };
-		02808A921FF2B3982F7F3796 /* world-110m.json */ = {isa = PBXFileReference; includeInIndex = 1; path = "world-110m.json"; sourceTree = "<group>"; };
+		02808A921FF2B3982F7F3796 /* world-110m.json */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json; path = "world-110m.json"; sourceTree = "<group>"; };
 		03D5DBB1A5B2B942A80D8173 /* ToolsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ToolsView.swift; sourceTree = "<group>"; };
 		0447679B5B24CA01D26D67CD /* UnscrobbledPlaysView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = UnscrobbledPlaysView.swift; sourceTree = "<group>"; };
 		048FD63663C161F085B3B22B /* LibraryGapsChecks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LibraryGapsChecks.swift; sourceTree = "<group>"; };
@@ -919,7 +919,7 @@
 		E599CFE59FC37E1F81084BA9 /* RabbitHoleChecks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RabbitHoleChecks.swift; sourceTree = "<group>"; };
 		E5A07F9C251D4CBB1DE39289 /* ShareCard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareCard.swift; sourceTree = "<group>"; };
 		E63646323FDE15305A9CAD83 /* TopChartsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TopChartsView.swift; sourceTree = "<group>"; };
-		E6FCFA89FF46B59E0EB4FFA0 /* cities5000.tsv */ = {isa = PBXFileReference; includeInIndex = 1; path = cities5000.tsv; sourceTree = "<group>"; };
+		E6FCFA89FF46B59E0EB4FFA0 /* cities5000.tsv */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text; path = cities5000.tsv; sourceTree = "<group>"; };
 		E799C4805DA9F1D11A928E2C /* WeatherSettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WeatherSettingsView.swift; sourceTree = "<group>"; };
 		E7B530F95F1FBAB7822CCD80 /* AskSimilar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AskSimilar.swift; sourceTree = "<group>"; };
 		E7C44FFEB6BBA958056B86BD /* SparklineDrillChecks.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SparklineDrillChecks.swift; sourceTree = "<group>"; };
@@ -983,7 +983,6 @@
 				C5DA887DB75B6B8A5BADF574 /* LocalSceneEngine.swift */,
 				5768D9E3B030DDBFE2E0ED97 /* CountryPassport.swift */,
 			);
-			name = Origin;
 			path = Origin;
 			sourceTree = "<group>";
 		};
@@ -998,7 +997,6 @@
 				F460CF6177D935A1DDBCE786 /* CustomIconsView.swift */,
 				BBC8473F8E9D89AAE24E6D03 /* SymbolCatalog.swift */,
 			);
-			name = Icons;
 			path = Icons;
 			sourceTree = "<group>";
 		};
@@ -1165,7 +1163,6 @@
 				87AA681809AD730D0ACCCE73 /* DiagnosticSummary.swift */,
 				9FF7CFB9EAABD5979F3C0E16 /* ReportProblemView.swift */,
 			);
-			name = Diagnostics;
 			path = Diagnostics;
 			sourceTree = "<group>";
 		};
@@ -1212,7 +1209,6 @@
 				7AC0B6072860932169FC8397 /* AutoPlaylistRecipe.swift */,
 				4FF936AA815452AB41C8A2F0 /* AutoPlaylistScheduler.swift */,
 			);
-			name = Playlists;
 			path = Playlists;
 			sourceTree = "<group>";
 		};
@@ -1241,7 +1237,6 @@
 				E98C201622625E934020B169 /* ScrobblerWatchViews.swift */,
 				27F6934A565495F0509DA97E /* BuiltInKeyViews.swift */,
 			);
-			name = FirstRun;
 			path = FirstRun;
 			sourceTree = "<group>";
 		};
@@ -1464,7 +1459,6 @@
 				A346C3F6F859E817FF26CF70 /* SparklineDrill.swift */,
 				AAD2CF37DEDA870C43BE126A /* VariousArtistsPage.swift */,
 			);
-			name = DetailPages;
 			path = DetailPages;
 			sourceTree = "<group>";
 		};
@@ -1500,7 +1494,6 @@
 				AEA7FD506B50A612D5F84097 /* LibraryHealthStore.swift */,
 				AD8A24223C52864488549357 /* LibraryHealthViews.swift */,
 			);
-			name = Health;
 			path = Health;
 			sourceTree = "<group>";
 		};
@@ -1547,7 +1540,6 @@
 				02808A921FF2B3982F7F3796 /* world-110m.json */,
 				E6FCFA89FF46B59E0EB4FFA0 /* cities5000.tsv */,
 			);
-			name = Origin;
 			path = Origin;
 			sourceTree = "<group>";
 		};
@@ -1577,7 +1569,6 @@
 				8559B554A7E638AF01C8B835 /* ArtistMapShare.swift */,
 				FF981332AEA33B674B8D4CA8 /* ShareDayCardView.swift */,
 			);
-			name = Sharing;
 			path = Sharing;
 			sourceTree = "<group>";
 		};
@@ -1634,7 +1625,6 @@
 				BB459A6CB13639BF161AFECD /* PlayWeatherCells.swift */,
 				CA33208356F22500F89E918B /* TripsModel.swift */,
 			);
-			name = Weather;
 			path = Weather;
 			sourceTree = "<group>";
 		};
@@ -1691,7 +1681,6 @@
 			children = (
 				C08F5DB19E9A27D6EF4488EA /* Origin */,
 			);
-			name = Resources;
 			path = Resources;
 			sourceTree = "<group>";
 		};
@@ -1710,7 +1699,6 @@
 				A84E895595AAF281A67DAED2 /* NameCorrectionSheet.swift */,
 				7E5C349DB904C470842A98F5 /* NameCorrectionFinder.swift */,
 			);
-			name = NameCorrections;
 			path = NameCorrections;
 			sourceTree = "<group>";
 		};
@@ -1721,7 +1709,6 @@
 				AFB1989CDEE4933BD193CC49 /* UpdateStore.swift */,
 				8A2DE804C2BD59559CC51D84 /* UpdateViews.swift */,
 			);
-			name = Updates;
 			path = Updates;
 			sourceTree = "<group>";
 		};
@@ -1810,7 +1797,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 2730;
 				TargetAttributes = {
 					5087861ED9B3B0A8206F1A1C = {
 						DevelopmentTeam = GZSS69ZNX8;
@@ -2390,6 +2377,7 @@
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOL_EXTENSIONS = YES;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -2485,6 +2473,7 @@
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOL_EXTENSIONS = YES;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";

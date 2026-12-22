@@ -39,6 +39,10 @@ enum DurationEngine {
     /// Failed rounds (each already several attempts) per pending key, so an unreachable lookup is dropped, not looped on.
     private static var failedRounds: [String: Int] = [:]
     private static let maxFailedRounds = 3
+    /// What the warmer found that a lookup reading the database on another thread may have missed: kept until it is saved and no lookup
+    /// is under way, so a length just found is never asked for again.
+    private static var justResolved: [String: Int?] = [:]
+    private static var lookupsUnderWay = 0
     /// A track's resolved runtime is unbounded on the override side (a live
     /// recording/DJ mix/podcast can legitimately run long, matching
     /// `Track.durationOverrideSeconds`'s own doc comment) but Deezer-resolved
@@ -224,7 +228,7 @@ enum DurationEngine {
     /// that need to attribute duration back to individual scrobbles rather
     /// than a single running total.
     /// One entry per distinct track (the newest play's album is the hint), found without normalizing a name for every single play:
-    /// a long history repeats the same tracks over and over, and this runs on the main actor each time a page asks for lengths.
+    /// a long history repeats the same tracks over and over.
     nonisolated static func distinctTargets(_ scrobbles: [ScrobbleSnapshot]) -> [String: PendingTrack] {
         var latest: [String: (artist: String, track: String, album: String)] = [:]
         for s in scrobbles where !s.trackName.isEmpty {
@@ -240,18 +244,38 @@ enum DurationEngine {
         return targets
     }
 
-    static func resolveDurationLookup(
-        context: ModelContext, client: DeezerAPIClient, scrobbles: [ScrobbleSnapshot]
-    ) async -> [String: Int] {
+    /// The saved lengths of the tracks in `scrobbles`, and the tracks with no answer yet. Reads the database in its own context.
+    nonisolated static func savedLengths(
+        container: ModelContainer, scrobbles: [ScrobbleSnapshot]
+    ) -> (lookup: [String: Int], unresolved: [String: PendingTrack]) {
         let targets = distinctTargets(scrobbles)
-
-        let snapshot = loadSnapshot(context: context)
+        let snapshot = loadSnapshot(context: ModelContext(container))
         var lookup: [String: Int] = [:]
+        var unresolved: [String: PendingTrack] = [:]
         for (key, target) in targets {
             switch snapshot.resolution(forKey: key) {
             case .seconds(let seconds): lookup[key] = seconds
             case .noMatch: break
-            case .pending: pending[key] = target
+            case .pending: unresolved[key] = target
+            }
+        }
+        return (lookup, unresolved)
+    }
+
+    static func resolveDurationLookup(
+        context: ModelContext, client: DeezerAPIClient, scrobbles: [ScrobbleSnapshot]
+    ) async -> [String: Int] {
+        // Off the main thread: with a large library, reading every saved length would freeze the window for seconds.
+        let container = context.container
+        lookupsUnderWay += 1
+        let saved = await offMain(priority: .userInitiated) { savedLengths(container: container, scrobbles: scrobbles) }
+        lookupsUnderWay -= 1
+        var lookup = saved.lookup
+        for (key, target) in saved.unresolved {
+            if let found = justResolved[key] {
+                if let seconds = found { lookup[key] = seconds }
+            } else {
+                pending[key] = target
             }
         }
         if !pending.isEmpty, warmerTask == nil, !ConnectivityGate.isOffline {
@@ -259,6 +283,11 @@ enum DurationEngine {
             startWarmer(context: context, client: client)
         }
         return lookup
+    }
+
+    private static func saveResolved(_ context: ModelContext) {
+        guard (try? context.save()) != nil, lookupsUnderWay == 0 else { return }
+        justResolved.removeAll()
     }
 
     private static func startWarmer(context: ModelContext, client: DeezerAPIClient) {
@@ -281,6 +310,7 @@ enum DurationEngine {
                     if result.paused { continue }
                     if result.succeeded {
                         context.insert(TrackDurationCacheEntry(cacheKey: result.key, seconds: result.seconds, cachedAt: Date()))
+                        justResolved.updateValue(result.seconds, forKey: result.key)
                         pending.removeValue(forKey: result.key)
                         failedRounds.removeValue(forKey: result.key)
                         resolvedSinceSave += 1
@@ -295,7 +325,7 @@ enum DurationEngine {
                     }
                 }
                 if resolvedSinceSave >= persistEvery || pending.isEmpty {
-                    try? context.save()
+                    saveResolved(context)
                     resolvedSinceSave = 0
                     if !pending.isEmpty { postProgress(isComplete: false) }
                 }
@@ -303,7 +333,7 @@ enum DurationEngine {
                     try? await Task.sleep(nanoseconds: batchDelayNanoseconds)
                 }
             }
-            if resolvedSinceSave > 0 { try? context.save() }
+            if resolvedSinceSave > 0 { saveResolved(context) }
             warmerTask = nil
             postProgress(isComplete: pending.isEmpty || ConnectivityGate.isOffline)
             if !pending.isEmpty, !ConnectivityGate.isOffline { startWarmer(context: context, client: client) }

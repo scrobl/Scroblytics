@@ -147,6 +147,43 @@ enum PerfChecks {
             }
             check("the distinct-track targets are exactly what the per-play loop produced", DurationEngine.distinctTargets(plays) == oldTargets, "\(oldTargets.count)")
 
+            // MARK: Reading the saved lengths doesn't hold up the main thread
+            let lengthContext = ModelContext(container)
+            var lengthPlays: [ScrobbleSnapshot] = []
+            for n in 0..<30_000 {
+                let play = ScrobbleSnapshot(artistName: "Length Artist \(n % 300)", albumName: "", trackName: "Length Track \(n)", imageURL: nil, playedAt: base.addingTimeInterval(Double(n)))
+                lengthPlays.append(play)
+                lengthContext.insert(TrackDurationCacheEntry(
+                    cacheKey: DurationEngine.cacheKey(artist: play.artistName, track: play.trackName), seconds: n % 10 == 0 ? nil : 100 + n % 200, cachedAt: base
+                ))
+            }
+            try lengthContext.save()
+            let steady = ContinuousClock()
+            var direct: [String: Int] = [:]
+            let directTime = steady.measure {
+                let snapshot = DurationEngine.loadSnapshot(context: ModelContext(container))
+                for key in DurationEngine.distinctTargets(lengthPlays).keys {
+                    if case .seconds(let seconds) = snapshot.resolution(forKey: key) { direct[key] = seconds }
+                }
+            }
+            let heartbeat = Task { @MainActor in
+                var worst = Duration.zero, last = steady.now
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(5))
+                    worst = max(worst, last.duration(to: steady.now)); last = steady.now
+                }
+                return worst
+            }
+            let resolvedLengths = await DurationEngine.resolveDurationLookup(context: container.mainContext, client: DeezerAPIClient(), scrobbles: lengthPlays)
+            heartbeat.cancel()
+            let worstPause = await heartbeat.value
+            check("the lengths read off the main thread are the ones a direct read gives", resolvedLengths == direct && direct.count == 27_000, "\(resolvedLengths.count) of \(direct.count)")
+            check("the main thread keeps running while the lengths are read", worstPause < directTime / 2, "longest pause \(worstPause), a direct read takes \(directTime)")
+            let unknown = ScrobbleSnapshot(artistName: "Length Artist 0", albumName: "Album 1", trackName: "Not looked up", imageURL: nil, playedAt: base)
+            let some = DurationEngine.savedLengths(container: container, scrobbles: [lengthPlays[0], lengthPlays[1], unknown])
+            check("a found length is given, a known miss is left out, and only a track never looked up is still to find",
+                  Array(some.lookup.values) == [101] && Array(some.unresolved.values) == [DurationEngine.PendingTrack(artist: "Length Artist 0", track: "Not looked up", album: "Album 1")])
+
             // MARK: One shared copy of the history
             final class LoadCounter: @unchecked Sendable {
                 let state = OSAllocatedUnfairLock(initialState: (loads: 0, stampValue: 1, syncedAt: 0))

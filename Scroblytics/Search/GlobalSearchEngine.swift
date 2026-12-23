@@ -246,14 +246,14 @@ enum GlobalSearchEngine {
 }
 
 /// The search list, kept between searches: built once from the canonical history and the artwork index, and built again only when
-/// either has changed (new plays, a name correction, a picture). Search shows the kept copy at once and swaps in a fresh one if needed.
+/// either has changed (new plays, a renamed song, a name correction, a picture). Search shows the kept copy at once and swaps in a fresh one if needed.
 actor GlobalSearchIndex {
     static let shared = GlobalSearchIndex()
 
     private struct Key: Equatable {
-        var count: Int
-        var first: Date?
-        var last: Date?
+        /// A digest of every play's names and picture. Counts and dates aren't enough: a song renamed on Last.fm and synced again keeps
+        /// the same number of plays at the same times.
+        var plays: Int
         var nameBook: Int
         var images: Int
     }
@@ -272,8 +272,7 @@ actor GlobalSearchIndex {
             let plays = (try? await ScrobbleHistoryCache.shared.canonicalSnapshots(container: container)) ?? []
             let lookup = (try? ImageResolutionEngine.imageLookup(context: ModelContext(container))) ?? [:]
             let key = Key(
-                count: plays.count, first: plays.first?.playedAt, last: plays.last?.playedAt,
-                nameBook: NameCorrections.current.version, images: lookup.hashValue
+                plays: Self.digest(plays), nameBook: NameCorrections.current.version, images: lookup.hashValue
             )
             return (key, plays, lookup)
         }
@@ -290,6 +289,18 @@ actor GlobalSearchIndex {
         let result = await builder.value
         building = nil
         return result
+    }
+
+    private nonisolated static func digest(_ plays: [ScrobbleSnapshot]) -> Int {
+        var hasher = Hasher()
+        hasher.combine(plays.count)
+        for play in plays {
+            hasher.combine(play.artistName)
+            hasher.combine(play.albumName)
+            hasher.combine(play.trackName)
+            hasher.combine(play.imageURL)
+        }
+        return hasher.finalize()
     }
 
     private func store(_ made: GlobalSearchEngine.Candidates, key newKey: Key) {

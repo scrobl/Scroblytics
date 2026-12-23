@@ -4,7 +4,7 @@ import SwiftData
 #if DEBUG
 /// `SCROBLYTICS_SEARCH_CHECK=1` (with `SCROBLYTICS_STORE_PATH` on a scratch path): Search over made-up plays, with the answers worked
 /// out by hand: matching (capitalization, and accents only when typed), ordering, how many rows each kind shows, the totals behind
-/// "Show all", searching one kind, agreement with a plain loop over every title, and the kept list. Sends nothing.
+/// "Show all", searching one kind, agreement with a plain loop over every title, and the kept list (also after a song is renamed). Sends nothing.
 enum SearchChecks {
     static func runHeadlessIfRequested(container: ModelContainer) {
         guard ProcessInfo.processInfo.environment["SCROBLYTICS_SEARCH_CHECK"] != nil else { return }
@@ -84,6 +84,22 @@ enum SearchChecks {
             let again = await GlobalSearchIndex.shared.current(container: container)
             check("the kept list is available without waiting once made", kept != nil && kept?.tracks.count == first.tracks.count)
             check("the kept list is reused while nothing changed", again.tracks.map(\.id) == first.tracks.map(\.id) && again.artists.map(\.id) == first.artists.map(\.id))
+
+            // A song renamed on Last.fm and synced again: the same number of plays at the same times, under a new title.
+            let context = ModelContext(container)
+            for n in 0..<3 {
+                context.insert(Scrobble(artistName: "Artist R", albumName: "Album R", trackName: n == 1 ? "Old Title" : "Song R\(n)", imageURL: nil,
+                                        playedAt: start.addingTimeInterval(Double(n) * 600), lastConfirmedAt: start))
+            }
+            try? context.save()
+            await ScrobbleHistoryCache.shared.invalidate()
+            let before = await GlobalSearchIndex.shared.current(container: container).tracks.map(\.title)
+            for row in (try? context.fetch(FetchDescriptor<Scrobble>())) ?? [] where row.trackName == "Old Title" { row.trackName = "New Title" }
+            try? context.save()
+            await ScrobbleHistoryCache.shared.invalidate()
+            let after = await GlobalSearchIndex.shared.current(container: container).tracks.map(\.title)
+            check("a renamed song shows its new title, and not the old one",
+                  before.contains("Old Title") && after.contains("New Title") && !after.contains("Old Title") && before.count == after.count, "\(before) \(after)")
 
             print(failures == 0 ? "SearchChecks: all passed" : "SearchChecks: \(failures) failed")
             exit(failures == 0 ? 0 : 1)

@@ -213,6 +213,32 @@ enum RabbitHoleChecks {
             check("the shared path uses the same pictures, for steps and suggestions",
                   pictured.path().map(\.track.imageURL) == ["file:///cover.jpg"] && pictured.nodes[pictureRoot]?.candidates?.map(\.imageURL) == ["file:///cover.jpg"])
 
+            // MARK: A web picture that fails to download is tried again, when that could help
+            let pictureURL = URL(string: "https://example.invalid/web.jpg")!
+            /// Plays back `answers` (a status, or nil for a dropped connection), and reports whether a picture came, the tries and the waits.
+            func download(_ answers: [Int?], offlineAfter: Int = .max) async -> (got: Bool, tries: Int, waits: [Duration]) {
+                let log = OSAllocatedUnfairLock(initialState: (tries: 0, waits: [Duration]()))
+                let data = await RemoteArtworkDownload.data(from: pictureURL, fetch: { url in
+                    let index = log.withLock { $0.tries += 1; return $0.tries - 1 }
+                    guard let status = answers[min(index, answers.count - 1)] else { throw URLError(.networkConnectionLost) }
+                    return (Data([1]), HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!)
+                }, wait: { duration in log.withLock { $0.waits.append(duration) } }, isAllowed: { _ in log.withLock { $0.tries } < offlineAfter })
+                let end = log.withLock { $0 }
+                return (data != nil, end.tries, end.waits)
+            }
+            let atOnce = await download([200])
+            check("a picture that arrives is asked for once", atOnce.got && atOnce.tries == 1 && atOnce.waits.isEmpty)
+            let dropped = await download([nil, 200])
+            check("a dropped connection is tried again after 2 seconds", dropped.got && dropped.tries == 2 && dropped.waits == [.seconds(2)])
+            let busyServer = await download([503, 429, 200])
+            check("a busy server is tried a third time after 8 more", busyServer.got && busyServer.tries == 3 && busyServer.waits == [.seconds(2), .seconds(8)])
+            let never = await download([nil])
+            check("it gives up after three tries", !never.got && never.tries == 3)
+            let missing = await download([404])
+            check("a picture that doesn't exist is not asked for again", !missing.got && missing.tries == 1 && missing.waits.isEmpty)
+            let wentOffline = await download([nil, 200], offlineAfter: 1)
+            check("nothing more is sent once Offline mode is on", !wentOffline.got && wentOffline.tries == 1)
+
             // MARK: The engine, end to end on the made-up history
             let snapshots = QuerySnapshots(entityTags: tags)
             let node = RabbitHoleTrack(artist: "Artist A", track: "X", album: "A1", imageURL: nil, playCount: 6, lastPlayed: nil, matchScore: 0, source: "start")

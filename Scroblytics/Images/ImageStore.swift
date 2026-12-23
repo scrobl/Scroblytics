@@ -496,6 +496,39 @@ private struct LocalArtworkImage<Placeholder: View>: View {
     }
 }
 
+/// Downloads one picture. A download that failed for a passing reason (a dropped connection, a busy server) is tried again after a short
+/// wait, so one hiccup doesn't leave a card blank; an answer that won't change (no such picture, not a picture) is not.
+enum RemoteArtworkDownload {
+    /// How long to wait before the second and the third try.
+    static let retryDelays: [Duration] = [.seconds(2), .seconds(8)]
+
+    static func isWorthRetrying(status: Int) -> Bool { status == 408 || status == 429 || (500..<600).contains(status) }
+
+    static func data(
+        from url: URL,
+        fetch: @Sendable (URL) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(from: $0) },
+        wait: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        isAllowed: @Sendable (URL) -> Bool = { (try? ConnectivityGate.check(host: $0.host)) != nil }
+    ) async -> Data? {
+        for attempt in 0...retryDelays.count {
+            if attempt > 0 {
+                do { try await wait(retryDelays[attempt - 1]) } catch { return nil }
+            }
+            // Asked before every try: Offline mode may have been switched on during the wait.
+            guard isAllowed(url) else { return nil }
+            do {
+                let (data, response) = try await fetch(url)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+                if (200..<300).contains(status) { return data }
+                guard isWorthRetrying(status: status) else { return nil }
+            } catch {
+                guard ConnectivityGate.isConnectivityFailure(error) else { return nil }
+            }
+        }
+        return nil
+    }
+}
+
 /// Pictures fetched from the web, kept in memory once seen. `AsyncImage` starts from its placeholder every time a view is rebuilt,
 /// even for a picture it just showed, so a card that moves (a suggestion that becomes a step in a path) flashed empty and reloaded.
 @MainActor
@@ -526,10 +559,8 @@ private final class RemoteArtworkCache {
             task = running
         } else {
             task = Task {
-                guard let (data, response) = try? await URLSession.shared.data(from: url),
-                      (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
-                      let image = NSImage(data: data) else { return nil }
-                return image
+                guard let data = await RemoteArtworkDownload.data(from: url) else { return nil }
+                return NSImage(data: data)
             }
             loading[url] = task
         }

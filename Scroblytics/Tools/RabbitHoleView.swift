@@ -148,6 +148,10 @@ struct RabbitHoleView: View {
         .onChange(of: options.groups) {
             invalidateAndRegenerate()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .imageDidChange)) { _ in
+            let container = modelContainer
+            Task { snapshots.images = await offMain { ImageStatusSnapshot.load(context: ModelContext(container)) } }
+        }
         .onChange(of: options.perArtist) {
             invalidateAndRegenerate()
         }
@@ -196,7 +200,10 @@ struct RabbitHoleView: View {
                 }
             }
             if path.count > 1 {
-                ShareButton(card: { ShareCards.rabbitHole(path: path, tree: options.tree) })
+                ShareButton(card: {
+                    let tree = options.tree.withPictures(lookup: snapshots.images.lookup)
+                    return ShareCards.rabbitHole(path: tree.path(), tree: tree)
+                })
             }
             Button("Add Track", systemImage: "magnifyingglass") {
                 isSearching = true
@@ -500,6 +507,7 @@ struct RabbitHoleView: View {
                         } label: {
                             RabbitHoleTreeCard(
                                 track: placed.node.track,
+                                imageURL: placed.node.track.picture(lookup: snapshots.images.lookup),
                                 isCurrent: placed.node.id == options.tree.currentID,
                                 isSuggestion: false,
                                 actionHint: placed.isOnPath ? "Backtrack to this step" : "Explore this branch"
@@ -517,7 +525,7 @@ struct RabbitHoleView: View {
                                 album: placed.node.track.album,
                                 track: placed.node.track.track
                             ),
-                            currentImageURL: placed.node.track.imageURL,
+                            currentImageURL: placed.node.track.picture(lookup: snapshots.images.lookup),
                             onOpen: { open(placed.node.track) }
                         )
                     }
@@ -529,6 +537,7 @@ struct RabbitHoleView: View {
                         } label: {
                             RabbitHoleTreeCard(
                                 track: placed.track,
+                                imageURL: placed.track.picture(lookup: snapshots.images.lookup),
                                 isCurrent: false,
                                 isSuggestion: true,
                                 actionHint: "Follow this suggestion"
@@ -546,7 +555,7 @@ struct RabbitHoleView: View {
                                 album: placed.track.album,
                                 track: placed.track.track
                             ),
-                            currentImageURL: placed.track.imageURL,
+                            currentImageURL: placed.track.picture(lookup: snapshots.images.lookup),
                             onOpen: { open(placed.track) }
                         )
                     }
@@ -941,20 +950,21 @@ struct RabbitHoleView: View {
             artist: track.artist,
             name: track.track,
             album: track.album,
-            imageURL: track.imageURL
+            imageURL: track.picture(lookup: snapshots.images.lookup)
         ))
     }
 }
 
 private struct RabbitHoleTreeCard: View {
     let track: RabbitHoleTrack
+    let imageURL: String?
     let isCurrent: Bool
     let isSuggestion: Bool
     let actionHint: String
 
     var body: some View {
         HStack(spacing: 10) {
-            EntityThumbnail(url: track.imageURL, entity: .track)
+            EntityThumbnail(url: imageURL, entity: .track)
                 .frame(width: 58, height: 58)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {

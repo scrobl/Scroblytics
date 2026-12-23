@@ -4,7 +4,8 @@ struct RabbitHoleTrack: Codable, Hashable, Identifiable, Sendable {
     let artist: String
     let track: String
     let album: String?
-    let imageURL: String?
+    /// The picture Last.fm sent with your plays, saved with the path. What a card shows is `picture(lookup:)`.
+    var imageURL: String?
     let playCount: Int
     let lastPlayed: Date?
     let matchScore: Int
@@ -17,11 +18,25 @@ struct RabbitHoleTrack: Codable, Hashable, Identifiable, Sendable {
     var id: String {
         TextNormalization.lovedKey(artist: artist, track: track)
     }
+
+    /// The picture the rest of the app shows for this track: one you chose or the cover saved on this Mac, else Last.fm's. Worked out
+    /// when shown, so a path saved earlier follows a picture that has changed since.
+    func picture(lookup: [String: String]) -> String? {
+        ImageResolutionEngine.effectiveImageURL(
+            for: ImageTarget(kind: .track, artist: artist, album: album, track: track), lookup: lookup, fallbackURL: imageURL
+        )
+    }
+
+    func withPicture(lookup: [String: String]) -> RabbitHoleTrack {
+        var copy = self
+        copy.imageURL = picture(lookup: lookup)
+        return copy
+    }
 }
 
 struct RabbitHoleNode: Codable, Hashable, Identifiable, Sendable {
     let id: UUID
-    let track: RabbitHoleTrack
+    var track: RabbitHoleTrack
     let parentID: UUID?
     var candidates: [RabbitHoleTrack]?
     var childIDs: [UUID]
@@ -42,6 +57,18 @@ struct RabbitHoleTree: Codable, Equatable, Sendable {
             cursor = node.parentID
         }
         return result.reversed()
+    }
+
+    /// The same tree with every track's picture as the app shows it, for the share picture.
+    func withPictures(lookup: [String: String]) -> RabbitHoleTree {
+        var copy = self
+        copy.nodes = nodes.mapValues { node in
+            var node = node
+            node.track = node.track.withPicture(lookup: lookup)
+            node.candidates = node.candidates?.map { $0.withPicture(lookup: lookup) }
+            return node
+        }
+        return copy
     }
 }
 

@@ -200,6 +200,19 @@ enum RabbitHoleChecks {
             let order = RabbitHoleEngine.topReasons([RabbitHoleReason(kind: .tempo, text: "t"), RabbitHoleReason(kind: .sharedTags, text: "g"), RabbitHoleReason(kind: .playedNext, text: "p"), RabbitHoleReason(kind: .similar, text: "s")])
             check("at most three reasons are shown, the most telling first", order.map(\.kind) == [.playedNext, .similar, .sharedTags])
 
+            // MARK: Pictures: what a card shows is the picture the rest of the app shows
+            let webTrack = RabbitHoleTrack(artist: "Artist A", track: "X", album: "A1 (Deluxe Edition)", imageURL: "https://example.invalid/web.jpg", playCount: 6, lastPlayed: nil, matchScore: 0, source: "start")
+            let albumKey = ImageResolutionEngine.lookupKey(for: ImageTarget(kind: .album, artist: "Artist A", album: "A1", track: nil))
+            let trackKey = ImageResolutionEngine.lookupKey(for: ImageTarget(kind: .track, artist: "Artist A", album: nil, track: "X"))
+            check("a card shows the album's saved cover, not the web picture", webTrack.picture(lookup: [albumKey: "file:///cover.jpg"]) == "file:///cover.jpg")
+            check("a track's own picture comes first", webTrack.picture(lookup: [albumKey: "file:///cover.jpg", trackKey: "file:///own.jpg"]) == "file:///own.jpg")
+            check("with nothing saved it falls back to the web picture", webTrack.picture(lookup: [:]) == "https://example.invalid/web.jpg")
+            let pictureRoot = UUID()
+            let pictured = RabbitHoleTree(rootID: pictureRoot, nodes: [pictureRoot: RabbitHoleNode(id: pictureRoot, track: webTrack, parentID: nil, candidates: [webTrack], childIDs: [])], currentID: pictureRoot)
+                .withPictures(lookup: [albumKey: "file:///cover.jpg"])
+            check("the shared path uses the same pictures, for steps and suggestions",
+                  pictured.path().map(\.track.imageURL) == ["file:///cover.jpg"] && pictured.nodes[pictureRoot]?.candidates?.map(\.imageURL) == ["file:///cover.jpg"])
+
             // MARK: The engine, end to end on the made-up history
             let snapshots = QuerySnapshots(entityTags: tags)
             let node = RabbitHoleTrack(artist: "Artist A", track: "X", album: "A1", imageURL: nil, playCount: 6, lastPlayed: nil, matchScore: 0, source: "start")

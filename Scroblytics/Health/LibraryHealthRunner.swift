@@ -44,7 +44,7 @@ final class LibraryHealthRunner {
     /// The order the checks run in: the quick ones first, so the page fills in while the slower ones read.
     static let runOrder: [HealthCheck] = [
         .sync, .historyRecheck, .backup, .playlists, .goals, .staleLoves, .oddNames, .staleRecords, .originChanged, .duplicates, .releaseDate, .albumMatch,
-        .mergedEditions, .songLengths, .albumPictures, .unscrobbled, .loved, .releaseYear, .noAlbum, .libraryGaps,
+        .mergedEditions, .unmatchedTracks, .songLengths, .albumPictures, .unscrobbled, .loved, .releaseYear, .noAlbum, .libraryGaps,
     ]
 
     func run(_ check: HealthCheck) async -> HealthOutcome {
@@ -64,6 +64,7 @@ final class LibraryHealthRunner {
             case .releaseDate: return try await releaseDate()
             case .albumMatch: return try await albumMatch()
             case .mergedEditions: return try await mergedEditions()
+            case .unmatchedTracks: return try await unmatchedTracks()
             case .songLengths: return try await songLengths()
             case .albumPictures: return try await albumPictures()
             case .unscrobbled: return try await unscrobbled()
@@ -371,6 +372,20 @@ final class LibraryHealthRunner {
         return .of(HealthFindings(
             items: Self.items(found),
             subtitle: "An edition with tracks of its own is being counted with the standard album",
+            note: "Only albums whose tracklist has been looked up can be judged."
+        ))
+    }
+
+    /// Every song the Unmatched Tracks tool lists, whatever the likely cause.
+    private func unmatchedTracks() async throws -> HealthOutcome {
+        let found = try await UnmatchedTracks.load(container: container, plays: try await plays())
+        let rows = found.albums.flatMap { album in album.tracks.map { (album, $0) } }.sorted { $0.1.plays > $1.1.plays }
+        return .of(HealthFindings(
+            items: rows.map { album, track in
+                HealthItem(key: "unmatched\u{1F}\(track.id)", title: "\(track.title) — \(track.artist)",
+                           detail: "\(album.name) · " + (track.similar.map { "the tracklist has “\($0)”" } ?? "nothing similar on the tracklist"))
+            },
+            subtitle: "\(Self.plural(rows.count, "song", "songs")) on \(Self.plural(found.albums.count, "album", "albums"))",
             note: "Only albums whose tracklist has been looked up can be judged."
         ))
     }

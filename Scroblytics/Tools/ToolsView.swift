@@ -279,6 +279,8 @@ struct ToolsView: View {
             CustomIconsView(modelContainer: modelContainer, openQuery: openQuery)
         case .nameCorrections:
             NameCorrectionsView(modelContainer: modelContainer, navigation: navigation)
+        case .unmatchedTracks:
+            UnmatchedTracksView(modelContainer: modelContainer, navigation: navigation)
         case .rabbitHole:
             RabbitHoleView(modelContainer: modelContainer, navigation: navigation)
         case .artistMap:
@@ -311,7 +313,7 @@ struct ToolsView: View {
 
 /// One card on the landing grid.
 struct ToolDescriptor: Identifiable, Hashable {
-    enum Kind: Hashable { case customIcons, mostRecentMostOften, theClimb, fadingFavorites, missingData, lovedStatusAudit, releaseYearAudit, libraryGaps, songsWithoutAlbums, unscrobbledPlays, tagManagement, similarSounds, flaggedTracks, duplicateScrobbles, rabbitHole, artistMap, albumTurnovers, collageGenerator, chartToppers, multiAlbumTracks, timeMachine, trips, goals, autoPlaylists, nameCorrections, releaseAnniversaries, newInLibrary, query }
+    enum Kind: Hashable { case customIcons, mostRecentMostOften, theClimb, fadingFavorites, missingData, lovedStatusAudit, releaseYearAudit, libraryGaps, songsWithoutAlbums, unscrobbledPlays, tagManagement, similarSounds, flaggedTracks, duplicateScrobbles, rabbitHole, artistMap, albumTurnovers, collageGenerator, chartToppers, multiAlbumTracks, timeMachine, trips, goals, autoPlaylists, nameCorrections, unmatchedTracks, releaseAnniversaries, newInLibrary, query }
     let id: Kind
     let name: String
     let summary: String
@@ -395,6 +397,11 @@ struct ToolDescriptor: Identifiable, Hashable {
             id: .nameCorrections, name: "Name Corrections",
             summary: "Find artist, album and track names Last.fm spells oddly (MidNight, ALL CAPS, double spaces) and show them your way.",
             systemImage: "textformat", category: "Organize"
+        ),
+        ToolDescriptor(
+            id: .unmatchedTracks, name: "Unmatched Tracks",
+            summary: "Songs you played on an album that aren’t on its tracklist: misspellings, other titles, bonus tracks or a wrong match.",
+            systemImage: "text.badge.xmark", category: "Organize"
         ),
         ToolDescriptor(
             id: .duplicateScrobbles, name: "Duplicate Scrobbles",

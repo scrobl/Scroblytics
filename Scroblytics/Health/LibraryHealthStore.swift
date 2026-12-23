@@ -172,6 +172,11 @@ final class LibraryHealthStore {
                 $0.kind = .all
                 $0.why = .likely
             }
+        case .unmatchedTracks:
+            change(UnmatchedTracksView.Options.self, UnmatchedTracksView.toolId, .init()) {
+                $0.listing = .review
+                $0.cause = nil
+            }
         case .libraryGaps:
             // The finding is about the gaps still open, not the accepted ones.
             change(LibraryGapsView.Options.self, LibraryGapsView.toolId, .init()) {

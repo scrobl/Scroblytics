@@ -12,6 +12,8 @@ struct AlbumGroup: Sendable {
     /// `TextNormalization.editionIdentityKey`. Such a group's match decision lives on that row, not on the
     /// shared `Album`, and Last.fm is asked for its exact title.
     var editionKey: String? = nil
+    /// Played titles (normalized) the person said are the tracklist's song under another name (`AlbumTrackDecisions`), with that song's title.
+    var sameSongs: [String: String] = [:]
 }
 
 enum MatchConfidence: Sendable {
@@ -176,7 +178,12 @@ enum AlbumTurnoverEngine {
                 scrobbles: groupScrobbles.sorted { $0.playedAt < $1.playedAt }
             ))
         }
-        return separateEditions.isEmpty ? groups : splitEditions(groups, separate: separateEditions)
+        if !separateEditions.isEmpty { groups = splitEditions(groups, separate: separateEditions) }
+        let decisions = AlbumTrackDecisions.current
+        if !decisions.byAlbum.isEmpty {
+            for index in groups.indices { groups[index].sameSongs = decisions.sameSongs(for: groups[index]) }
+        }
+        return groups
     }
 
     /// The name an album is shown under: its most played name, except that when that is one edition of an album whose plain name was also
@@ -634,7 +641,7 @@ enum AlbumTurnoverEngine {
                 basis = .observed
             case .found(let tracklist):
                 let canonNorm = Set(tracklist.tracks.map(TextNormalization.normalizeTrackTitleFolded).filter { !$0.isEmpty })
-                let cov = coverageOf(scrobbleTitles: group.scrobbles.map(\.trackName), canonicalTitles: tracklist.tracks)
+                let cov = coverageOf(scrobbleTitles: observed.titles.map { group.title($0, on: canonNorm) }, canonicalTitles: tracklist.tracks)
                 coverage = cov
                 canonicalTrackCount = canonNorm.count
                 if isCanonicalResolution {
@@ -645,7 +652,7 @@ enum AlbumTurnoverEngine {
                 } else {
                     let confidence = classifyConfidence(canonicalCount: canonNorm.count, observedDistinct: observed.count, coverage: cov)
                     let sureByNumbers = confidence == .confident
-                    if sureByNumbers || fitsEveryPlay(group: group, request: request, tracklist: tracklist, observed: observed.titles) {
+                    if sureByNumbers || fitsEveryPlay(group: group, request: request, tracklist: tracklist, observed: observed.titles.map { group.title($0, on: canonNorm) }) {
                         basis = .canonical
                         denominatorTitles = tracklist.tracks
                         canonicalArtist = tracklist.artist
@@ -848,6 +855,8 @@ enum AlbumTurnoverEngine {
         let groupKey: String
         let imageURL: String?
         var unconfirmed: UnconfirmedAlbumMatch?
+        /// `AlbumGroup.sameSongs`, for the album page's table.
+        var sameSongs: [String: String] = [:]
     }
 
     /// Composes the matching/classification branch (`resolveTurnover`) with
@@ -862,7 +871,7 @@ enum AlbumTurnoverEngine {
 
     /// The cycle math + result shape, from a group and its match decision. Pure.
     nonisolated static func assemble(group: AlbumGroup, match: AlbumTurnoverMatchResult) -> AlbumTurnover {
-        let cycles = computeCycles(scrobbles: group.scrobbles, canonicalTitles: match.denominatorTitles)
+        let cycles = computeCycles(scrobbles: group.counted(group.scrobbles, on: match.denominatorTitles), canonicalTitles: match.denominatorTitles)
         let rateDays: Double? = cycles.cycleDurationsDays.isEmpty ? nil : median(cycles.cycleDurationsDays)
         return AlbumTurnover(
             artist: group.artist, album: group.displayName, applicable: match.applicable,
@@ -872,7 +881,7 @@ enum AlbumTurnoverEngine {
             inProgressHeard: cycles.inProgressHeard, inProgressTotal: cycles.inProgressTotal, inProgressMissing: cycles.inProgressMissing,
             tracks: cycles.trackStates, isCompilation: TextNormalization.isCompilationArtist(group.artist),
             groupKey: groupKey(for: group),
-            imageURL: TextNormalization.firstNonPlaceholderImage(group.scrobbles.map(\.imageURL)), unconfirmed: match.unconfirmed
+            imageURL: TextNormalization.firstNonPlaceholderImage(group.scrobbles.map(\.imageURL)), unconfirmed: match.unconfirmed, sameSongs: group.sameSongs
         )
     }
 

@@ -192,6 +192,8 @@ struct ScroblyticsApp: App {
         NameCorrections.load(container: Self.opened.container)
         // Which albums are compilations: the person's choices now, Apple Music's album artists in the background.
         Compilations.load(container: Self.opened.container)
+        // Album titles the person said are one song (Unmatched Tracks).
+        AlbumTrackDecisions.load(container: Self.opened.container)
         #if DEBUG
         TestProfileChecks.runHeadlessIfRequested()
         TestProfileLauncherChecks.runHeadlessIfRequested(container: modelContainer)
@@ -200,6 +202,9 @@ struct ScroblyticsApp: App {
         LayoutSnapshots.runHeadlessIfRequested(container: modelContainer)
         LovedAuditChecks.runHeadlessIfRequested(container: modelContainer)
         QueryCapChecks.runHeadlessIfRequested()
+        UnmatchedTracksChecks.runHeadlessIfRequested(container: modelContainer)
+        UnmatchedTracksChecks.runRealIfRequested(container: modelContainer)
+        UnmatchedTracksChecks.runDecideIfRequested(container: modelContainer)
         NameCorrectionChecks.runHeadlessIfRequested(container: modelContainer)
         NameCorrectionChecks.runRealIfRequested(container: modelContainer)
         NameCorrectionChecks.runFinderIfRequested(container: modelContainer)

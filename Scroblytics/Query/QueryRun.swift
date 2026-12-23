@@ -37,6 +37,8 @@ final class TurnoverGroupCache: @unchecked Sendable {
     private var cached: [String: [AlbumGroup]] = [:]
 
     private var compilationNames: Set<String> = []
+    /// `AlbumTrackDecisionBook.version` the groups were made with (they carry the person's "same song" decisions).
+    private var decisionVersion = -1
 
     /// `separating`: the editions counted on their own (`AlbumTurnoverEngine.Snapshot.separateEditions`). `compilations`: the album names
     /// Query files under "Various Artists" (`QueryCompilationIndex.names`), whose plays are grouped there as one album, as Query's rows are.
@@ -45,7 +47,8 @@ final class TurnoverGroupCache: @unchecked Sendable {
         let first: Double = scrobbles.first?.playedAt.timeIntervalSince1970 ?? 0
         let last: Double = scrobbles.last?.playedAt.timeIntervalSince1970 ?? 0
         let k: [Double] = [Double(scrobbles.count), first, last]
-        if key == k, separated == separating, compilationNames == compilations { return cached }
+        let decisions = AlbumTrackDecisions.current.version
+        if key == k, separated == separating, compilationNames == compilations, decisionVersion == decisions { return cached }
         if compilations.isEmpty {
             cached = AlbumTurnoverEngine.buildGroupsByArtist(scrobbles: scrobbles, separateEditions: separating)
         } else {
@@ -58,6 +61,7 @@ final class TurnoverGroupCache: @unchecked Sendable {
         key = k
         separated = separating
         compilationNames = compilations
+        decisionVersion = decisions
         return cached
     }
 }

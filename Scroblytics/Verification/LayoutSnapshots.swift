@@ -24,6 +24,10 @@ enum LayoutSnapshots {
             snapshotCustomIcons(into: folder)
             return
         }
+        if let folder = ProcessInfo.processInfo.environment["SCROBLYTICS_LAYOUT_SNAPSHOT_UNMATCHED"] {
+            snapshotUnmatchedTracks(into: folder)
+            return
+        }
         if let folder = ProcessInfo.processInfo.environment["SCROBLYTICS_LAYOUT_SNAPSHOT_NAMECORRECTIONSTOOL"] {
             snapshotNameCorrectionsTool(into: folder)
             return
@@ -1499,6 +1503,53 @@ enum LayoutSnapshots {
                 print("FAIL \(error)")
                 exit(1)
             }
+        }
+    }
+
+    /// `SCROBLYTICS_LAYOUT_SNAPSHOT_UNMATCHED=<folder>`: Unmatched Tracks' album cards and decisions, light and dark, at three widths. Made-up names.
+    @MainActor
+    private static func snapshotUnmatchedTracks(into folder: String) {
+        Task { @MainActor in
+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            func track(_ title: String, _ plays: Int, _ cause: UnmatchedTracks.Cause, _ similar: String?, _ music: String?) -> UnmatchedTracks.Track {
+                UnmatchedTracks.Track(id: title, title: title, artist: "Artist A", album: "Album One", plays: plays, lastPlayed: Date(), cause: cause, similar: similar, musicTitle: music)
+            }
+            func album(_ name: String, _ tracks: [UnmatchedTracks.Track], words: String? = nil) -> UnmatchedTracks.Album {
+                UnmatchedTracks.Album(group: AlbumGroup(artist: "Artist A", displayName: name, normalizedName: name.lowercased(), variants: [name], scrobbles: []), imageURL: nil, tracks: tracks, sharedWords: words)
+            }
+            let albums = [
+                album("Album One", [track("Harbuor Lights", 13, .spelling, "Harbour Lights", "Harbour Lights"), track("Study for Strings, No. 3", 1, .numbering, "Study for Strings #3", nil), track("Hidden Extra", 7, .nothingSimilar, nil, "Hidden Extra")]),
+                album("A Very Long Album Title That Goes On for Quite Some Time (Twentieth Anniversary Edition)", [track("A Very Long Track Title That Goes On and On for Quite Some Time (Live at the Old Barn)", 1204, .extraWords, "A Very Long Track Title That Goes On and On for Quite Some Time", "A Very Long Track Title That Goes On and On")], words: "live at the old barn"),
+            ]
+            let decisions = [
+                AlbumTrackDecisionSnapshot(artist: "Artist A", album: "Album One", separateEdition: false, playedTitle: "Harbuor Lights", tracklistTitle: "Harbour Lights", verdict: .sameSong),
+                AlbumTrackDecisionSnapshot(artist: "Artist A", album: "Album One", separateEdition: false, playedTitle: "Hidden Extra", tracklistTitle: nil, verdict: .notOnAlbum),
+            ]
+            for dark in [true, false] {
+                for width in [900, 620, 420] as [CGFloat] {
+                    let view = VStack(alignment: .leading, spacing: 12) {
+                        ForEach(albums) { album in
+                            UnmatchedAlbumCard(album: album, musicRead: true, note: album.sharedWords == nil ? "2 fixed, 3 still not on the tracklist." : nil, isChecking: false, canCheck: true, hasAccount: true,
+                                               onFixMatch: {}, onCheck: {}, onOpenAlbum: {}, onOpenTrack: { _ in }, onLastfm: { _ in }, onDecide: { _, _ in })
+                        }
+                        VStack(spacing: 0) { ForEach(decisions) { UnmatchedDecisionRow(decision: $0, onUndo: {}); Divider() } }
+                    }
+                    .padding(16).frame(width: width).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, dark ? .dark : .light)
+                    let host = NSHostingView(rootView: view)
+                    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+                    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                    window.contentView = host
+                    for _ in 0..<4 { try? await Task.sleep(for: .milliseconds(120)); host.layoutSubtreeIfNeeded() }
+                    window.setContentSize(NSSize(width: width, height: host.fittingSize.height))
+                    host.layoutSubtreeIfNeeded()
+                    if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                        host.cacheDisplay(in: host.bounds, to: rep)
+                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "unmatched-\(dark ? "dark" : "light")-\(Int(width)).png"))
+                    }
+                }
+            }
+            print("[LayoutSnapshots] unmatched tracks snapshots written to \(folder)")
+            exit(0)
         }
     }
 

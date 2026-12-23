@@ -432,7 +432,7 @@ enum NewInLibraryEngine {
             }
             guard match.applicable else { continue }
             let cycles = AlbumTurnoverEngine.computeCycles(
-                scrobbles: plays.filter { $0.artistName == played.artist }, canonicalTitles: match.denominatorTitles
+                scrobbles: group.counted(plays.filter { $0.artistName == played.artist }, on: match.denominatorTitles), canonicalTitles: match.denominatorTitles
             )
             let durations = cycles.cycleDurationsDays
             results[album.id] = .cycles(

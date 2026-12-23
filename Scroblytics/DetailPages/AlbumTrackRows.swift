@@ -83,7 +83,8 @@ enum AlbumTrackRows {
     /// spelled as on the tracklist (capitals and spacing aside) takes its row first, so "Song [Mono Version]" is not given the plays
     /// of "Song" while its own plays are listed apart; a row still empty then takes plays whose normalized title matches. A title
     /// that appears twice is paired in order. With no tracklist, just the played tracks.
-    static func merge(tracklist: [ListedTrack]?, entries: [TopChartEntry]) -> [AlbumTrackRow] {
+    /// `sameSongs`: titles the person said are a listed song under another name (`AlbumGroup.sameSongs`), for rows still empty after that.
+    static func merge(tracklist: [ListedTrack]?, entries: [TopChartEntry], sameSongs: [String: String] = [:]) -> [AlbumTrackRow] {
         guard let tracklist, !tracklist.isEmpty else {
             return entries.map { AlbumTrackRow(id: "e\($0.id)", kind: .extra, position: nil, title: $0.name, entry: $0, heardThisCycle: nil) }
         }
@@ -103,6 +104,14 @@ enum AlbumTrackRows {
         }
         claim(by: NameKeys.fold)
         claim(by: TextNormalization.normalizeTrackTitleFolded)
+        if !sameSongs.isEmpty {
+            let listed = Set(tracklist.map { TextNormalization.normalizeTrackTitleFolded($0.title) })
+            claim { title in
+                let key = TextNormalization.normalizeTrackTitleFolded(title)
+                guard !listed.contains(key), let other = sameSongs[key] else { return key }
+                return TextNormalization.normalizeTrackTitleFolded(other)
+            }
+        }
         var rows = tracklist.enumerated().map { index, track in
             AlbumTrackRow(id: "t\(index)", kind: .listed, position: index + 1, title: track.title, entry: matched[index], heardThisCycle: track.heardThisCycle)
         }
@@ -134,6 +143,16 @@ enum AlbumTrackRows {
                 a.value != b.value ? a.value < b.value : (a.key.name, a.key.artist) > (b.key.name, b.key.artist)
             }!.key
         }
+    }
+
+    /// Adds the page a listed song opens under when it was only played as a title the person said is the same song.
+    static func adding(sameSongs: [String: String], to names: [String: PlayedName]) -> [String: PlayedName] {
+        var names = names
+        for (played, listed) in sameSongs.sorted(by: { $0.key < $1.key }) {
+            let key = TextNormalization.normalizeTrackTitleFolded(listed)
+            if names[key] == nil { names[key] = names[played] }
+        }
+        return names
     }
 
     /// The artist and title a row's track page opens under: the played track's own names, else how the history spells it, else the

@@ -18,6 +18,7 @@ extension HealthCheck {
         case .releaseDate, .albumMatch, .mergedEditions, .songLengths, .albumPictures: .missingData
         case .releaseYear: .releaseYearAudit
         case .oddNames: .nameCorrections
+        case .unmatchedTracks: .unmatchedTracks
         case .noAlbum: .songsWithoutAlbums
         case .libraryGaps: .libraryGaps
         case .goals: .goals

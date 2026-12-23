@@ -110,6 +110,7 @@ struct AlbumDetailView: View {
         .onReceive(NotificationCenter.default.publisher(for: .nameCorrectionsDidChange)) { _ in nameRevision += 1 }
         // A changed compilation choice can move the album to or from "Various Artists": the page is read again.
         .onReceive(NotificationCenter.default.publisher(for: .compilationsDidChange)) { _ in nameRevision += 1 }
+        .onReceive(NotificationCenter.default.publisher(for: .albumTrackDecisionsDidChange)) { _ in nameRevision += 1 }
         .sheet(isPresented: $correctingName) {
             NameCorrectionSheet(subject: NameCorrectionSubject(kind: .album, artist: shown.artist, name: shown.name)) { renamedTo = $0; nameRevision += 1 }
         }

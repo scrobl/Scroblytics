@@ -100,7 +100,7 @@ enum AppSchema {
         TrackReleaseDateCacheEntry.self, PopularityCacheEntry.self, SavedConditionSet.self, AlbumImageOverride.self, LibraryPresenceEntry.self,
         LibraryPresenceCheck.self, LibraryGapDismissal.self, LovedAuditDecision.self, ReleaseYearDecision.self, AlbumEditionMatch.self,
         TagPlaylistRule.self, AutoPlaylist.self, ArtistOriginEntry.self, ArtistOriginEdit.self, OriginAreaCacheEntry.self, NameCorrection.self,
-        CustomIcon.self, CompilationChoice.self,
+        CustomIcon.self, CompilationChoice.self, AlbumTrackDecision.self,
     ]
 }
 
@@ -138,6 +138,7 @@ enum NativeBackupFormat {
         var artistOrigins: [ArtistOriginRecord]?
         /// Your own capitalization and spacing corrections to artist, album and track names (and the "looks right" marks). Optional for the same reason as above.
         var nameCorrections: [NameCorrectionRecord]?
+        var albumTrackDecisions: [AlbumTrackDecisionRecord]?
         /// The icons you defined (not which songs match them, which is worked out again). Optional for the same reason as above.
         var customIcons: [CustomIconRecord]?
         /// Your choices about which albums are compilations (Always / Never; automatic albums have no record). Optional for the same reason as above.
@@ -193,6 +194,10 @@ enum NativeBackupFormat {
     struct LovedAuditDecisionRecord: Codable {
         let lastfmArtist: String; let lastfmTrack: String; let appleArtist: String; let appleTrack: String
         let sameTrack: Bool; let decidedAt: Date
+    }
+    struct AlbumTrackDecisionRecord: Codable {
+        let artist: String; let album: String; let separateEdition: Bool; let playedTitle: String; let tracklistTitle: String?
+        let verdict: String; let decidedAt: Date
     }
     struct ReleaseYearDecisionRecord: Codable {
         let albumKey: String; let artist: String; let album: String; let verdict: String
@@ -271,12 +276,13 @@ enum NativeBackupEngine {
         var nameCorrections = 0
         var customIcons = 0
         var compilationChoices = 0
+        var albumTrackDecisions = 0
 
         /// Everything counted, so "is there anything to save" is one comparison.
         var total: Int {
             albums + tracks + customImages + flaggedTracks + savedQueries + dismissedLibraryGaps + lovedAuditDecisions + releaseYearDecisions
                 + tagRules + albumEditionMatches + weatherTrips + autoPlaylists + artistOrigins + nameCorrections
-                + customIcons + compilationChoices
+                + customIcons + compilationChoices + albumTrackDecisions
         }
 
         var description: String {
@@ -292,6 +298,7 @@ enum NativeBackupEngine {
             if nameCorrections > 0 { text += " · \(nameCorrections) name corrections" }
             if customIcons > 0 { text += " · \(customIcons) custom icons" }
             if compilationChoices > 0 { text += " · \(compilationChoices) compilation choices" }
+            if albumTrackDecisions > 0 { text += " · \(albumTrackDecisions) unmatched-track decisions" }
             return text
         }
     }
@@ -437,6 +444,7 @@ enum NativeBackupEngine {
         try restoreNameCorrections(archive.nameCorrections, context: context, save: false)
         try restoreCustomIcons(archive.customIcons, context: context, save: false)
         try restoreCompilationChoices(archive.compilationChoices, context: context, save: false)
+        try restoreAlbumTrackDecisions(archive.albumTrackDecisions, context: context, save: false)
         restoreWeatherLocations(archive.weatherLocations)
         restoreOverviewLayout(archive.overviewLayout)
 
@@ -447,6 +455,7 @@ enum NativeBackupEngine {
         try context.save()
         reloadNameCorrections(context: context)
         reloadCompilationChoices(context: context)
+        AlbumTrackDecisions.reload(context: context)
         NotificationCenter.default.post(name: .customIconsDidChange, object: nil)
         NotificationCenter.default.post(name: .markedTracksDidChange, object: nil)
     }
@@ -630,6 +639,21 @@ enum NativeBackupEngine {
         if save { try context.save() }
     }
 
+    /// Replaces the Unmatched Tracks decisions with the archive's; `nil` (an older archive) leaves the current ones alone.
+    static func restoreAlbumTrackDecisions(_ records: [NativeBackupFormat.AlbumTrackDecisionRecord]?, context: ModelContext, save: Bool = true) throws {
+        guard let records else { return }
+        for item in try context.fetch(FetchDescriptor<AlbumTrackDecision>()) { context.delete(item) }
+        var seen = Set<String>()
+        for record in records {
+            guard let verdict = AlbumTrackVerdict(rawValue: record.verdict) else { continue }
+            let decision = AlbumTrackDecisionSnapshot(artist: record.artist, album: record.album, separateEdition: record.separateEdition, playedTitle: record.playedTitle,
+                                                      tracklistTitle: record.tracklistTitle, verdict: verdict, decidedAt: record.decidedAt)
+            guard seen.insert(decision.key).inserted else { continue }
+            context.insert(AlbumTrackDecisions.row(decision))
+        }
+        if save { try context.save() }
+    }
+
     /// Rebuilds the in-memory compilation choices from the database and tells the screens, after a restore.
     static func reloadCompilationChoices(context: ModelContext) {
         Compilations.install(choices: Compilations.choices(context: context))
@@ -716,6 +740,9 @@ enum NativeBackupEngine {
         let compilationChoices = try context.fetch(FetchDescriptor<CompilationChoice>()).sorted { $0.key < $1.key }.map {
             NativeBackupFormat.CompilationChoiceRecord(album: $0.album, verdict: $0.verdict)
         }
+        let trackDecisions = AlbumTrackDecisions.all(context: context).sorted { $0.key < $1.key }.map {
+            NativeBackupFormat.AlbumTrackDecisionRecord(artist: $0.artist, album: $0.album, separateEdition: $0.separateEdition, playedTitle: $0.playedTitle, tracklistTitle: $0.tracklistTitle, verdict: $0.verdict.rawValue, decidedAt: $0.decidedAt)
+        }
         let originEdits = try context.fetch(FetchDescriptor<ArtistOriginEdit>()).map {
             NativeBackupFormat.ArtistOriginRecord(artist: $0.artist, city: $0.overrideCity, region: $0.overrideRegion, country: $0.overrideCountry, countryCode: $0.overrideCountryCode, chosenMBID: $0.chosenMBID, confirmed: $0.confirmed)
         }
@@ -724,7 +751,7 @@ enum NativeBackupEngine {
         let username = try context.fetch(FetchDescriptor<SyncState>()).first?.username
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
         let theme = UserDefaults.standard.string(forKey: AppearancePreference.storageKey) ?? AppearancePreference.dark.rawValue
-        return .init(format: "Scroblytics Native Backup", formatVersion: NativeBackupFormat.currentVersion, createdAt: Date(), appVersion: appVersion, username: username, albums: albums, tracks: tracks, artistImages: artistImages, albumImages: albumImages, flaggedTracks: flagged, savedConditionSets: conditions, legacySavedQueries: savedQueries, linerNotes: linerNotes, toolFilters: filters, dismissedLibraryGaps: dismissed, lovedAuditDecisions: auditDecisions, releaseYearDecisions: yearDecisions, tagRules: tagRules, albumEditionMatches: editionMatches, artistOrigins: originEdits, nameCorrections: nameCorrections, customIcons: try customIconRecords(context: context), compilationChoices: compilationChoices, autoPlaylists: autoPlaylists, weatherLocations: weatherBook, overviewLayout: OverviewLayoutStore.saved(), theme: theme, images: images)
+        return .init(format: "Scroblytics Native Backup", formatVersion: NativeBackupFormat.currentVersion, createdAt: Date(), appVersion: appVersion, username: username, albums: albums, tracks: tracks, artistImages: artistImages, albumImages: albumImages, flaggedTracks: flagged, savedConditionSets: conditions, legacySavedQueries: savedQueries, linerNotes: linerNotes, toolFilters: filters, dismissedLibraryGaps: dismissed, lovedAuditDecisions: auditDecisions, releaseYearDecisions: yearDecisions, tagRules: tagRules, albumEditionMatches: editionMatches, artistOrigins: originEdits, nameCorrections: nameCorrections, albumTrackDecisions: trackDecisions, customIcons: try customIconRecords(context: context), compilationChoices: compilationChoices, autoPlaylists: autoPlaylists, weatherLocations: weatherBook, overviewLayout: OverviewLayoutStore.saved(), theme: theme, images: images)
     }
 
     nonisolated private static func decode(_ data: Data) throws -> NativeBackupFormat.Archive {
@@ -741,7 +768,7 @@ enum NativeBackupEngine {
     }
 
     nonisolated private static func summary(for archive: NativeBackupFormat.Archive) -> Summary {
-        Summary(albums: archive.albums.count, tracks: archive.tracks.count, customImages: archive.images.count, flaggedTracks: archive.flaggedTracks.count, savedQueries: archive.savedConditionSets.count, dismissedLibraryGaps: archive.dismissedLibraryGaps?.count ?? 0, lovedAuditDecisions: archive.lovedAuditDecisions?.count ?? 0, releaseYearDecisions: archive.releaseYearDecisions?.count ?? 0, tagRules: archive.tagRules?.count ?? 0, albumEditionMatches: archive.albumEditionMatches?.filter { $0.countsSeparately != false }.count ?? 0, weatherTrips: archive.weatherLocations?.trips.count ?? 0, autoPlaylists: archive.autoPlaylists?.count ?? 0, artistOrigins: archive.artistOrigins?.count ?? 0, nameCorrections: archive.nameCorrections?.count ?? 0, customIcons: archive.customIcons?.count ?? 0, compilationChoices: archive.compilationChoices?.count ?? 0)
+        Summary(albums: archive.albums.count, tracks: archive.tracks.count, customImages: archive.images.count, flaggedTracks: archive.flaggedTracks.count, savedQueries: archive.savedConditionSets.count, dismissedLibraryGaps: archive.dismissedLibraryGaps?.count ?? 0, lovedAuditDecisions: archive.lovedAuditDecisions?.count ?? 0, releaseYearDecisions: archive.releaseYearDecisions?.count ?? 0, tagRules: archive.tagRules?.count ?? 0, albumEditionMatches: archive.albumEditionMatches?.filter { $0.countsSeparately != false }.count ?? 0, weatherTrips: archive.weatherLocations?.trips.count ?? 0, autoPlaylists: archive.autoPlaylists?.count ?? 0, artistOrigins: archive.artistOrigins?.count ?? 0, nameCorrections: archive.nameCorrections?.count ?? 0, customIcons: archive.customIcons?.count ?? 0, compilationChoices: archive.compilationChoices?.count ?? 0, albumTrackDecisions: archive.albumTrackDecisions?.count ?? 0)
     }
 
     private static func findOrCreateArtist(named name: String, context: ModelContext) throws -> Artist {

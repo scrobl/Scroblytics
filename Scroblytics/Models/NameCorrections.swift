@@ -504,7 +504,7 @@ extension NotificationCenter {
     /// Fires when plays were added, the person's name corrections changed, or which albums are compilations changed: what a screen that
     /// shows names reloads on.
     static var historyOrNamesChanged: Publishers.MergeMany<NotificationCenter.Publisher> {
-        Publishers.MergeMany([.scrobbleSyncDidComplete, .nameCorrectionsDidChange, .compilationsDidChange].map { NotificationCenter.default.publisher(for: $0) })
+        Publishers.MergeMany([.scrobbleSyncDidComplete, .nameCorrectionsDidChange, .compilationsDidChange, .albumTrackDecisionsDidChange].map { NotificationCenter.default.publisher(for: $0) })
     }
 }
 

@@ -35,6 +35,7 @@ enum BackupCoverageChecks {
         "ArtistOriginEdit": .backedUp(["artistOrigins"]),
         "NameCorrection": .backedUp(["nameCorrections"]),
         "CompilationChoice": .backedUp(["compilationChoices"]),
+        "AlbumTrackDecision": .backedUp(["albumTrackDecisions"]),
         "CustomIcon": .backedUp(["customIcons"]),
         // What comes back by syncing or looking it up again
         "Scrobble": .rebuildable("the listening history is imported again from Last.fm"),
@@ -93,7 +94,7 @@ enum BackupCoverageChecks {
             let unaccounted = fields.subtracting(claimed)
             check("every field of the archive belongs to a model or is part of the header", unaccounted.isEmpty, "no model claims: \(unaccounted.sorted().joined(separator: ", "))")
             let encoded = try JSONSerialization.jsonObject(with: document.data) as? [String: Any] ?? [:]
-            let kept = ["albums", "tracks", "flaggedTracks", "toolFilters", "autoPlaylists", "releaseYearDecisions", "albumEditionMatches", "lovedAuditDecisions", "tagRules", "artistOrigins", "nameCorrections", "customIcons", "compilationChoices"]
+            let kept = ["albums", "tracks", "flaggedTracks", "toolFilters", "autoPlaylists", "releaseYearDecisions", "albumEditionMatches", "lovedAuditDecisions", "tagRules", "artistOrigins", "nameCorrections", "customIcons", "compilationChoices", "albumTrackDecisions"]
             check("a backup of an empty database still writes the lists the restore replaces", kept.allSatisfy { encoded[$0] != nil }, kept.filter { encoded[$0] == nil }.joined(separator: ", "))
         } catch {
             check("an empty database can be backed up", false, "\(error)")

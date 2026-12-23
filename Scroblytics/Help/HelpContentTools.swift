@@ -28,6 +28,7 @@ extension HelpContent {
                     ["[Flagged Tracks](help://tool-flagged)", "Your hand-picked list", "Nothing"],
                     ["[Custom Icons](help://tool-custom-icons)", "Your own marks beside songs, albums and artists, by tag or any other rule", "Nothing; Music app permission for a rule that uses a playlist"],
                     ["[Name Corrections](help://tool-name-corrections)", "Names Last.fm spells oddly, to show your way (capitalization and spacing)", "Nothing"],
+                    ["[Unmatched Tracks](help://tool-unmatched-tracks)", "Songs you played on an album that aren’t on its tracklist", "Tracklists from Last.fm; a Last.fm account to check a song again"],
                     ["[Duplicate Scrobbles](help://tool-duplicate-scrobbles)", "Plays of a song closer together than Last.fm allows, to delete on Last.fm", "Nothing; Music app permission for the Apple Music comparison; a Last.fm account to open the song there"],
                     ["[Loved Status Audit](help://tool-loved-audit)", "Last.fm loves vs Apple Music favorites", "Music app permission"],
                     ["[Release Year Audit](help://tool-release-year-audit)", "Albums whose release year differs from Apple Music’s", "Music app permission"],
@@ -68,6 +69,7 @@ extension HelpContent {
                     ["Release years", "Albums whose year differs from Apple Music’s and you haven’t accepted", "[Release Year Audit](help://tool-release-year-audit)"],
                     ["Album matches", "Albums among your most played whose Last.fm match is uncertain", "[Missing Data](help://tool-missing-data)"],
                     ["Album editions", "Editions with tracks of their own counted with the standard album", "[Missing Data](help://tool-missing-data)"],
+                    ["Unmatched tracks", "Every song you played on an album that its tracklist doesn’t have, whatever the cause, except ones you settled (only albums whose tracklist has been looked up can be judged)", "[Unmatched Tracks](help://tool-unmatched-tracks)"],
                     ["Song lengths", "Songs among your most played that were looked up and have no length, so their plays add nothing to Time listened (songs still waiting to be looked up aren’t counted)", "The song’s page, or [Missing Data](help://tool-missing-data)"],
                     ["Album pictures", "Albums among your most played whose picture was looked up and not found (albums still being looked up aren’t counted)", "The album’s page, or [Missing Data](help://tool-missing-data)"],
                     ["Name spellings", "Names that look oddly capitalized or spaced and you haven’t decided on, as the tool’s Likely problems lists them (ALL CAPS names aren’t counted)", "[Name Corrections](help://tool-name-corrections)"],
@@ -356,6 +358,41 @@ extension HelpContent {
                     "**Names** and **Why** narrow the list to artists, albums or tracks and to one kind of problem.",
                 ]),
                 .callout(.note, "Nothing here is sent anywhere, works offline, and changes nothing on Last.fm. Corrections and marks are part of a [backup](help://data-backup)."),
+            ]
+        ),
+        HelpArticle(
+            id: "tool-unmatched-tracks",
+            title: "Unmatched Tracks",
+            summary: "Songs you played on an album that aren’t on its tracklist, and how to put each right.",
+            blocks: [
+                .paragraph("Scroblytics compares the songs you played on an album with its tracklist: the one matched on Last.fm, or the one you chose with **Fix album match…**. A song whose title isn’t on it never counts toward hearing the album in full, and the album’s page lists it under “Other tracks played”. This tool lists all of those songs in one place, album by album. Nothing is matched or left out on your behalf, however small the difference."),
+                .heading("What each song shows"),
+                .bullets([
+                    "**You played**: the title in your scrobbles, with its plays and the likely cause.",
+                    "**Tracklist**: the title on the tracklist most like it, or “Nothing similar”. What differs between the two is highlighted.",
+                    "**Apple Music**: what your Music library calls the song, once [Apple Music library details](help://apple-music-details) have been read.",
+                ]),
+                .table(headers: ["Likely cause", "What it means"], rows: [
+                    ["Spelling", "The titles are a few letters, a space or a punctuation mark apart"],
+                    ["Numbering", "The same number written another way: “No. 3” and “#3”, “Pt. I” and “Part 1”"],
+                    ["Extra words", "One title has words the other doesn’t, such as “(B-side)” or “- Radio Session”"],
+                    ["No similar title", "Nothing on the tracklist looks like it: often a bonus track, another edition, or an album matched to the wrong tracklist"],
+                ]),
+                .paragraph("The cause and the similar title are only a guess to save you looking; check them before you change anything. When several songs on an album differ by the same words, a note says so, because then the tracklist is more likely to be the wrong one than the songs."),
+                .heading("Putting it right"),
+                .bullets([
+                    "**Fix Album Match…** chooses another tracklist for the album. Start here when many of its songs are listed.",
+                    "**View in Last.fm** opens the song in your Last.fm library, where you can edit its scrobbles (Last.fm offers this to Pro subscribers). **View in Apple Music** opens it in Music, where correcting the title makes later plays scrobble correctly. **Copy Tracklist Title** copies the title to paste there.",
+                    "**Check Again** reads the listed songs’ plays from Last.fm again, after you have changed them there. Songs that now match leave the list.",
+                ]),
+                .heading("Settling it without changing the data"),
+                .paragraph("Under **More**, two choices are kept only in Scroblytics:"),
+                .bullets([
+                    "**Treat as Same Song** counts the song’s plays as the tracklist’s song on that album: on the album’s page, in turnovers and in Query’s tracklist fields. The title you see and your scrobbles stay as they are. If the album’s tracklist later changes and no longer has that song, the song is listed again.",
+                    "**Not on This Album** only stops listing the song. No count changes.",
+                ]),
+                .paragraph("**Decisions** lists both kinds, each with **Undo**. They are part of a [backup](help://data-backup)."),
+                .callout(.note, "An album with no tracklist on Last.fm, an uncertain match, or a tracklist not looked up yet can’t be compared; the line under the list says how many there are. [Missing Data](help://tool-missing-data) lists them under Album Match. The tool itself changes nothing on Last.fm or in Music."),
             ]
         ),
         HelpArticle(

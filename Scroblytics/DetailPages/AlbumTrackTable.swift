@@ -32,7 +32,8 @@ struct AlbumTrackTable: View {
     /// The release dates set on individual tracks, by track key (see `AlbumTrackReleaseDates`).
     @State private var ownDates: [String: String] = [:]
     /// How the listening history spells this album's tracks, so a track not played in the period still opens its own page.
-    @State private var playedNames: [String: PlayedName] = [:]
+    @State private var historyNames: [String: PlayedName] = [:]
+    private var playedNames: [String: PlayedName] { AlbumTrackRows.adding(sameSongs: sameSongs, to: historyNames) }
 
     /// Column widths. The plays and last-played columns grow with the window, and "Last played" is the first to go in a narrow one.
     private enum Column {
@@ -58,6 +59,9 @@ struct AlbumTrackTable: View {
     private var barLimit: CGFloat { max(30, playsWidth - 52) }
 
     private var tracklist: [AlbumTrackRows.ListedTrack]? { AlbumTrackRows.tracklist(from: turnover) }
+    private var sameSongs: [String: String] {
+        if case .ready(let value) = turnover { value.sameSongs } else { [:] }
+    }
     private var hasTracklist: Bool { tracklist != nil }
     private var hasCycle: Bool { tracklist?.contains { $0.heardThisCycle != nil } == true }
     private var showsLastPlayed: Bool { width >= Self.showsLastPlayedFrom }
@@ -88,7 +92,7 @@ struct AlbumTrackTable: View {
 
     private var ascending: Bool { chosenAscending ?? sort.startsAscending }
 
-    private var allRows: [AlbumTrackRow] { AlbumTrackRows.merge(tracklist: tracklist, entries: entries) }
+    private var allRows: [AlbumTrackRow] { AlbumTrackRows.merge(tracklist: tracklist, entries: entries, sameSongs: sameSongs) }
 
     private var visibleRows: [AlbumTrackRow] {
         let activeFilter = hasTracklist ? filter : .all
@@ -378,7 +382,7 @@ struct AlbumTrackTable: View {
             return AlbumTrackRows.playedNames(from: plays, artist: artist, album: album)
         }) ?? [:]
         guard !Task.isCancelled else { return }
-        playedNames = names
+        historyNames = names
     }
 
     private func loadLengths() async {

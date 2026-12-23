@@ -261,7 +261,7 @@ enum LibraryHealthChecks {
         let artist = Artist(normalizedName: TextNormalization.artistIdentityKey("Artist A"), name: "Artist A")
         context.insert(artist)
         let title = TextNormalization.normalizeAlbumName("Album one")
-        let album = Album(identityKey: TextNormalization.albumIdentityKey(artist: artist.normalizedName, album: "Album one"), title: "Album one", normalizedTitle: title, artist: artist)
+        let album = Album(identityKey: TextNormalization.albumIdentityKey(artist: "Artist A", album: "Album one"), title: "Album one", normalizedTitle: title, artist: artist)
         album.releaseDateDetected = "1999"
         album.releaseDateResolvedAt = now
         context.insert(album)
@@ -273,6 +273,9 @@ enum LibraryHealthChecks {
         origin.cityName = "City A"
         origin.countryName = "Country A"
         context.insert(origin)
+        // "Album one" is matched to a tracklist with neither of the two songs played on it: one is like a listed title, one is like none.
+        album.matchResolutionMode = .manual
+        album.manualTracklist = ["Song one more", "Winter Garden", "Harbour Lights"]
         // Song lengths: "Song one" was looked up and none was found; "Song two" has one; the others are still waiting.
         context.insert(TrackDurationCacheEntry(cacheKey: DurationEngine.cacheKey(artist: "Artist A", track: "Song one"), seconds: nil, cachedAt: now))
         context.insert(TrackDurationCacheEntry(cacheKey: DurationEngine.cacheKey(artist: "Artist A", track: "Song two"), seconds: 200, cachedAt: now))
@@ -336,6 +339,9 @@ enum LibraryHealthChecks {
         expect(.oddNames, 1)
         expect(.releaseDate, 1)
         expect(.mergedEditions, 0)
+        expect(.unmatchedTracks, 2)
+        check("every unmatched song is counted, with or without a similar title", Set(state1[.unmatchedTracks]?.examples.map(\.title) ?? []) == ["Song one — Artist A", "Song five — Artist A"],
+              "\(state1[.unmatchedTracks]?.examples ?? [])")
         expect(.songLengths, 1)
         expect(.albumPictures, 1)
         check("the song with no length is the one looked up, not those still waiting", state1[.songLengths]?.examples.map(\.title) == ["Song one — Artist A"],

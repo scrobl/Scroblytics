@@ -295,7 +295,7 @@ enum CalendarEngine {
             let onePerTitle = group.scrobbles.filter { titlesSeen.insert($0.trackName).inserted }
             guard Set(onePerTitle.map { fold($0.trackName) }).count >= wholeAlbumMinimumTracks else { continue }
             let probe = AlbumGroup(artist: group.artist, displayName: group.displayName, normalizedName: group.normalizedName,
-                                   variants: group.variants, scrobbles: onePerTitle, editionKey: group.editionKey)
+                                   variants: group.variants, scrobbles: onePerTitle, editionKey: group.editionKey, sameSongs: group.sameSongs)
             guard case .titles(let listed) = turnover.tracklist(for: probe) else { continue }
             let required = Set(listed.map(fold).filter { !$0.isEmpty })
             guard required.count >= wholeAlbumMinimumTracks else { continue }
@@ -306,7 +306,7 @@ enum CalendarEngine {
                 if let last, play.playedAt.timeIntervalSince(last) > gap { seen = []; done = false }
                 last = play.playedAt
                 guard !done else { continue }
-                let title = fold(play.trackName)
+                let title = fold(group.title(play.trackName, on: required))
                 guard required.contains(title) else { continue }
                 seen.insert(title)
                 if seen.count == required.count {

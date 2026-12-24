@@ -503,8 +503,8 @@ enum DuplicateScrobblesChecks {
 
         let url = LastfmUserLinks.songHistoryURL(username: "some_user", artist: "Artist & Co/1", track: "What? #1 (live)")
         check("the Last.fm song history link has the user, library, artist and title as separate encoded segments",
-              url?.absoluteString == "https://www.last.fm/user/some_user/library/music/Artist+%26+Co%2F1/_/What%3F+%231+%28live%29", url?.absoluteString ?? "nil")
-        check("…and an ordinary name reads plainly", LastfmUserLinks.songHistoryURL(username: "some_user", artist: "Artist A", track: "Song 1")?.absoluteString == "https://www.last.fm/user/some_user/library/music/Artist+A/_/Song+1")
+              url?.absoluteString == "https://www.last.fm/user/some_user/library/music/+noredirect/Artist+%26+Co%2F1/_/What%3F+%231+%28live%29", url?.absoluteString ?? "nil")
+        check("…and an ordinary name reads plainly", LastfmUserLinks.songHistoryURL(username: "some_user", artist: "Artist A", track: "Song 1")?.absoluteString == "https://www.last.fm/user/some_user/library/music/+noredirect/Artist+A/_/Song+1")
     }
 }
 #endif

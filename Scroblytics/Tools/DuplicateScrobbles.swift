@@ -347,8 +347,9 @@ enum LastfmUserLinks {
             .replacingOccurrences(of: "%20", with: "+") ?? ""
     }
 
-    /// The person's play history of one song: `last.fm/user/<name>/library/music/<artist>/_/<track>`.
+    /// The person's play history of one song: `last.fm/user/<name>/library/music/+noredirect/<artist>/_/<track>`. Without `+noredirect`
+    /// Last.fm swaps a title it considers misspelled for its own, and shows that song's plays instead of the ones asked for.
     static func songHistoryURL(username: String, artist: String, track: String) -> URL? {
-        URL(string: "https://www.last.fm/user/\(segment(username))/library/music/\(segment(artist))/_/\(segment(track))")
+        URL(string: "https://www.last.fm/user/\(segment(username))/library/music/+noredirect/\(segment(artist))/_/\(segment(track))")
     }
 }

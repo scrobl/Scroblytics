@@ -382,7 +382,7 @@ extension HelpContent {
                 .heading("Putting it right"),
                 .bullets([
                     "**Fix Album Match…** chooses another tracklist for the album. Start here when many of its songs are listed.",
-                    "**View in Last.fm** opens the song in your Last.fm library, where you can edit its scrobbles (Last.fm offers this to Pro subscribers). **View in Apple Music** opens it in Music, where correcting the title makes later plays scrobble correctly. **Copy Tracklist Title** copies the title to paste there.",
+                    "**View in Last.fm** opens the song in your Last.fm library under the title you scrobbled, where you can edit its scrobbles (Last.fm offers this to Pro subscribers). **View in Apple Music** opens it in Music, where correcting the title makes later plays scrobble correctly. **Copy Tracklist Title** copies the title to paste there.",
                     "**Check Again** reads the listed songs’ plays from Last.fm again, after you have changed them there. Songs that now match leave the list.",
                 ]),
                 .heading("Settling it without changing the data"),

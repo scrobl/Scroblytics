@@ -42,6 +42,43 @@ enum EditionChecks {
             check("the shared album key still treats the two as one album",
                   TextNormalization.albumIdentityKey(artist: artist, album: standard) == TextNormalization.albumIdentityKey(artist: artist, album: deluxe))
 
+            // MARK: The tracklist editor
+            let numberedPaste = "1. Song One 3:45\n02 - Song Two (4:01)\n(3) Song Three\n\nTrack 4: Song Four"
+            check("a pasted list loses its numbers and durations", PastedTracklistParser.parse(numberedPaste) == ["Song One", "Song Two", "Song Three", "Song Four"], "\(PastedTracklistParser.parse(numberedPaste))")
+            let awkward = ["1999", "99 Songs", "7/4 Time", "10:15 Song", "Song at 4:33", "Track 9", "Plain Song"]
+            let reopened = awkward.joined(separator: "\n")
+            check("a saved list reopened and accepted unchanged is the same list", PastedTracklistParser.parse(reopened, keeping: Set(awkward)) == awkward, "\(PastedTracklistParser.parse(reopened, keeping: Set(awkward)))")
+            check("correcting one line leaves the others alone", PastedTracklistParser.parse(reopened.replacingOccurrences(of: "Plain Song", with: "8. Plainer Song 2:10"), keeping: Set(awkward)) == awkward.dropLast() + ["Plainer Song"])
+            check("a year is never cut in half", PastedTracklistParser.parse("1999 (Live)\n1. 1999") == ["1999 (Live)", "1999"], "\(PastedTracklistParser.parse("1999 (Live)\n1. 1999"))")
+
+            check("a number that is part of the title stays when its line is edited", PastedTracklistParser.parse("10,000 Songs (Edit)\n7/4 Time (Edit)\n10:15 Song (Edit)\n3. 10,000 Songs") == ["10,000 Songs (Edit)", "7/4 Time (Edit)", "10:15 Song (Edit)", "10,000 Songs"])
+
+            do {
+                // What the editor opens with, for each kind of match. (Made-up album, removed afterwards.)
+                func plays(_ name: String) -> [ScrobbleSnapshot] { [play(name, "One"), play(name, "Two")] }
+                func group(_ name: String) -> AlbumGroup { AlbumTurnoverEngine.buildAlbumGroups(from: plays(name))[0] }
+                @MainActor func opensWith(_ name: String) -> [String] { AlbumTurnoverEngine.savedTracklist(context: context, group: group(name)) }
+                let auto = "Edited Album", other = "Edited Album Elsewhere", unknown = "Unlisted Album"
+                let lastfm = ["One", "Two", "Three"], alternate = ["Uno", "Dos"]
+                let autoEntry = AlbumTracklistCacheEntry(cacheKey: AlbumTurnoverEngine.tracklistCacheKey(artist: artist, album: auto), canonicalArtist: artist, canonicalAlbum: auto, tracks: lastfm, cachedAt: t0)
+                let otherEntry = AlbumTracklistCacheEntry(cacheKey: AlbumTurnoverEngine.tracklistCacheKey(artist: artist, album: other), canonicalArtist: artist, canonicalAlbum: other, tracks: alternate, cachedAt: t0)
+                let missEntry = AlbumTracklistCacheEntry(cacheKey: AlbumTurnoverEngine.tracklistCacheKey(artist: artist, album: unknown), canonicalArtist: nil, canonicalAlbum: nil, tracks: nil, cachedAt: t0)
+                let row = Album(identityKey: TextNormalization.albumIdentityKey(artist: artist, album: auto), title: auto, normalizedTitle: TextNormalization.normalizeAlbumName(auto), artist: nil)
+                for entry in [autoEntry, otherEntry, missEntry] { context.insert(entry) }
+                context.insert(row)
+                try? context.save()
+                check("the editor opens with Last.fm's tracklist when the match is automatic", opensWith(auto) == lastfm, "\(opensWith(auto))")
+                try? AlbumMatchFixEngine.applyCanonical(context: context, group: group(auto), canonicalArtist: artist, canonicalAlbum: other)
+                check("... with the chosen Last.fm album's when one was chosen", opensWith(auto) == alternate, "\(opensWith(auto))")
+                try? AlbumMatchFixEngine.applyManual(context: context, group: group(auto), tracks: ["Mine", "Two"])
+                check("... with the person's own list when they saved one", opensWith(auto) == ["Mine", "Two"], "\(opensWith(auto))")
+                try? AlbumMatchFixEngine.applyObserved(context: context, group: group(auto))
+                check("... and empty when the album has no tracklist", opensWith(auto).isEmpty && opensWith(unknown).isEmpty && opensWith("Never Looked Up").isEmpty)
+                for entry in [autoEntry, otherEntry, missEntry] { context.delete(entry) }
+                context.delete(row)
+                try? context.save()
+            }
+
             // MARK: Groups
             let merged = AlbumTurnoverEngine.buildAlbumGroups(from: plays)
             check("by default the two editions are one album group of every play", merged.count == 1 && merged[0].scrobbles.count == 16 && merged[0].variants.count == 2 && merged[0].editionKey == nil)

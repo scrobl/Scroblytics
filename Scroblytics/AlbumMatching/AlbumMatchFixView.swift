@@ -1,11 +1,16 @@
 import SwiftUI
 import SwiftData
 
-private enum PastedTracklistParser {
-    static func parse(_ text: String) -> [String] {
+enum PastedTracklistParser {
+    /// `keeping`: titles on the album's current tracklist. A line that still reads exactly like one of them is left alone, so
+    /// reopening that list never trims a title that itself starts with a number or ends like a duration.
+    static func parse(_ text: String, keeping: Set<String> = []) -> [String] {
         text
             .components(separatedBy: .newlines)
-            .map(parseLine)
+            .map { line in
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                return keeping.contains(trimmed) ? trimmed : parseLine(line)
+            }
             .filter { !$0.isEmpty }
     }
 
@@ -20,7 +25,7 @@ private enum PastedTracklistParser {
             line.removeSubrange(range)
         }
         if let range = line.range(
-            of: #"^\s*(?:\(?\d{1,2}\)?[.):-]?|track\s+\d+:?)\s*[-–]?\s*"#,
+            of: #"^\s*(?:\(?\d{1,2}(?!\d|[,/:]\d)\)?[.):-]?|track\s+\d+:?)\s*[-–]?\s*"#,
             options: [.regularExpression, .caseInsensitive]
         ) {
             line.removeSubrange(range)
@@ -98,6 +103,12 @@ struct AlbumMatchFixView: View {
 
     @State private var manualText = ""
     @State private var manualTracks: [String] = []
+    /// The person's own tracklist already saved for the album being decided (pasted, or taken from the Music library). Empty when
+    /// the album uses another kind of match.
+    @State private var savedTracks: [String] = []
+    /// The tracklist the album has now, whether the person's own or Last.fm's: what the editor opens with, so a line can be
+    /// corrected instead of pasting the whole list.
+    @State private var currentTracks: [String] = []
     @State private var showingPasteDialog = false
     @State private var expandedManual = false
     @State private var expandedObserved = false
@@ -119,7 +130,23 @@ struct AlbumMatchFixView: View {
         let count = "\(manualTracks.count) track\(manualTracks.count == 1 ? "" : "s")"
         let observedNorm = Set(observedTitles.map(TextNormalization.normalizeTrackTitleFolded))
         let matched = manualTracks.filter { observedNorm.contains(TextNormalization.normalizeTrackTitleFolded($0)) }.count
-        return count + " · you've played \(matched) of them"
+        return (isSavedListInUse ? "In use now · " : "") + count + " · you've played \(matched) of them"
+    }
+
+    private var isSavedListInUse: Bool { !savedTracks.isEmpty && manualTracks == savedTracks }
+
+    /// Puts the album's current tracklist in the editor, unless the person has already typed or pasted something else here.
+    private func loadCurrentTracklist() {
+        let untouched = manualTracks == savedTracks && manualText == currentTracks.joined(separator: "\n")
+        currentTracks = AlbumTurnoverEngine.savedTracklist(context: modelContext, group: effectiveGroup)
+        if case .manual(let tracks)? = AlbumTurnoverEngine.storedResolution(context: modelContext, group: effectiveGroup) {
+            savedTracks = tracks
+        } else {
+            savedTracks = []
+        }
+        guard untouched else { return }
+        manualTracks = savedTracks
+        manualText = currentTracks.joined(separator: "\n")
     }
 
     // MARK: - Counting an edition on its own
@@ -192,20 +219,17 @@ struct AlbumMatchFixView: View {
                     appleMusicSection
                 }
 
-                Section("Paste tracklist manually") {
+                Section("Manual tracklist") {
                     Button {
                         showingPasteDialog = true
                     } label: {
-                        Label(
-                            manualTracks.isEmpty ? "Paste Tracklist…" : "Edit Pasted Tracklist…",
-                            systemImage: "clipboard"
-                        )
+                        Label("Paste/Edit Tracklist…", systemImage: "clipboard")
                     }
 
                     if !manualTracks.isEmpty {
                         selectableRow(
                             icon: "music.note.list",
-                            title: "Pasted tracklist",
+                            title: "Your tracklist",
                             subtitle: pastedSubtitle,
                             isSelected: selection == .manualPaste,
                             isEnabled: true,
@@ -269,8 +293,11 @@ struct AlbumMatchFixView: View {
             expandedLastfmID = nil
             lastfmAlternates = .idle
             hasExistingResolution = AlbumTurnoverEngine.storedResolution(context: modelContext, group: effectiveGroup) != nil
+            loadCurrentTracklist()
             guard showsMatchChoices else { return }
             await loadLastfmAlternates()
+            // The search may just have fetched the album's own tracklist for the first time.
+            if !Task.isCancelled { loadCurrentTracklist() }
             // Setting an edition apart exists to use Last.fm's own album of that title, so it starts selected.
             if countOnItsOwn, !isSeparateNow, selection == nil, case .loaded(let candidates) = lastfmAlternates,
                let auto = candidates.first(where: { $0.isAutoMatch && $0.trackCount != nil }) {
@@ -278,7 +305,7 @@ struct AlbumMatchFixView: View {
             }
         }
         .sheet(isPresented: $showingPasteDialog) {
-            PastedTracklistDialog(initialText: manualText, playedTitles: Set(observedTitles.map(TextNormalization.normalizeTrackTitleFolded))) { acceptedText, acceptedTracks in
+            PastedTracklistDialog(initialText: manualText, currentTitles: Set(currentTracks), playedTitles: Set(observedTitles.map(TextNormalization.normalizeTrackTitleFolded))) { acceptedText, acceptedTracks in
                 manualText = acceptedText
                 manualTracks = acceptedTracks
                 selection = .manualPaste
@@ -633,6 +660,8 @@ struct AlbumMatchFixView: View {
 }
 
 private struct PastedTracklistDialog: View {
+    /// Titles on the album's current tracklist, kept exactly as they are (see `PastedTracklistParser.parse`).
+    var currentTitles: Set<String> = []
     /// Folded titles of the tracks played on this album, to mark them in the preview.
     var playedTitles: Set<String> = []
     let onAccept: (String, [String]) -> Void
@@ -641,22 +670,23 @@ private struct PastedTracklistDialog: View {
     @State private var text: String
     @FocusState private var isEditorFocused: Bool
 
-    init(initialText: String, playedTitles: Set<String> = [], onAccept: @escaping (String, [String]) -> Void) {
+    init(initialText: String, currentTitles: Set<String> = [], playedTitles: Set<String> = [], onAccept: @escaping (String, [String]) -> Void) {
+        self.currentTitles = currentTitles
         self.playedTitles = playedTitles
         self.onAccept = onAccept
         _text = State(initialValue: initialText)
     }
 
     private var parsedTracks: [String] {
-        PastedTracklistParser.parse(text)
+        PastedTracklistParser.parse(text, keeping: currentTitles)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Paste Tracklist")
+                Text("Paste/Edit Tracklist")
                     .font(AppTypography.sectionTitle)
-                Text("Paste one track per line. Track numbers and trailing durations are removed automatically.")
+                Text("One track per line. Track numbers and trailing durations are removed automatically.")
                     .font(AppTypography.supporting)
                     .foregroundStyle(.secondary)
             }

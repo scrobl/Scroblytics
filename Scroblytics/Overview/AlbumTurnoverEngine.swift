@@ -494,6 +494,19 @@ enum AlbumTurnoverEngine {
         }
     }
 
+    /// The tracklist an album has now, as it is written and in order, read only from what is saved on this Mac: the person's own list,
+    /// else the Last.fm tracklist it is (or would be) compared with. Empty when it has none. The starting point for editing it by hand.
+    static func savedTracklist(context: ModelContext, group: AlbumGroup) -> [String] {
+        let resolution = storedResolution(context: context, group: group)
+        if case .manual(let tracks)? = resolution { return tracks }
+        guard let request = tracklistRequest(group: group, resolution: resolution) else { return [] }
+        let key = tracklistCacheKey(artist: request.artist, album: request.album)
+        var descriptor = FetchDescriptor<AlbumTracklistCacheEntry>(predicate: #Predicate { $0.cacheKey == key })
+        descriptor.fetchLimit = 1
+        if let tracks = (try? context.fetch(descriptor).first)?.tracks { return tracks }
+        return (try? savedUnderOtherSpacing(context: context, artist: request.artist, key: key))?.tracks ?? []
+    }
+
     /// A tracklist saved under a spelling of the album that differs only in spacing (a non-breaking or double space): what a page opened by
     /// a name corrected for spacing must find, since the tracklist was looked up, and saved, under Last.fm's spelling.
     private static func savedUnderOtherSpacing(context: ModelContext, artist: String, key: String) throws -> AlbumTracklistCacheEntry? {

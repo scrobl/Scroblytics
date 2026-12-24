@@ -1883,7 +1883,13 @@ enum LayoutSnapshots {
                     }
                 }
             }
-            for (name, group, opened) in [("merged", merged, deluxe), ("separate", separate, deluxe), ("plain", AlbumTurnoverEngine.buildAlbumGroups(from: Array(plays.prefix(3)))[0], standard)] {
+            // An album with a tracklist already saved, which the sheet offers for editing.
+            let savedPlays = plays.prefix(3).map { ScrobbleSnapshot(artistName: $0.artistName, albumName: "Saved Album", trackName: $0.trackName, imageURL: nil, playedAt: $0.playedAt) }
+            let saved = AlbumTurnoverEngine.buildAlbumGroups(from: savedPlays)[0]
+            let savedRow = Album(identityKey: TextNormalization.albumIdentityKey(artist: "Artist A", album: "Saved Album"), title: "Saved Album", normalizedTitle: TextNormalization.normalizeAlbumName("Saved Album"), artist: nil)
+            container.mainContext.insert(savedRow)
+            try? AlbumMatchFixEngine.applyManual(context: container.mainContext, group: saved, tracks: ["Track 0", "Track 1", "Track 2", "Track 3"])
+            for (name, group, opened) in [("merged", merged, deluxe), ("separate", separate, deluxe), ("plain", AlbumTurnoverEngine.buildAlbumGroups(from: Array(plays.prefix(3)))[0], standard), ("saved", saved, "Saved Album")] {
                 for dark in [true, false] {
                     let view = AlbumMatchFixView(group: group, openedFrom: opened, modelContext: container.mainContext, client: nil, onResolved: {})
                         .environment(\.colorScheme, dark ? .dark : .light)

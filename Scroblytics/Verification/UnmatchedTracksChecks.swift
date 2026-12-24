@@ -167,6 +167,9 @@ enum UnmatchedTracksChecks {
             check("few songs are checked one by one, many by album", UnmatchedTracksView.targets(plain.albums[0]).allSatisfy { $0.track != nil } && UnmatchedTracksView.targets(plain.albums[0]).count == 3)
             check("the outcome of a check is said plainly", UnmatchedTracksView.outcome(before: 3, after: 1, changed: true, complete: true) == "2 fixed, 1 still not on the tracklist."
                   && UnmatchedTracksView.outcome(before: 3, after: 3, changed: false, complete: true) == "Nothing has changed on Last.fm.")
+            check("the page says it is loading until its first read is done, and never that there is nothing to review",
+                  UnmatchedTracksView.phase(hasLoaded: false, isLoading: true) == .loading && UnmatchedTracksView.phase(hasLoaded: false, isLoading: false) == .failed
+                  && UnmatchedTracksView.phase(hasLoaded: true, isLoading: true) == .ready && UnmatchedTracksView.phase(hasLoaded: true, isLoading: false) == .ready)
             HeadlessTask.finish(failures)
         }
     }

@@ -63,6 +63,8 @@ struct UnmatchedTracksView: View {
     @State private var decisions: [AlbumTrackDecisionSnapshot] = []
     @State private var isLoading = true
     @State private var loadCount = 0
+    /// Whether the list has been read once; until then there is nothing to say about it, not even that it is empty.
+    @State private var hasLoaded = false
     @State private var errorMessage: String?
     /// What the last check of an album found, by album; shown on its card, or at the top once the album has left the list.
     @State private var notes: [String: String] = [:]
@@ -135,9 +137,23 @@ struct UnmatchedTracksView: View {
 
     @ViewBuilder
     private var content: some View {
-        if isLoading, loadCount == 0 {
-            ProgressView().frame(maxWidth: .infinity, minHeight: 240)
-        } else if options.listing == .decided {
+        switch Self.phase(hasLoaded: hasLoaded, isLoading: isLoading) {
+        case .loading: ProgressView("Comparing your songs with their albums’ tracklists…").frame(maxWidth: .infinity, minHeight: 240)
+        case .failed: EmptyView()
+        case .ready: lists
+        }
+    }
+
+    enum Phase { case loading, failed, ready }
+
+    /// A later read keeps the list on screen while it runs. A first read that failed shows only its error.
+    static func phase(hasLoaded: Bool, isLoading: Bool) -> Phase {
+        hasLoaded ? .ready : (isLoading ? .loading : .failed)
+    }
+
+    @ViewBuilder
+    private var lists: some View {
+        if options.listing == .decided {
             decisionList
         } else {
             reviewList
@@ -298,6 +314,7 @@ struct UnmatchedTracksView: View {
             result = found
             decisions = AlbumTrackDecisions.all(context: ModelContext(modelContainer)).sorted { $0.decidedAt > $1.decidedAt }
             errorMessage = nil
+            hasLoaded = true
         } catch {
             guard load == loadCount else { return }
             errorMessage = "Couldn’t read your history: \(error.localizedDescription)"

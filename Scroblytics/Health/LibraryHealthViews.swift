@@ -345,11 +345,20 @@ struct LibraryHealthReportView: View {
             }
             HStack(spacing: 8) {
                 action(check)
-                Button("Not Now") {
-                    expanded.remove(check)
-                    store.putAside(check)
+                if check == .originChanged {
+                    Button("Looks Right") {
+                        store.acceptOriginChanges(container: modelContainer)
+                        if store.state[check]?.status != .found { expanded.remove(check) }
+                    }
+                    .disabled(store.running != nil)
+                    .help("The new places are right: stop listing these changes")
+                } else {
+                    Button("Not Now") {
+                        expanded.remove(check)
+                        store.putAside(check)
+                    }
+                    .help("Hide this until something new turns up in it.")
                 }
-                .help("Hide this until something new turns up in it.")
             }
             .controlSize(.small)
         }

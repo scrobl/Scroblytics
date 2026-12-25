@@ -357,6 +357,8 @@ struct OriginWatch: Codable, Sendable, Equatable {
         var was: String
         var now: String
         var seenAt: Date
+
+        var detail: String { now.isEmpty ? "Was \(was); now not found" : "Was \(was); now \(now)" }
     }
 
     static let toolId = "libraryHealthOrigins"
@@ -397,5 +399,15 @@ struct OriginWatch: Codable, Sendable, Equatable {
         for (key, place) in places where current[key] == nil && notFound[key] == nil && !corrected.contains(key) { next[key] = place }
         places = next
         hasBaseline = true
+    }
+
+    /// "Looks Right": stops reporting the changes that were on screen. The new place is already the one later checks compare with, so only
+    /// another change lists the artist again. A change that isn't the one shown (it moved on since) stays.
+    mutating func accept(_ shown: [HealthExample]) {
+        for example in shown {
+            guard let artist = example.artist else { continue }
+            let key = TextNormalization.artistIdentityKey(artist)
+            if changes[key]?.detail == example.detail { changes[key] = nil }
+        }
     }
 }

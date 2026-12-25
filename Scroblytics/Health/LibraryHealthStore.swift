@@ -110,6 +110,18 @@ final class LibraryHealthStore {
         save()
     }
 
+    /// "Looks Right" on the artist origins row: the changes it shows are settled. Any it had no room for are shown next.
+    func acceptOriginChanges(container: ModelContainer) {
+        load(container: container)
+        guard running == nil, let record = state[.originChanged], record.status == .found else { return }
+        let context = container.mainContext
+        var watch = ToolFilterSettingsStore.load(OriginWatch.self, toolId: OriginWatch.toolId, context: context, default: OriginWatch())
+        watch.accept(record.examples)
+        ToolFilterSettingsStore.save(watch, toolId: OriginWatch.toolId, context: context)
+        state.record(.originChanged, LibraryHealthRunner.originChanges(watch, mostPlayed: state.mostPlayedLimit), at: record.checkedAt, fullRun: false)
+        save()
+    }
+
     func showSetAside() {
         state.showSetAside()
         save()

@@ -220,6 +220,20 @@ enum LibraryHealthChecks {
         watch.update(current: place("City G"), notFound: [:], corrected: [], now: t0.addingTimeInterval(31 * 86_400))
         check("a change is reported for 30 days", watch.changes.isEmpty, "")
         watch.update(current: ["c": ("Artist C", "City X")], notFound: [:], corrected: [], now: t0)
+        // Keyed by artist as the runner keys them.
+        let aKey = TextNormalization.artistIdentityKey("Artist A")
+        func shown(_ p: String) -> [String: (artist: String, place: String)] { [aKey: ("Artist A", p)] }
+        var settled = OriginWatch()
+        settled.update(current: shown("City A"), notFound: [:], corrected: [], now: t0)
+        settled.update(current: shown("City C"), notFound: [:], corrected: [], now: t0)
+        settled.accept([HealthExample(title: "Artist A", detail: "Was City A; now City B", artist: "Artist A")])
+        check("Looks Right leaves a change it didn't show", settled.changes.count == 1, "")
+        settled.accept([HealthExample(title: "Artist A", detail: "Was City A; now City C", artist: "Artist A")])
+        settled.update(current: shown("City C"), notFound: [:], corrected: [], now: t0)
+        check("a change marked Looks Right stays settled at the next check", settled.changes.isEmpty, "\(settled.changes)")
+        settled.update(current: shown("City D"), notFound: [:], corrected: [], now: t0)
+        check("and a later change is reported from the accepted place", settled.changes[aKey]?.was == "City C" && settled.changes[aKey]?.now == "City D", "\(settled.changes)")
+
         check("an artist newly watched isn't a change", watch.changes.isEmpty && watch.places["c"] == "City X", "")
         check("every tool a finding opens exists", HealthCheck.allCases.compactMap(\.tool).allSatisfy { kind in ToolDescriptor.all.contains { $0.id == kind } }, "")
     }
@@ -432,6 +446,14 @@ enum LibraryHealthChecks {
               && (store.state[.originChanged]?.examples.first?.detail.contains("City A") ?? false)
               && (store.state[.originChanged]?.examples.first?.detail.contains("City B") ?? false),
               "\(store.state[.originChanged].map { "\($0.status) \($0.examples)" } ?? "none")")
+        store.acceptOriginChanges(container: container)
+        check("Looks Right clears the origins row at once", store.state[.originChanged]?.status == .clean, "")
+        await store.recheck(.originChanged, container: container)
+        check("and it stays cleared when checked again", store.state[.originChanged]?.status == .clean, "")
+        origin.cityName = "City D"
+        try context.save()
+        await store.recheck(.originChanged, container: container)
+        check("until the place changes again", store.state[.originChanged]?.examples.first?.detail.contains("City D") == true, "")
         let edit = ArtistOriginEdit(normalizedName: origin.normalizedName, artist: "Artist A")
         edit.overrideCity = "City C"
         context.insert(edit)

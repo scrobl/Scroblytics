@@ -205,17 +205,22 @@ final class LibraryHealthRunner {
         watch.update(current: current, notFound: notFound, corrected: corrected, now: now)
         ToolFilterSettingsStore.save(watch, toolId: OriginWatch.toolId, context: context)
         try context.save()
+        return Self.originChanges(watch, mostPlayed: mostPlayed)
+    }
+
+    /// The finding for the changes still being reported. Looks nothing up, so the report can follow Looks Right at once.
+    static func originChanges(_ watch: OriginWatch, mostPlayed: Int) -> HealthOutcome {
         let changes = watch.changes.sorted { $0.value.seenAt != $1.value.seenAt ? $0.value.seenAt > $1.value.seenAt : $0.key < $1.key }
         return .of(HealthFindings(
             items: changes.map { key, change in
                 HealthItem(
                     key: "\(key)|\(change.was)|\(change.now)", title: change.artist,
-                    detail: change.now.isEmpty ? "Was \(change.was); now not found" : "Was \(change.was); now \(change.now)",
+                    detail: change.detail,
                     artist: change.artist
                 )
             },
             subtitle: "After a new lookup, \(HealthState.among(mostPlayed, "artists").lowercased())",
-            note: "A place changes when MusicBrainz is asked again and answers differently. If the new one is wrong, open the artist and correct it; your own place is never changed."
+            note: "Nothing to do if the new place is right. If it’s wrong, click the artist to correct it."
         ))
     }
 

@@ -100,6 +100,11 @@ struct UnmatchedTracksView: View {
             }
             .padding(16)
         }
+        // Over the page rather than in it, so it is seen wherever the list is scrolled to and moves nothing.
+        .overlay(alignment: .top) {
+            if Self.isUpdating(hasLoaded: hasLoaded, isLoading: isLoading) { UnmatchedUpdatingNote().padding(.top, 8).transition(.opacity) }
+        }
+        .animation(.easeOut(duration: 0.15), value: Self.isUpdating(hasLoaded: hasLoaded, isLoading: isLoading))
         .navigationTitle("Unmatched Tracks")
         .task {
             options = ToolFilterSettingsStore.load(Options.self, toolId: Self.toolId, context: modelContext, default: Options())
@@ -150,6 +155,9 @@ struct UnmatchedTracksView: View {
     static func phase(hasLoaded: Bool, isLoading: Bool) -> Phase {
         hasLoaded ? .ready : (isLoading ? .loading : .failed)
     }
+
+    /// The list on screen is being read again, after a fix, a decision or a sync.
+    static func isUpdating(hasLoaded: Bool, isLoading: Bool) -> Bool { hasLoaded && isLoading }
 
     @ViewBuilder
     private var lists: some View {
@@ -320,6 +328,22 @@ struct UnmatchedTracksView: View {
             errorMessage = "Couldn’t read your history: \(error.localizedDescription)"
         }
         isLoading = false
+    }
+}
+
+/// Says that the list on screen is being brought up to date.
+struct UnmatchedUpdatingNote: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("Updating the list…").font(AppTypography.metadata)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+        .overlay { Capsule().stroke(.separator, lineWidth: 1) }
+        .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
     }
 }
 

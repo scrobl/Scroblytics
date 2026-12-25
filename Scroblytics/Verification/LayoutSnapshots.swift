@@ -1534,7 +1534,8 @@ enum LayoutSnapshots {
                         }
                         VStack(spacing: 0) { ForEach(decisions) { UnmatchedDecisionRow(decision: $0, onUndo: {}); Divider() } }
                     }
-                    .padding(16).frame(width: width).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, dark ? .dark : .light)
+                    .padding(16).frame(width: width).overlay(alignment: .top) { UnmatchedUpdatingNote().padding(.top, 8) }
+                    .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, dark ? .dark : .light)
                     let host = NSHostingView(rootView: view)
                     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
                     window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)

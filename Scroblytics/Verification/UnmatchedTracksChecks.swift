@@ -170,6 +170,8 @@ enum UnmatchedTracksChecks {
             check("the page says it is loading until its first read is done, and never that there is nothing to review",
                   UnmatchedTracksView.phase(hasLoaded: false, isLoading: true) == .loading && UnmatchedTracksView.phase(hasLoaded: false, isLoading: false) == .failed
                   && UnmatchedTracksView.phase(hasLoaded: true, isLoading: true) == .ready && UnmatchedTracksView.phase(hasLoaded: true, isLoading: false) == .ready)
+            check("a later read says the list is updating, and the first one doesn't", UnmatchedTracksView.isUpdating(hasLoaded: true, isLoading: true)
+                  && !UnmatchedTracksView.isUpdating(hasLoaded: false, isLoading: true) && !UnmatchedTracksView.isUpdating(hasLoaded: true, isLoading: false))
             HeadlessTask.finish(failures)
         }
     }

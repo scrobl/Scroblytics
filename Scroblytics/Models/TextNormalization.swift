@@ -526,6 +526,8 @@ enum TextNormalization {
     static func albumNamesSimilar(_ na: String, _ nb: String) -> Bool {
         guard !na.isEmpty, !nb.isEmpty else { return false }
         if na == nb { return true }
+        // The same words in another order are a title of their own ("A & B", "B & A"), however few letters that changes.
+        if na.split(separator: " ").sorted() == nb.split(separator: " ").sorted() { return false }
         if let leftover = wordRunLeftover(haystack: na, needle: nb) ?? wordRunLeftover(haystack: nb, needle: na),
            isEditionOnlyLeftover(leftover) {
             return true

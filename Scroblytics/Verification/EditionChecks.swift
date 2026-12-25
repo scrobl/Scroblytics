@@ -42,6 +42,13 @@ enum EditionChecks {
             check("the shared album key still treats the two as one album",
                   TextNormalization.albumIdentityKey(artist: artist, album: standard) == TextNormalization.albumIdentityKey(artist: artist, album: deluxe))
 
+            // MARK: Names that look alike
+            let swapped = AlbumTurnoverEngine.buildAlbumGroups(from: [play("The Lanterns & The Harbors", "One"), play("The Harbors & The Lanterns", "Two"), play("The Harbors and the Lanterns (Deluxe Edition)", "Three")])
+            check("two titles with the same words in another order are two albums, each with its own editions",
+                  swapped.count == 2 && Set(swapped.map { $0.scrobbles.count }) == [1, 2], "\(swapped.map(\.variants))")
+            check("a misspelled title is still the same album",
+                  AlbumTurnoverEngine.buildAlbumGroups(from: [play("The Lanterns & The Harbors", "One"), play("The Lanterns & The Harbours", "Two")]).count == 1)
+
             // MARK: The tracklist editor
             let numberedPaste = "1. Song One 3:45\n02 - Song Two (4:01)\n(3) Song Three\n\nTrack 4: Song Four"
             check("a pasted list loses its numbers and durations", PastedTracklistParser.parse(numberedPaste) == ["Song One", "Song Two", "Song Three", "Song Four"], "\(PastedTracklistParser.parse(numberedPaste))")

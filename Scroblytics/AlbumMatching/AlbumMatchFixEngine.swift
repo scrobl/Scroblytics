@@ -132,6 +132,24 @@ enum AlbumMatchFixEngine {
         try saveDecision(context)
     }
 
+    /// Records which of these album names the person has reviewed and wants counted with the others (true), and forgets any choice about
+    /// the rest (false): Combined Albums' Keep Merged, Review Again and Undo. None of them is counted on its own afterwards.
+    static func setReviewed(context: ModelContext, artist: String, albums: [String: Bool]) throws {
+        for (album, reviewed) in albums {
+            let key = TextNormalization.editionIdentityKey(artist: artist, album: album)
+            let existing = try findEdition(context: context, key: key)
+            if reviewed {
+                let edition = existing ?? AlbumEditionMatch(editionKey: key, artist: artist, title: album)
+                if existing == nil { context.insert(edition) }
+                markKeptMerged(edition)
+            } else if let existing {
+                context.delete(existing)
+            }
+        }
+        try dropCompletionCache(context: context)
+        try saveDecision(context)
+    }
+
     private static func saveDecision(_ context: ModelContext) throws {
         try context.save()
         NotificationCenter.default.post(name: .albumTracklistsDidChange, object: nil)

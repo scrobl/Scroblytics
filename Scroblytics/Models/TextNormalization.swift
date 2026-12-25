@@ -521,17 +521,20 @@ enum TextNormalization {
 
     private static let similarityThreshold = 0.72
 
+    /// True when two already-normalized album names are one name, or one is the other with edition words added.
+    static func albumNamesDifferOnlyByEdition(_ na: String, _ nb: String) -> Bool {
+        if na == nb { return true }
+        return (wordRunLeftover(haystack: na, needle: nb) ?? wordRunLeftover(haystack: nb, needle: na)).map(isEditionOnlyLeftover) ?? false
+    }
+
     /// True when two already-normalized album names are close enough to be
     /// the same release.
     static func albumNamesSimilar(_ na: String, _ nb: String) -> Bool {
         guard !na.isEmpty, !nb.isEmpty else { return false }
         if na == nb { return true }
+        if albumNamesDifferOnlyByEdition(na, nb) { return true }
         // The same words in another order are a title of their own ("A & B", "B & A"), however few letters that changes.
         if na.split(separator: " ").sorted() == nb.split(separator: " ").sorted() { return false }
-        if let leftover = wordRunLeftover(haystack: na, needle: nb) ?? wordRunLeftover(haystack: nb, needle: na),
-           isEditionOnlyLeftover(leftover) {
-            return true
-        }
         let maxLen = Swift.max(na.count, nb.count)
         guard maxLen > 0 else { return true }
         return 1 - Double(levenshtein(na, nb)) / Double(maxLen) >= similarityThreshold

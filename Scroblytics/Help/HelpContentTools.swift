@@ -29,6 +29,7 @@ extension HelpContent {
                     ["[Custom Icons](help://tool-custom-icons)", "Your own marks beside songs, albums and artists, by tag or any other rule", "Nothing; Music app permission for a rule that uses a playlist"],
                     ["[Name Corrections](help://tool-name-corrections)", "Names Last.fm spells oddly, to show your way (capitalization and spacing)", "Nothing"],
                     ["[Unmatched Tracks](help://tool-unmatched-tracks)", "Songs you played on an album that aren’t on its tracklist", "Tracklists from Last.fm; a Last.fm account to check a song again"],
+                    ["[Combined Albums](help://tool-combined-albums)", "Album names counted together as one album, to split or keep", "Nothing"],
                     ["[Duplicate Scrobbles](help://tool-duplicate-scrobbles)", "Plays of a song closer together than Last.fm allows, to delete on Last.fm", "Nothing; Music app permission for the Apple Music comparison; a Last.fm account to open the song there"],
                     ["[Loved Status Audit](help://tool-loved-audit)", "Last.fm loves vs Apple Music favorites", "Music app permission"],
                     ["[Release Year Audit](help://tool-release-year-audit)", "Albums whose release year differs from Apple Music’s", "Music app permission"],
@@ -294,7 +295,7 @@ extension HelpContent {
                     "Click a row to open the right editor: choose an image, edit the release date or duration, or Fix album match.",
                     "**Advanced** opens the equivalent query (confirmed missing only).",
                 ]),
-                .paragraph("**Merged Editions** is different: it lists album names that are counted together with other editions of their album although they have tracks of their own. Each row says how many of the tracks you played under that name aren’t on the album’s tracklist (3 or more). Click a row to open **Fix album match…** and turn on **Count this edition on its own**, or press **Keep Merged** if the merge is what you want; the row then leaves the list for good. Rows marked “Not yet checked” need their tracklist looked up (**Resolve Now**)."),
+                .paragraph("**Merged Editions** is different: it lists album names that are counted together with other editions of their album although they have tracks of their own. Each row says how many of the tracks you played under that name aren’t on the album’s tracklist (3 or more). Click a row to open **Fix album match…** and turn on **Count this edition on its own**, or press **Keep Merged** if the merge is what you want; the row then leaves the list for good. For every album made of several names, whatever their tracks, see [Combined Albums](help://tool-combined-albums). Rows marked “Not yet checked” need their tracklist looked up (**Resolve Now**)."),
                 .paragraph("For a list of **Tracks**, **Create Apple Music Playlist** makes a playlist of the rows shown (so the order and Rows limit apply). Turn on **Keep this playlist updated after each sync** in its dialog and the playlist shrinks as you fix things, so what is left in it is what still needs fixing ([Auto-Updating Playlists](help://tool-auto-playlists)). Once nothing is missing the playlist is left as it was rather than emptied."),
             ]
         ),
@@ -358,6 +359,24 @@ extension HelpContent {
                     "**Names** and **Why** narrow the list to artists, albums or tracks and to one kind of problem.",
                 ]),
                 .callout(.note, "Nothing here is sent anywhere, works offline, and changes nothing on Last.fm. Corrections and marks are part of a [backup](help://data-backup)."),
+            ]
+        ),
+        HelpArticle(
+            id: "tool-combined-albums",
+            title: "Combined Albums",
+            summary: "Album names that are counted together as one album, and how to split any that don’t belong.",
+            blocks: [
+                .paragraph("Scroblytics counts an artist’s album names as one album when they look like the same release: a standard and a deluxe edition, or a misspelling. Their plays then share one [turnover](help://metrics-turnover) and one tracklist. Now and then two different albums have names so alike that they are joined by mistake. This tool lists every album made of two or more names, with the plays and songs of each. Names that differ only in capitals or spacing count as one name and aren’t listed."),
+                .table(headers: ["Label", "What it means"], rows: [
+                    ["Similar names", "Joined only because the names look alike. Look at these first: they may be two different albums"],
+                    ["Editions", "The names are the same once edition words such as “(Deluxe Edition)”, capitals and punctuation are left out"],
+                ]),
+                .bullets([
+                    "**Count Separately** makes that name an album of its own, with its own turnover and tracklist. It is the same choice as **Count this edition on its own** in **Fix album match…**, which is also where you join it again later.",
+                    "**Keep Merged** moves the album to the **Kept Merged** list and changes no count. Missing Data’s Merged Editions stops listing it too. If another name joins the album later, it is listed for review again. **Review Again** puts it back yourself.",
+                    "**Undo** takes back the last choice while you stay on the page.",
+                ]),
+                .paragraph("Click a name to open its page. Nothing here changes your scrobbles, Last.fm or Apple Music, and your choices are included in [backups](help://data-backup). Top Charts and Library list album names separately, whatever you choose here."),
             ]
         ),
         HelpArticle(

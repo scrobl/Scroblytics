@@ -102,7 +102,7 @@ struct UnmatchedTracksView: View {
         }
         // Over the page rather than in it, so it is seen wherever the list is scrolled to and moves nothing.
         .overlay(alignment: .top) {
-            if Self.isUpdating(hasLoaded: hasLoaded, isLoading: isLoading) { UnmatchedUpdatingNote().padding(.top, 8).transition(.opacity) }
+            if Self.isUpdating(hasLoaded: hasLoaded, isLoading: isLoading) { ListUpdatingNote().padding(.top, 8).transition(.opacity) }
         }
         .animation(.easeOut(duration: 0.15), value: Self.isUpdating(hasLoaded: hasLoaded, isLoading: isLoading))
         .navigationTitle("Unmatched Tracks")
@@ -332,7 +332,7 @@ struct UnmatchedTracksView: View {
 }
 
 /// Says that the list on screen is being brought up to date.
-struct UnmatchedUpdatingNote: View {
+struct ListUpdatingNote: View {
     var body: some View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)

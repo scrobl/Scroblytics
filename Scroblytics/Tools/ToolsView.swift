@@ -281,6 +281,8 @@ struct ToolsView: View {
             NameCorrectionsView(modelContainer: modelContainer, navigation: navigation)
         case .unmatchedTracks:
             UnmatchedTracksView(modelContainer: modelContainer, navigation: navigation)
+        case .combinedAlbums:
+            CombinedAlbumsView(modelContainer: modelContainer, navigation: navigation)
         case .rabbitHole:
             RabbitHoleView(modelContainer: modelContainer, navigation: navigation)
         case .artistMap:
@@ -313,7 +315,7 @@ struct ToolsView: View {
 
 /// One card on the landing grid.
 struct ToolDescriptor: Identifiable, Hashable {
-    enum Kind: Hashable { case customIcons, mostRecentMostOften, theClimb, fadingFavorites, missingData, lovedStatusAudit, releaseYearAudit, libraryGaps, songsWithoutAlbums, unscrobbledPlays, tagManagement, similarSounds, flaggedTracks, duplicateScrobbles, rabbitHole, artistMap, albumTurnovers, collageGenerator, chartToppers, multiAlbumTracks, timeMachine, trips, goals, autoPlaylists, nameCorrections, unmatchedTracks, releaseAnniversaries, newInLibrary, query }
+    enum Kind: Hashable { case customIcons, mostRecentMostOften, theClimb, fadingFavorites, missingData, lovedStatusAudit, releaseYearAudit, libraryGaps, songsWithoutAlbums, unscrobbledPlays, tagManagement, similarSounds, flaggedTracks, duplicateScrobbles, rabbitHole, artistMap, albumTurnovers, collageGenerator, chartToppers, multiAlbumTracks, timeMachine, trips, goals, autoPlaylists, nameCorrections, unmatchedTracks, combinedAlbums, releaseAnniversaries, newInLibrary, query }
     let id: Kind
     let name: String
     let summary: String
@@ -402,6 +404,11 @@ struct ToolDescriptor: Identifiable, Hashable {
             id: .unmatchedTracks, name: "Unmatched Tracks",
             summary: "Songs you played on an album that aren’t on its tracklist: misspellings, other titles, bonus tracks or a wrong match.",
             systemImage: "text.badge.xmark", category: "Organize"
+        ),
+        ToolDescriptor(
+            id: .combinedAlbums, name: "Combined Albums",
+            summary: "Album names counted together as one album, such as a deluxe edition with the original, so you can split any that don’t belong.",
+            systemImage: "rectangle.compress.vertical", category: "Organize"
         ),
         ToolDescriptor(
             id: .duplicateScrobbles, name: "Duplicate Scrobbles",

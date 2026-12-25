@@ -24,6 +24,10 @@ enum LayoutSnapshots {
             snapshotCustomIcons(into: folder)
             return
         }
+        if let folder = ProcessInfo.processInfo.environment["SCROBLYTICS_LAYOUT_SNAPSHOT_COMBINED"] {
+            snapshotCombinedAlbums(into: folder)
+            return
+        }
         if let folder = ProcessInfo.processInfo.environment["SCROBLYTICS_LAYOUT_SNAPSHOT_UNMATCHED"] {
             snapshotUnmatchedTracks(into: folder)
             return
@@ -1506,6 +1510,40 @@ enum LayoutSnapshots {
         }
     }
 
+    /// `SCROBLYTICS_LAYOUT_SNAPSHOT_COMBINED=<folder>`: Combined Albums' cards, light and dark, at three widths. Made-up names.
+    @MainActor
+    private static func snapshotCombinedAlbums(into folder: String) {
+        Task { @MainActor in
+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            func name(_ title: String, _ plays: Int, _ songs: Int, reviewed: Bool = false) -> CombinedAlbums.Name { .init(id: title, title: title, plays: plays, songs: songs, reviewed: reviewed) }
+            let albums = [
+                CombinedAlbums.Album(id: "1", artist: "Artist A", reason: .similar, names: [name("Lantern Songs: A Singles Series - Vol. 2: The Long Winter by the Harbour", 14, 1), name("Lantern Songs: A Singles Series - Vol. 3: Summer", 6, 1)], imageURL: nil),
+                CombinedAlbums.Album(id: "2", artist: "An Artist With a Very Long Name & The Orchestra of the Old Harbour Town", reason: .editions, names: [name("Harbour Lights", 11_204, 20), name("Harbour Lights (Deluxe Edition)", 35, 12), name("Harbour Lights [Remastered]", 1, 1)], imageURL: nil),
+                CombinedAlbums.Album(id: "3", artist: "Artist C", reason: .editions, names: [name("Open Water", 9, 4, reviewed: true), name("Open Water (Expanded Edition)", 3, 2, reviewed: true)], imageURL: nil),
+            ]
+            for dark in [true, false] {
+                for width in [900, 620, 420] as [CGFloat] {
+                    let view = VStack(alignment: .leading, spacing: 12) {
+                        ForEach(albums) { CombinedAlbumCard(album: $0, onOpen: { _ in }, onOpenArtist: {}, onSeparate: { _ in }, onKeep: {}) }
+                    }
+                    .padding(16).frame(width: width).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, dark ? .dark : .light)
+                    let host = NSHostingView(rootView: view)
+                    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+                    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                    window.contentView = host
+                    for _ in 0..<4 { try? await Task.sleep(for: .milliseconds(120)); host.layoutSubtreeIfNeeded() }
+                    window.setContentSize(NSSize(width: width, height: host.fittingSize.height))
+                    host.layoutSubtreeIfNeeded()
+                    if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                        host.cacheDisplay(in: host.bounds, to: rep)
+                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "combined-\(dark ? "dark" : "light")-\(Int(width)).png"))
+                    }
+                }
+            }
+            exit(0)
+        }
+    }
+
     /// `SCROBLYTICS_LAYOUT_SNAPSHOT_UNMATCHED=<folder>`: Unmatched Tracks' album cards and decisions, light and dark, at three widths. Made-up names.
     @MainActor
     private static func snapshotUnmatchedTracks(into folder: String) {
@@ -1534,7 +1572,7 @@ enum LayoutSnapshots {
                         }
                         VStack(spacing: 0) { ForEach(decisions) { UnmatchedDecisionRow(decision: $0, onUndo: {}); Divider() } }
                     }
-                    .padding(16).frame(width: width).overlay(alignment: .top) { UnmatchedUpdatingNote().padding(.top, 8) }
+                    .padding(16).frame(width: width).overlay(alignment: .top) { ListUpdatingNote().padding(.top, 8) }
                     .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, dark ? .dark : .light)
                     let host = NSHostingView(rootView: view)
                     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 400), styleMask: [.titled], backing: .buffered, defer: false)

@@ -386,6 +386,8 @@ extension HelpContent {
                     "**Point at the chart** to read the values there, and any milestone reached.",
                     "**Click a name** above the chart to bring its line forward; click it again to show them all. A line keeps its colour when you add or remove others.",
                     "**Who passed whom** gives the last time one total went past another. Changes in the opening plays are left out: the one passed must have had at least 5 plays, and a twentieth of its plays today.",
+                    "**Pace a month** in the table is the average of the last 3 whole months, and whether that is up or down from the 3 months before them. The chart shows pace too: in **Each month** it is the height of the line, and in **Running total** how steeply it climbs.",
+                    "**Who’s catching whom** says when one total would pass another if both kept up their pace. The one behind must have been gaining over both the last 3 and the last 12 whole months, by at least 3 plays in 3 months; the slower of the two gains is used, and anything more than a year away is left out. Listening habits change, so take it as a hint.",
                     "**Click a name in the table** to open its page.",
                 ]),
                 .paragraph("If you played something within a month of the day your history starts, you may have known it longer than your history shows. **Since first play** says so under the chart. Plays are counted as on each item’s own page: a track counts on every album it is on, and an album includes tracks credited to its artist with a guest. Only the closest matches are looked up online, at Last.fm, and the answer is kept for a month."),

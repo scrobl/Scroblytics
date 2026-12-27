@@ -239,6 +239,70 @@ enum SideBySide {
         return last
     }
 
+    // MARK: - Pace
+
+    struct Pace: Sendable, Equatable {
+        /// Plays a month over the last three whole months.
+        let now: Double
+        /// The same over the three before them; nil when the history doesn't hold them all.
+        let before: Double?
+
+        var nowText: String { SideBySide.rateText(now) }
+        /// Compares the figures as they are shown, so it never says "up from" the same number.
+        var changeText: String? {
+            guard let before else { return nil }
+            let text = SideBySide.rateText(before)
+            return text == nowText ? "same as before" : "\(now > before ? "up" : "down") from \(text)"
+        }
+    }
+
+    static let paceMonths = 3
+
+    /// Plays a month over `months` whole months, leaving out the month under way and the `skipping` before it. nil when the history is shorter.
+    static func rate(_ series: Series, in comparison: Comparison, months: Int, skipping: Int = 0) -> Double? {
+        let end = series.months.count - 1 - skipping
+        guard end - months >= comparison.firstWholeMonth else { return nil }
+        return Double(series.months[(end - months)..<end].reduce(0, +)) / Double(months)
+    }
+
+    static func pace(_ series: Series, in comparison: Comparison) -> Pace? {
+        rate(series, in: comparison, months: paceMonths).map { Pace(now: $0, before: rate(series, in: comparison, months: paceMonths, skipping: paceMonths)) }
+    }
+
+    /// "42", or "1.3" for a slow pace, where a whole number would hide the difference.
+    static func rateText(_ rate: Double) -> String { rate.formatted(.number.precision(.fractionLength(0...(rate < 9.95 ? 1 : 0)))) }
+
+    struct CatchUp: Sendable, Equatable {
+        let chaser: Item
+        let leader: Item
+        let behind: Int
+        /// How many more plays a month the one behind gets.
+        let gain: Double
+        let date: Date
+    }
+
+    /// Who would pass whom within a year if both kept up their pace, soonest first. A few busy weeks foretell little, so the one behind must
+    /// have been gaining over the last 3 and the last 12 whole months, and the slower of the two gains counts. Tried on past months of a
+    /// real history, that came true clearly more often than the last 3 months alone.
+    static func catchUps(_ comparison: Comparison) -> [CatchUp] {
+        var found: [CatchUp] = []
+        for leader in comparison.series {
+            for chaser in comparison.series where chaser.id != leader.id {
+                let behind = leader.times.count - chaser.times.count
+                guard behind > 0,
+                      let lately = rate(chaser, in: comparison, months: paceMonths), let leaderLately = rate(leader, in: comparison, months: paceMonths),
+                      let year = rate(chaser, in: comparison, months: 12), let leaderYear = rate(leader, in: comparison, months: 12) else { continue }
+                let gain = min(lately - leaderLately, year - leaderYear)
+                // Fewer than three plays gained in the three months is no trend.
+                guard gain * Double(paceMonths) > 2.99 else { continue }
+                let months = Double(behind + 1) / gain
+                guard months <= 12 else { continue }
+                found.append(CatchUp(chaser: chaser.item, leader: leader.item, behind: behind, gain: gain, date: comparison.now.addingTimeInterval(months * 30.44 * 86400)))
+            }
+        }
+        return found.sorted { $0.date < $1.date }
+    }
+
     /// Items already played in the first 30 days of the history, whose real first play may be older than it.
     static func knownFromTheStart(_ comparison: Comparison) -> [Item] {
         comparison.series.filter { $0.first < comparison.historyStart.addingTimeInterval(30 * 86400) }.map(\.item)

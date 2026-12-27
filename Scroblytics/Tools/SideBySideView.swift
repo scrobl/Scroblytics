@@ -394,6 +394,16 @@ struct SideBySideResults: View {
                     }
                     .modifier(SideBySideCard())
                 }
+                let chases = SideBySide.catchUps(comparison)
+                if !chases.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Who’s catching whom").font(AppTypography.sectionTitle)
+                        ForEach(chases, id: \.self.text) { Text($0.text).font(AppTypography.metadata).fixedSize(horizontal: false, vertical: true) }
+                        Text("If each keeps up its recent pace, which often changes. Only those gaining over both the last 3 and the last 12 months are listed.")
+                            .font(AppTypography.compactMetadata).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .modifier(SideBySideCard())
+                }
             }
         }
     }
@@ -459,6 +469,12 @@ extension SideBySide.LeadChange {
     var text: String { "\(leader.name) passed \(passed.name) on \(SideBySide.dayText(date)), and has stayed ahead or level since." }
 }
 
+extension SideBySide.CatchUp {
+    var text: String {
+        "\(chaser.name) would pass \(leader.name) around \(SideBySide.monthText(date)): \(SideBySide.counted(behind, "play")) behind, gaining about \(SideBySide.rateText(gain)) a month."
+    }
+}
+
 private struct SideBySideCard: ViewModifier {
     func body(content: Content) -> some View {
         content
@@ -474,21 +490,27 @@ struct SideBySideTable: View {
     let onOpen: (SideBySide.Item) -> Void
     @Environment(\.colorScheme) private var colorScheme
 
-    private static let headings = ["Plays", "Last 12 months", "First play", "Busiest month", "Latest milestone"]
+    private static let headings = ["Plays", "Last 12 months", "Pace a month", "First play", "Busiest month", "Latest milestone"]
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 9) {
                 GridRow {
                     Text(comparison.series.first?.item.kind.searchKind.label ?? "")
-                    ForEach(Self.headings, id: \.self) { Text($0).fixedSize().gridColumnAlignment(.trailing) }
+                    ForEach(Self.headings, id: \.self) { Text($0).fixedSize().gridColumnAlignment(.trailing).help($0 == "Pace a month" ? Self.paceHelp : "") }
                 }
                 .font(AppTypography.tableHeading).foregroundStyle(.secondary)
                 ForEach(comparison.series) { series in
                     Divider()
                     GridRow {
                         name(series).frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
-                        ForEach(Array(values(series).enumerated()), id: \.offset) { Text($0.element).font(AppTypography.tableValue).fixedSize() }
+                        ForEach(Array(values(series).enumerated()), id: \.offset) { value in
+                            VStack(alignment: .trailing, spacing: 0) {
+                                Text(value.element.main).font(AppTypography.tableValue)
+                                if let detail = value.element.detail { Text(detail).font(AppTypography.compactMetadata).foregroundStyle(.secondary) }
+                            }
+                            .fixedSize()
+                        }
                     }
                 }
             }
@@ -497,7 +519,7 @@ struct SideBySideTable: View {
                     VStack(alignment: .leading, spacing: 4) {
                         name(series)
                         ForEach(Array(zip(Self.headings, values(series))), id: \.0) { heading, value in
-                            HStack { Text(heading).foregroundStyle(.secondary); Spacer(minLength: 12); Text(value).monospacedDigit() }.font(AppTypography.metadata)
+                            HStack { Text(heading).foregroundStyle(.secondary); Spacer(minLength: 12); Text([value.main, value.detail].compactMap(\.self).joined(separator: ", ")).monospacedDigit() }.font(AppTypography.metadata)
                         }
                     }
                     if series.id != comparison.series.last?.id { Divider() }
@@ -506,11 +528,20 @@ struct SideBySideTable: View {
         }
     }
 
-    private func values(_ series: SideBySide.Series) -> [String] {
-        [
-            series.times.count.formatted(), series.playsLastYear.formatted(), SideBySide.dayText(series.first),
-            "\(SideBySide.monthText(comparison.monthStarts[series.busiestMonth])) (\(series.months[series.busiestMonth].formatted()))",
-            series.milestones.last.map { "\($0.plays.formatted()), \(SideBySide.monthText($0.date))" } ?? "None yet",
+    private static let paceHelp = "Plays a month over the last 3 whole months, against the 3 before them"
+
+    private struct Value {
+        let main: String
+        var detail: String?
+    }
+
+    private func values(_ series: SideBySide.Series) -> [Value] {
+        let pace = SideBySide.pace(series, in: comparison)
+        return [
+            Value(main: series.times.count.formatted()), Value(main: series.playsLastYear.formatted()),
+            Value(main: pace?.nowText ?? "Too early", detail: pace?.changeText), Value(main: SideBySide.dayText(series.first)),
+            Value(main: "\(SideBySide.monthText(comparison.monthStarts[series.busiestMonth])) (\(series.months[series.busiestMonth].formatted()))"),
+            Value(main: series.milestones.last.map { "\($0.plays.formatted()), \(SideBySide.monthText($0.date))" } ?? "None yet"),
         ]
     }
 

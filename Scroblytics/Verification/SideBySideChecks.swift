@@ -65,6 +65,34 @@ enum SideBySideChecks {
             let level = S.compare([item("Artist A"), item("Artist B")], history: sorted(run("Artist A", 20, from: day(2024, 1, 1), every: 24) + run("Artist B", 20, from: day(2024, 2, 1), every: 24)), now: now)
             check("drawing level is not passing", level.map { S.leadChanges($0.series).isEmpty } == true)
 
+            // Pace, and who is catching whom. Plays in each of 14 whole months, then the month under way.
+            func monthly(_ artist: String, _ counts: [Int]) -> [ScrobbleSnapshot] {
+                counts.enumerated().flatMap { index, n in run(artist, n, from: day(2023 + index / 12, index % 12 + 1, 1, 0), every: 1) }
+            }
+            func race(_ a: [Int], _ b: [Int]) -> S.Comparison {
+                S.compare([item("Artist A"), item("Artist B", 1)], history: sorted(monthly("Artist A", a) + monthly("Artist B", b)), now: day(2024, 3, 20))!
+            }
+            let year = [Int](repeating: 10, count: 11)
+            let chase = race([Int](repeating: 20, count: 8) + [10, 10, 10, 10, 10, 10, 40], year + [30, 30, 30, 0])
+            let (ahead, behind) = (S.pace(chase.series[0], in: chase), S.pace(chase.series[1], in: chase))
+            check("pace is the last 3 whole months against the 3 before, without the month under way", ahead == S.Pace(now: 10, before: 10) && behind == S.Pace(now: 30, before: 10), "\(String(describing: ahead)) \(String(describing: behind))")
+            check("…and says which way it went", ahead?.changeText == "same as before" && behind?.changeText == "up from 10" && S.Pace(now: 1.32, before: 2).changeText == "down from 2" && S.Pace(now: 41.6, before: 42.3).changeText == "same as before")
+            func paceOfA(on now: Date) -> S.Pace? { S.compare([item("Artist A")], history: history, now: now).flatMap { S.pace($0.series[0], in: $0) } }
+            check("a history of under 3 whole months has no pace, and under 6 nothing to compare with", paceOfA(on: day(2024, 4, 2)) == nil && paceOfA(on: day(2024, 5, 20)) == S.Pace(now: 30, before: nil), "\(String(describing: paceOfA(on: day(2024, 5, 20))))")
+            let steady = race([Int](repeating: 20, count: 2) + [Int](repeating: 10, count: 12) + [0], [0, 0] + [Int](repeating: 12, count: 9) + [20, 20, 20, 0])
+            let caught = S.catchUps(steady)
+            // A: 160 plays. B: 168, already ahead.
+            check("one already ahead isn't catching up", caught.isEmpty, "\(caught)")
+            let trailing = race([80, 20] + [Int](repeating: 10, count: 12) + [0], [0, 0] + [Int](repeating: 12, count: 9) + [20, 20, 20, 0])
+            let chased = S.catchUps(trailing)
+            // A 220, B 168: 52 behind. B gains 10 a month over 3 months and 4 over 12: the slower counts, 53 / 4 = 13.25 months, over a year.
+            check("more than a year away is left out", chased.isEmpty, "\(chased)")
+            let near = S.catchUps(race([60, 0] + [Int](repeating: 10, count: 12) + [0], [0, 0] + [Int](repeating: 12, count: 9) + [20, 20, 20, 0]))
+            // A 180, B 168: 12 behind, 13 / 4 = 3.25 months.
+            check("the slower of the two gains sets the date", near.count == 1 && near[0].chaser.name == "Artist B" && near[0].behind == 12 && abs(near[0].gain - 4) < 0.001 && abs(near[0].date.timeIntervalSince(day(2024, 3, 20)) / 86400 - 3.25 * 30.44) < 0.01, "\(near)")
+            check("a burst after a quieter year isn't catching up", S.catchUps(race([Int](repeating: 20, count: 14) + [0], [Int](repeating: 15, count: 11) + [30, 30, 30, 0])).isEmpty)
+            check("a gain of two plays in three months isn't either", S.catchUps(race([5] + [Int](repeating: 1, count: 13) + [0], [0] + [Int](repeating: 1, count: 1) + [Int](repeating: 2, count: 9) + [2, 2, 1, 0])).isEmpty)
+
             // Charts.
             let totals = S.totalsPlot(made, alignment: .date), aged = S.totalsPlot(made, alignment: .firstPlay)
             check("a running total ends at the item's plays, whichever way it is lined up", [totals, aged].allSatisfy { plot in zip(plot.lines, made.series).allSatisfy { $0.points.last?.y == Double($1.times.count) } })
@@ -212,6 +240,8 @@ enum SideBySideChecks {
                         print(["ROW", kind.rawValue, s.item.artist, s.item.name, String(s.times.count), String(Int(s.first.timeIntervalSince1970)), s.months.map(String.init).joined(separator: ","),
                                s.milestones.map { "\($0.plays):\(Int($0.date.timeIntervalSince1970))" }.joined(separator: ","), s.imageURL == nil ? "nopicture" : "picture"].joined(separator: "\t"))
                     }
+                    for s in made.series { if let pace = SideBySide.pace(s, in: made) { print("PACE\t\(kind.rawValue)\t\(s.item.artist)\t\(s.item.name)\t\(pace.now)\t\(pace.before ?? -1)\t\(pace.nowText) \(pace.changeText ?? "")") } }
+                    for chase in SideBySide.catchUps(made) { print("CHASE\t\(kind.rawValue)\t\(chase.chaser.name)\t\(chase.leader.name)\t\(chase.behind)\t\(chase.gain)\t\(Int(chase.date.timeIntervalSince1970))\t\(chase.text)") }
                     for change in SideBySide.leadChanges(made.series) { print("PASS\t\(change.leader.name)\t\(change.passed.name)\t\(Int(change.date.timeIntervalSince1970))") }
                 }
             }

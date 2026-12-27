@@ -35,7 +35,11 @@ enum SideBySideChecks {
             }
             let (a, b, c) = (made.series[0], made.series[1], made.series[2])
             check("each line has the item's plays, whatever the capitals; one never played is named apart", [a, b, c].map(\.times.count) == [120, 150, 3] && made.missing.map(\.name) == ["Nobody"])
-            check("months run from the first month of the history to now, and hold every play", made.monthStarts.count == 7 && [a, b, c].allSatisfy { $0.months.count == 7 && $0.months.reduce(0, +) == $0.times.count })
+            let holdsEveryPlay = made.series.allSatisfy { (one: S.Series) -> Bool in
+                let total: Int = one.months.reduce(0, +)
+                return one.months.count == 7 && total == one.times.count
+            }
+            check("months run from the first month of the history to now, and hold every play", made.monthStarts.count == 7 && holdsEveryPlay)
             check("a play is in the month it was made", a.months == [22, 29, 31, 30, 8, 0, 0] && c.months == [0, 0, 0, 0, 0, 2, 1], "\(a.months) \(c.months)")
             check("first and busiest months", b.firstMonth == 2 && a.busiestMonth == 2 && c.busiestMonth == 5)
             check("milestones are dated by the play that reached them", a.milestones == [S.Milestone(plays: 100, date: day(2024, 1, 10).addingTimeInterval(99 * 86400))] && c.milestones.isEmpty)
@@ -234,6 +238,37 @@ enum SideBySideChecks {
             router.show(item("A"))
             check("a request from a menu is taken once", router.take()?.name == "A" && router.take() == nil)
             check("the tool is in the Tools grid under its one name, with a symbol no other tool has", ToolDescriptor.all.filter { $0.systemImage == S.symbol }.map(\.name) == [S.toolName] && NSImage(systemSymbolName: S.symbol, accessibilityDescription: nil) != nil)
+
+            // The share card.
+            typealias Share = SideBySideShare
+            let shareNow = day(2026, 6, 15)
+            let shareHistory = sorted(run("Artist A", 40, from: day(2024, 1, 5), every: 24) + run("Artist B", 60, from: day(2025, 1, 5), every: 24) + run("Artist C", 10, from: day(2025, 3, 5), every: 24))
+            let duel = S.compare([item("Artist A"), item("Artist B", 1)], history: shareHistory, now: shareNow)!
+            let sharedThree = S.compare([item("Artist A"), item("Artist B", 1), item("Artist C", 2), item("Nobody", 3)], history: shareHistory, now: shareNow)!
+            let duelItems = duel.series.map(\.item)
+            let shared = Share.card(duel, options: .init(), focus: nil)
+            check("the card is named after what it compares", shared?.title == "Artist A vs Artist B" && shared?.period == "Jan 2024 – Jun 2026", "\(shared?.title ?? "") \(shared?.period ?? "")")
+            check("…and says how it is counted", shared?.displaySubtitle(for: ShareOptions()) == "Plays each month, 3-month average, from each one’s first play", shared?.displaySubtitle(for: ShareOptions()) ?? "")
+            check("its sentence is the latest one to pass another", shared?.native?.caption == S.leadChanges(duel.series).first?.text && shared?.native?.caption.hasPrefix("Artist B passed Artist A") == true, shared?.native?.caption ?? "")
+            check("with a line brought forward it is about that one", Share.caption(sharedThree, swaps: nil, focus: item("Artist C").id) == "Artist B leads, 20 plays ahead of Artist A.", Share.caption(sharedThree, swaps: nil, focus: item("Artist C").id))
+            let tied = S.compare([item("Artist A"), item("Artist D", 1)], history: sorted(run("Artist A", 20, from: day(2025, 1, 5), every: 24) + run("Artist D", 20, from: day(2025, 1, 5), every: 24)), now: shareNow)!
+            check("a tie is called level", Share.caption(tied, swaps: nil, focus: nil) == "Artist A and Artist D are level, with 20 plays each.", Share.caption(tied, swaps: nil, focus: nil))
+            var chosenFacts = ShareOptions()
+            check("each row says the plays, first play and busiest month", shared?.native?.lines(for: chosenFacts) == ["Artist A: 40 plays · first play Jan 2024 · busiest Jan 2024 (27)", "Artist B: 60 plays · first play Jan 2025 · busiest Feb 2025 (28)"], "\(shared?.native?.lines(for: chosenFacts) ?? [])")
+            for fact in Share.Fact.allCases { chosenFacts.flags[fact.id] = fact == .lastYear }
+            check("…or what is chosen instead", shared?.native?.lines(for: chosenFacts) == duel.series.map { "\($0.item.name): \($0.playsLastYear) in the last 12 months" }, "\(shared?.native?.lines(for: chosenFacts) ?? [])")
+            for fact in Share.Fact.allCases { chosenFacts.flags[fact.id] = false }
+            check("…or only the names", shared?.native?.lines(for: chosenFacts) == ["Artist A", "Artist B"])
+            let song = S.compare([S.Item(kind: .track, artist: "Artist A", name: "Song One"), S.Item(kind: .track, artist: "Artist B", name: "Song One", slot: 1)], history: shareHistory, now: shareNow)!
+            check("a song's line names its artist", Share.card(song, options: .init(), focus: nil)?.native?.lines(for: chosenFacts) == ["Song One by Artist A", "Song One by Artist B"])
+            check("nothing to share: one item, a comparison still being read, or an average with no line", !Share.canShare(S.compare([item("Artist A")], history: shareHistory, now: shareNow), items: [item("Artist A")], options: .init())
+                && !Share.canShare(nil, items: duelItems, options: .init()) && !Share.canShare(duel, items: duelItems + [item("Artist C", 2)], options: .init())
+                && !Share.canShare(S.compare([item("Artist A"), item("Artist B", 1)], history: sorted(run("Artist A", 9, from: day(2026, 5, 20), every: 24) + run("Artist B", 9, from: day(2026, 5, 20), every: 24)), now: shareNow), items: duelItems, options: .init()))
+            check("one with no plays doesn't stop the others", Share.canShare(sharedThree, items: sharedThree.series.map(\.item) + sharedThree.missing, options: .init()) && Share.card(sharedThree, options: .init(), focus: nil)?.native?.lines(for: ShareOptions()).count == 3)
+            var swapping = SideBySideView.Options()
+            swapping.highlightsSwaps = true
+            let screenNotes = S.notes(sharedThree, options: swapping, focus: nil), cardNotes = S.notes(sharedThree, options: swapping, focus: nil, onScreen: false)
+            check("the card's notes don't ask anyone to click", screenNotes.contains { $0.contains("click") } && !cardNotes.contains { $0.contains("click") } && cardNotes.count == screenNotes.count)
             HeadlessTask.finish(failures)
         }
     }
@@ -267,6 +302,27 @@ enum SideBySideChecks {
                     }
                 }
             }
+            // `SCROBLYTICS_SIDEBYSIDE_CARDS=<folder>`: the share cards of the most played, outside the project.
+            if let folder = ProcessInfo.processInfo.environment["SCROBLYTICS_SIDEBYSIDE_CARDS"] {
+                try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+                for kind in SideBySide.Kind.allCases {
+                    for count in [2, 3, 5] {
+                        let top = await SideBySide.topItems(kind, count: count, container: container)
+                        guard let made = try await SideBySide.load(top, container: container) else { continue }
+                        for swaps in [false, true] {
+                            var view = SideBySideView.Options()
+                            view.highlightsSwaps = swaps
+                            guard let card = SideBySideShare.card(made, options: view, focus: nil) else { continue }
+                            var chosen = card.defaultOptions
+                            chosen.size = count == 5 ? .portrait : count == 3 ? .wide : .square
+                            let images = await ShareArtwork.load(card.pictureURLs(for: chosen))
+                            print("CARD\t\(kind.rawValue)\t\(count)\t\(card.title)\t\(images.count) pictures\n" + ShareText.plain(card, options: chosen))
+                            try? ShareRenderer.png(card: card, options: chosen, identity: .anonymous, images: images, scale: 0.5)?.write(to: URL(fileURLWithPath: folder).appending(path: "real-\(kind.rawValue)-\(count)-\(swaps).png"))
+                        }
+                    }
+                }
+                exit(0)
+            }
             for kind in SideBySide.Kind.allCases {
                 let items = await SideBySide.topItems(kind, count: 5, container: container)
                 for round in 1...2 {
@@ -288,6 +344,18 @@ enum SideBySideChecks {
             }
             exit(0)
         }
+    }
+
+    /// A made-up comparison's share card, for the checks of every kind of card.
+    static func sampleShareCard() -> ShareCard? {
+        let now = Date(timeIntervalSince1970: 1_798_300_000)
+        let plays = (0..<600).map { (index: Int) -> ScrobbleSnapshot in
+            let artist = index % 3 == 0 ? "Artist A" : "Artist B"
+            let playedAt = now.addingTimeInterval(TimeInterval(index - 600) * 86400)
+            return ScrobbleSnapshot(artistName: artist, albumName: "", trackName: "Song", imageURL: nil, playedAt: playedAt)
+        }
+        let items = ["Artist A", "Artist B"].enumerated().map { SideBySide.Item(kind: .artist, artist: $1, name: $1, slot: $0) }
+        return SideBySide.compare(items, history: plays, now: now).flatMap { SideBySideShare.card($0, options: .init(), focus: nil) }
     }
 
     /// `SCROBLYTICS_SIDEBYSIDE_PICTURES=<folder>`: the page's parts, light and dark, wide and narrow. Made-up names and plays.
@@ -322,6 +390,27 @@ enum SideBySideChecks {
             for (name, options, count, focused) in cases {
                 let made = comparison(options.kind, count)
                 let focus = focused ? made.series[1].id : nil
+                // Stand-in pictures for all but the last, which shows what is drawn without one.
+                var pictured = made.series, stand: [String: NSImage] = [:]
+                for index in pictured.indices.dropLast() {
+                    let url = "stand-in:\(index)", color = NSColor(hue: CGFloat(index) * 0.17 + 0.05, saturation: 0.5, brightness: 0.7, alpha: 1)
+                    pictured[index].imageURL = url
+                    stand[url] = NSImage(size: NSSize(width: 300, height: 200), flipped: false) { rect in color.setFill(); rect.fill(); NSColor.white.setFill(); NSBezierPath(ovalIn: rect.insetBy(dx: 90, dy: 40)).fill(); return true }
+                }
+                let withPictures = SideBySide.Comparison(historyStart: made.historyStart, now: made.now, monthStarts: made.monthStarts, firstWholeMonth: made.firstWholeMonth, series: pictured, missing: made.missing)
+                if let card = SideBySideShare.card(withPictures, options: options, focus: focus) {
+                    for size in ShareSize.allCases {
+                        for theme in ShareTheme.allCases {
+                            var chosen = card.defaultOptions
+                            chosen.size = size
+                            chosen.style.theme = theme
+                            // The light ones carry everything that can be switched on, to see that it fits.
+                            if theme == .light { chosen.flags["footnote"] = true; for fact in SideBySideShare.Fact.allCases { chosen.flags[fact.id] = true } }
+                            let who = theme == .light ? ShareIdentity(name: "someone", showsFooter: true) : .anonymous
+                            try? ShareRenderer.png(card: card, options: chosen, identity: who, images: stand, scale: 0.5)?.write(to: URL(fileURLWithPath: folder).appending(path: "card-\(name)-\(size.rawValue)-\(theme.rawValue).png"))
+                        }
+                    }
+                }
                 for (dark, width) in [(true, 1000), (false, 1000), (true, 520)] as [(Bool, CGFloat)] {
                     let view = VStack(alignment: .leading, spacing: 16) {
                         PageSettingsHeader(LocalizedStringKey(SideBySide.toolName)) { SideBySideControls(options: .constant(options)) }

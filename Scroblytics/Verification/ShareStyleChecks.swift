@@ -102,8 +102,9 @@ enum ShareStyleChecks {
         add("window picture", windowCard())
         for (slug, card, images) in await DetailSnapshots.nativeShareCards() { add("chart \(slug)", card, images) { $0.flags["compare"] = true; $0.flags["footnote"] = true } }
         if let (card, images) = ListeningProfileChecks.galleryCard() { add("listening profile", card, images) }
+        if let card = SideBySideChecks.sampleShareCard() { add("comparison", card) }
         for (name, card) in goalCards() { add(name, card) { $0.flags["forecasts"] = false } }
-        check("there is a sample of every kind of card", samples.count >= 20, "\(samples.count)")
+        check("there is a sample of every kind of card", samples.count >= 21 && samples.contains { $0.name == "comparison" }, "\(samples.count)")
 
         var notLight: [String] = [], notDark: [String] = [], sameAccent: [String] = [], changedGoal: [String] = []
         for sample in samples {

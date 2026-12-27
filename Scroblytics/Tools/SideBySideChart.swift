@@ -64,6 +64,10 @@ struct SideBySideChart: View {
     var paired: Set<String>?
     /// Whether each line's name is written at its end, where there is room for it.
     var namesLines = true
+    /// Drawn once into a picture (a share card), with nothing following the pointer.
+    var isPicture = false
+    /// Off for a chart in a stack, where only the last one writes the dates the whole stack shares.
+    var showsTimes = true
     let describe: (String) -> String
     /// `tolerance` is a few points of the chart's width, as an amount of x.
     let read: (_ x: Double, _ tolerance: Double) -> Reading?
@@ -104,7 +108,7 @@ struct SideBySideChart: View {
         .chartXScale(domain: plot.domain)
         .chartYScale(domain: 0...scaleTop)
         .chartXAxis {
-            AxisMarks(values: plot.ticks.map(\.x)) { value in
+            AxisMarks(values: showsTimes ? plot.ticks.map(\.x) : []) { value in
                 AxisTick().foregroundStyle(.quaternary)
                 AxisValueLabel(anchor: value.index == 0 && isAtStart(plot.ticks.first) ? .topLeading : .top) { if let tick = plot.ticks[safe: value.index] { Text(tick.label) } }
             }
@@ -121,7 +125,7 @@ struct SideBySideChart: View {
                     let frame = geo[anchor]
                     ZStack(alignment: .topLeading) {
                         if showsNames { names(proxy, frame) }
-                        SideBySideHover(frame: frame, bounds: geo.size, proxy: proxy, read: read)
+                        if !isPicture { SideBySideHover(frame: frame, bounds: geo.size, proxy: proxy, read: read) }
                     }
                 }
             }

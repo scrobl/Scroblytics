@@ -75,7 +75,9 @@ struct SideBySideView: View {
                 PageSettingsHeader(LocalizedStringKey(SideBySide.toolName)) { SideBySideControls(options: $options) }
                 SideBySideItemsBar(
                     items: options.items, comparison: comparison, kind: options.kind, focus: $focus,
-                    onAdd: { search() }, onRemove: remove, onStartOver: startOver
+                    onAdd: { search() }, onRemove: remove, onStartOver: startOver,
+                    canShare: SideBySideShare.canShare(comparison, items: options.items, options: options),
+                    shareCard: { comparison.flatMap { SideBySideShare.card($0, options: options, focus: focus) } }
                 )
                 if let errorMessage { Text(errorMessage).font(AppTypography.compactMetadata).foregroundStyle(.red) }
                 if isFindingClosest {
@@ -237,6 +239,9 @@ struct SideBySideView: View {
 }
 
 extension SideBySideView.Options {
+    /// Whether the chart marks swaps: they need the calendar, months, and two to compare.
+    func showsSwaps(_ comparison: SideBySide.Comparison) -> Bool { showing == .months && alignment == .date && highlightsSwaps && comparison.series.count > 1 }
+
     /// A choice that wasn't saved has its default, so one added later never loses the others.
     init(from decoder: Decoder) throws {
         let saved = try decoder.container(keyedBy: CodingKeys.self)
@@ -316,6 +321,8 @@ struct SideBySideItemsBar: View {
     let onAdd: () -> Void
     let onRemove: (SideBySide.Item) -> Void
     let onStartOver: () -> Void
+    var canShare = false
+    var shareCard: @MainActor () -> ShareCard? = { nil }
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -329,6 +336,8 @@ struct SideBySideItemsBar: View {
                 Button("Start Over", action: onStartOver)
                     .controlSize(.large)
                     .help("Clear these \(kind.plural.lowercased()) and choose again")
+                ShareButton(card: shareCard, isEnabled: canShare)
+                    .controlSize(.large)
             }
         }
     }
@@ -388,7 +397,7 @@ struct SideBySideResults: View {
             if !comparison.series.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     chart
-                    ForEach(notes, id: \.self) { Text($0).font(AppTypography.compactMetadata).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                    ForEach(SideBySide.notes(comparison, options: options, focus: focus), id: \.self) { Text($0).font(AppTypography.compactMetadata).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 }
                 .modifier(SideBySideCard())
                 SideBySideTable(comparison: comparison, onOpen: onOpen).modifier(SideBySideCard())
@@ -414,7 +423,7 @@ struct SideBySideResults: View {
         }
     }
 
-    private var showsSwaps: Bool { options.showing == .months && options.alignment == .date && options.highlightsSwaps && comparison.series.count > 1 }
+    private var showsSwaps: Bool { options.showsSwaps(comparison) }
 
     @ViewBuilder
     private var chart: some View {
@@ -463,25 +472,31 @@ struct SideBySideResults: View {
         return only.map { "\($0.item.name) never clearly rose while another of these fell, or the other way round." } ?? "None of these clearly rose while another fell."
     }
 
-    private var notes: [String] {
+    private func describe(_ id: String) -> String {
+        guard let series = comparison.series.first(where: { $0.id == id }) else { return "" }
+        return "\(series.item.name): \(SideBySide.counted(series.times.count, "play")) since \(SideBySide.dayText(series.first)), most in \(SideBySide.monthText(comparison.monthStarts[series.busiestMonth]))"
+    }
+}
+
+extension SideBySide {
+    /// What the chart needs explained under it. `onScreen` is off for a share card, where there is nothing to click.
+    static func notes(_ comparison: Comparison, options: SideBySideView.Options, focus: String?, onScreen: Bool = true) -> [String] {
         var notes: [String] = []
-        if showsSwaps {
-            notes.append("A tint marks a swap, in the color of the one that rose, judged by 3-month averages." + (comparison.series.count > 2 && focus == nil ? " It shows the pair that swapped most; click a name above to see that one’s swaps." : ""))
+        if options.showsSwaps(comparison) {
+            let which = comparison.series.count > 2 && focus == nil ? " It shows the pair that swapped most\(onScreen ? "; click a name above to see that one’s swaps" : "")." : ""
+            notes.append("A tint marks a swap, in the color of the one that rose, judged by 3-month averages." + which)
         }
         if options.showing == .total, comparison.series.contains(where: { !$0.milestones.isEmpty }) { notes.append("Dots mark milestones, such as the 100th and 1,000th play.") }
         if options.showing == .months, options.smoothing != .none {
             notes.append("Each point is the average of the last \(options.smoothing.rawValue) whole months, which flattens short bursts.")
         }
-        let known = SideBySide.knownFromTheStart(comparison)
+        let known = knownFromTheStart(comparison)
         if options.alignment == .firstPlay, !known.isEmpty {
-            notes.append("Your history starts on \(SideBySide.dayText(comparison.historyStart)). You played \(known.map(\.name).formatted(.list(type: .and))) within a month of that, so the real first play may be older.")
+            let names = known.map(\.name).formatted(.list(type: .and)), start = dayText(comparison.historyStart)
+            notes.append(onScreen ? "Your history starts on \(start). You played \(names) within a month of that, so the real first play may be older."
+                : "My history starts on \(start). I played \(names) within a month of that, so the real first play may be older.")
         }
         return notes
-    }
-
-    private func describe(_ id: String) -> String {
-        guard let series = comparison.series.first(where: { $0.id == id }) else { return "" }
-        return "\(series.item.name): \(SideBySide.counted(series.times.count, "play")) since \(SideBySide.dayText(series.first)), most in \(SideBySide.monthText(comparison.monthStarts[series.busiestMonth]))"
     }
 }
 

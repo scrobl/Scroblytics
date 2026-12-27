@@ -99,6 +99,7 @@ struct ContentView: View {
     @State private var overviewToolRequest: ToolDescriptor.Kind?
     @State private var openToolRequest: ToolDescriptor.Kind?
     @State private var artistMapRouter = ArtistMapRouter()
+    @State private var sideBySideRouter = SideBySideRouter()
     @State private var playsQueryRouter = PlaysQueryRouter()
     @State private var overviewSimilarSeeds: [SimilarSeed] = []
     @State private var overviewTrendsFocus: TrendsFocus?
@@ -326,8 +327,9 @@ struct ContentView: View {
             onAccountConnected: { startSync(full: false) },
             onStopRequested: { stopSync() },
             onOpenTool: { kind in openToolRequest = kind; selectedTab = .tools },
-            artistMap: artistMapRouter, onShowArtistMap: { showArtistMap() },
-            playsQuery: playsQueryRouter, onShowPlaysQuery: { showPlaysQuery() }
+            artistMap: artistMapRouter, onShowArtistMap: { showTool(.artistMap) },
+            playsQuery: playsQueryRouter, onShowPlaysQuery: { showPlaysQuery() },
+            sideBySide: sideBySideRouter, onShowSideBySide: { showTool(.sideBySide) }
         )
         .environment(popularityStore)
         .environment(customIconStore)
@@ -413,23 +415,24 @@ struct ContentView: View {
                     .environment(popularityStore)
                     .environment(customIconStore)
                     .environment(artistMapRouter)
+                    .environment(sideBySideRouter)
             }
         }
         .modifier(ContentViewAlerts(imageResolutionError: $imageResolutionError, syncError: $syncError))
     }
 
-    /// "Show in Artist Map" in an artist's menu. On the Tools tab the map opens on top of what is showing; from another tab it opens
+    /// "Show in Artist Map" or "Compare with…" in an item's menu. On the Tools tab the tool opens on top of what is showing; from another tab it opens
     /// in Tools with a way back there, leaving that tab as it was.
-    private func showArtistMap() {
-        guard let map = ToolDescriptor.all.first(where: { $0.id == .artistMap }) else { return }
+    private func showTool(_ kind: ToolDescriptor.Kind) {
+        guard let tool = ToolDescriptor.all.first(where: { $0.id == kind }) else { return }
         showingSearch = false
         // A route left over from Overview would put its own page back when Tools appears.
         overviewToolRequest = nil
         if selectedTab == .tools {
-            toolsNavigation.showToolPage(map, named: map.name)
+            toolsNavigation.showToolPage(tool, named: tool.name)
         } else {
             let source = selectedTab
-            toolsNavigation.open(map, from: DetailPredecessor(source: source.title, detail: source.title, onReturn: { selectedTab = source }))
+            toolsNavigation.open(tool, from: DetailPredecessor(source: source.title, detail: source.title, onReturn: { selectedTab = source }))
             selectedTab = .tools
         }
     }
@@ -908,7 +911,7 @@ struct ContentView: View {
             tallest[pass] = max(tallest[pass] ?? 0, height)
         }
         let tabs: [(String, Tab)] = [("overview", .overview), ("library", .library), ("topCharts", .topCharts), ("trends", .trends), ("milestones", .milestones), ("timeline", .timeline), ("tools", .tools)]
-        let tools: [ToolDescriptor.Kind] = [.rabbitHole, .missingData, .albumTurnovers, .multiAlbumTracks, .similarSounds, .artistMap, .tagManagement, .duplicateScrobbles, .nameCorrections, .unmatchedTracks, .combinedAlbums, .goals, .collageGenerator, .chartToppers, .timeMachine, .trips, .releaseAnniversaries, .newInLibrary, .query]
+        let tools: [ToolDescriptor.Kind] = [.rabbitHole, .missingData, .albumTurnovers, .multiAlbumTracks, .similarSounds, .artistMap, .tagManagement, .duplicateScrobbles, .nameCorrections, .unmatchedTracks, .combinedAlbums, .sideBySide, .goals, .collageGenerator, .chartToppers, .timeMachine, .trips, .releaseAnniversaries, .newInLibrary, .query]
         for pass in ["no notices", "with notices"] {
             if pass == "with notices" {
                 ScrobblerWatchStore.shared.showForTesting()

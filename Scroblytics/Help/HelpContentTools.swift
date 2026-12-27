@@ -21,6 +21,7 @@ extension HelpContent {
                     ["[Similar Sounds](help://tool-similar-sounds)", "Music in your library like chosen seeds", "Last.fm credentials"],
                     ["[Rabbit Hole](help://tool-rabbit-hole)", "A path of recommendations from your library", "Last.fm credentials"],
                     ["[Artist Map](help://tool-artist-map)", "How your artists relate, by Last.fm’s similarity scores", "Last.fm credentials (for the first lookups)"],
+                    ["[\(SideBySide.toolName)](help://tool-side-by-side)", "The histories of two to five artists, albums or tracks on one chart", "Nothing"],
                     ["[Album Turnovers](help://tool-album-turnovers)", "Albums you cycle through, and how fast", "Last.fm credentials"],
                     ["[Chart Toppers](help://tool-chart-toppers)", "The #1 per release period", "Release dates"],
                     ["[Multi-Album Tracks](help://tool-multi-album)", "Songs appearing on several albums", "Nothing"],
@@ -359,6 +360,28 @@ extension HelpContent {
                     "**Names** and **Why** narrow the list to artists, albums or tracks and to one kind of problem.",
                 ]),
                 .callout(.note, "Nothing here is sent anywhere, works offline, and changes nothing on Last.fm. Corrections and marks are part of a [backup](help://data-backup)."),
+            ]
+        ),
+        HelpArticle(
+            id: "tool-side-by-side",
+            title: SideBySide.toolName,
+            summary: "Lay the listening histories of two to five artists, albums or tracks over each other.",
+            blocks: [
+                .paragraph("Choose **Artists**, **Albums** or **Tracks**, then **Add** two to five of them. Or choose **Compare with…** in an item’s menu (right-click it, or use the **…** button on its page): that starts a new comparison from that item and asks what to compare it with. Each kind keeps its own list, and everything covers your whole history."),
+                .table(headers: ["Choice", "What you see"], rows: [
+                    ["Running total", "Every play so far, as a rising line. The dots are milestones, such as the 100th and 1,000th play"],
+                    ["Each month", "Plays in each month, **Overlaid** on one chart or in **Separate rows** on the same scale"],
+                    ["By date", "The lines share the calendar"],
+                    ["Since first play", "Every line starts at its own first play, so you can see which one caught on fastest"],
+                    ["Smoothing", "Each month only. An average of the last 3, 6 or 12 months makes rises and falls easier to follow, but flattens short bursts; **Exact months** shows every month as it was. An average uses whole months only, so it leaves out the month under way and a first month that your history joins part-way"],
+                ]),
+                .bullets([
+                    "**Point at the chart** to read the values there, and any milestone reached.",
+                    "**Click a name** above the chart to bring its line forward; click it again to show them all. A line keeps its colour when you add or remove others.",
+                    "**Who passed whom** gives the last time one total went past another. Changes in the opening plays are left out: the one passed must have had at least 5 plays, and a twentieth of its plays today.",
+                    "**Click a name in the table** to open its page.",
+                ]),
+                .paragraph("If you played something within a month of the day your history starts, you may have known it longer than your history shows. **Since first play** says so under the chart. Plays are counted as on each item’s own page: a track counts on every album it is on, and an album includes tracks credited to its artist with a guest. Nothing is looked up online."),
             ]
         ),
         HelpArticle(

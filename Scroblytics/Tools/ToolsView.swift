@@ -41,8 +41,8 @@ struct ToolsView: View {
                         // prevents a Trends handoff from accidentally returning to the Tools landing page.
                         .navigationBarBackButtonHidden(
                             descriptor.id == .query || overviewToolRequest == descriptor.id || (descriptor.id == .collageGenerator && navigation.isOverQuery)
-                                // Asked for from another page or tab, the map shows its own way back.
-                                || (descriptor.id == .artistMap && (navigation.predecessor != nil || navigation.isOverAnotherPage))
+                                // Asked for from another page or tab, these show their own way back.
+                                || ([.artistMap, .sideBySide].contains(descriptor.id) && (navigation.predecessor != nil || navigation.isOverAnotherPage))
                         )
                         .safeAreaInset(edge: .top, spacing: 0) {
                             if let check = healthCheckOpen, check.tool == descriptor.id { healthBackBar(check) }
@@ -283,6 +283,8 @@ struct ToolsView: View {
             UnmatchedTracksView(modelContainer: modelContainer, navigation: navigation)
         case .combinedAlbums:
             CombinedAlbumsView(modelContainer: modelContainer, navigation: navigation)
+        case .sideBySide:
+            SideBySideView(modelContainer: modelContainer, navigation: navigation)
         case .rabbitHole:
             RabbitHoleView(modelContainer: modelContainer, navigation: navigation)
         case .artistMap:
@@ -315,7 +317,7 @@ struct ToolsView: View {
 
 /// One card on the landing grid.
 struct ToolDescriptor: Identifiable, Hashable {
-    enum Kind: Hashable { case customIcons, mostRecentMostOften, theClimb, fadingFavorites, missingData, lovedStatusAudit, releaseYearAudit, libraryGaps, songsWithoutAlbums, unscrobbledPlays, tagManagement, similarSounds, flaggedTracks, duplicateScrobbles, rabbitHole, artistMap, albumTurnovers, collageGenerator, chartToppers, multiAlbumTracks, timeMachine, trips, goals, autoPlaylists, nameCorrections, unmatchedTracks, combinedAlbums, releaseAnniversaries, newInLibrary, query }
+    enum Kind: Hashable { case customIcons, mostRecentMostOften, theClimb, fadingFavorites, missingData, lovedStatusAudit, releaseYearAudit, libraryGaps, songsWithoutAlbums, unscrobbledPlays, tagManagement, similarSounds, flaggedTracks, duplicateScrobbles, rabbitHole, artistMap, albumTurnovers, collageGenerator, chartToppers, multiAlbumTracks, timeMachine, trips, goals, autoPlaylists, nameCorrections, unmatchedTracks, combinedAlbums, sideBySide, releaseAnniversaries, newInLibrary, query }
     let id: Kind
     let name: String
     let summary: String
@@ -429,6 +431,11 @@ struct ToolDescriptor: Identifiable, Hashable {
             id: .artistMap, name: "Artist Map",
             summary: "See how your artists relate to each other, joined by how similar Last.fm says they are.",
             systemImage: "point.3.filled.connected.trianglepath.dotted", category: "Discover"
+        ),
+        ToolDescriptor(
+            id: .sideBySide, name: SideBySide.toolName,
+            summary: "Lay the listening histories of two to five artists, albums or tracks over each other, with their milestones.",
+            systemImage: SideBySide.symbol, category: "Analyze"
         ),
         ToolDescriptor(
             id: .albumTurnovers, name: "Album Turnovers",

@@ -1,0 +1,222 @@
+#if DEBUG
+import AppKit
+import SwiftData
+import SwiftUI
+
+/// `SCROBLYTICS_SIDEBYSIDE_CHECK=1`: the comparison tool's counts, lines, lead changes and choices. Made-up names, on an empty scratch database.
+enum SideBySideChecks {
+    @MainActor
+    static func runHeadlessIfRequested(container: ModelContainer) {
+        if let folder = ProcessInfo.processInfo.environment["SCROBLYTICS_SIDEBYSIDE_PICTURES"] { pictures(into: folder); return }
+        if ProcessInfo.processInfo.environment["SCROBLYTICS_SIDEBYSIDE_REAL"] != nil { runReal(container: container); return }
+        guard ProcessInfo.processInfo.environment["SCROBLYTICS_SIDEBYSIDE_CHECK"] != nil else { return }
+        HeadlessTask.run("sidebyside") {
+            var failures = 0
+            func check(_ label: String, _ ok: Bool, _ detail: String = "") {
+                print((ok ? "PASS  " : "FAIL  ") + label + (detail.isEmpty || ok ? "" : "  [\(detail)]"))
+                if !ok { failures += 1 }
+            }
+            typealias S = SideBySide
+            let calendar = AppCalendars.listening
+            func day(_ y: Int, _ m: Int, _ d: Int, _ h: Int = 12) -> Date { calendar.date(from: DateComponents(year: y, month: m, day: d, hour: h))! }
+            func play(_ artist: String, _ album: String, _ track: String, _ at: Date) -> ScrobbleSnapshot { ScrobbleSnapshot(artistName: artist, albumName: album, trackName: track, imageURL: nil, playedAt: at) }
+            func run(_ artist: String, _ n: Int, from: Date, every hours: Double, album: String = "Album One", track: String = "Song One") -> [ScrobbleSnapshot] {
+                (0..<n).map { play(artist, album, track, from.addingTimeInterval(Double($0) * hours * 3600)) }
+            }
+            func item(_ artist: String, _ slot: Int = 0) -> S.Item { S.Item(kind: .artist, artist: artist, name: artist, slot: slot) }
+            func sorted(_ plays: [ScrobbleSnapshot]) -> [ScrobbleSnapshot] { plays.sorted { $0.playedAt < $1.playedAt } }
+
+            // Artist A: 120 plays, one a day from Jan 10, 2024. Artist B: 150 plays, two a day from Mar 1. Artist C: 3 plays in June.
+            let now = day(2024, 7, 20)
+            let history = sorted(run("Artist A", 120, from: day(2024, 1, 10), every: 24) + run("Artist B", 150, from: day(2024, 3, 1), every: 12)
+                + [day(2024, 6, 2), day(2024, 6, 3), day(2024, 7, 4)].map { play("Artist C", "Album Two", "Song Two", $0) })
+            guard let made = S.compare([item("artist a"), item("Artist B", 1), item("Artist C", 2), item("Nobody", 3)], history: history, now: now), made.series.count == 3 else {
+                check("the comparison is made", false); HeadlessTask.finish(failures); return
+            }
+            let (a, b, c) = (made.series[0], made.series[1], made.series[2])
+            check("each line has the item's plays, whatever the capitals; one never played is named apart", [a, b, c].map(\.times.count) == [120, 150, 3] && made.missing.map(\.name) == ["Nobody"])
+            check("months run from the first month of the history to now, and hold every play", made.monthStarts.count == 7 && [a, b, c].allSatisfy { $0.months.count == 7 && $0.months.reduce(0, +) == $0.times.count })
+            check("a play is in the month it was made", a.months == [22, 29, 31, 30, 8, 0, 0] && c.months == [0, 0, 0, 0, 0, 2, 1], "\(a.months) \(c.months)")
+            check("first and busiest months", b.firstMonth == 2 && a.busiestMonth == 2 && c.busiestMonth == 5)
+            check("milestones are dated by the play that reached them", a.milestones == [S.Milestone(plays: 100, date: day(2024, 1, 10).addingTimeInterval(99 * 86400))] && c.milestones.isEmpty)
+            check("the running total counts plays up to and including the moment", a.total(at: day(2024, 1, 10)) == 1 && a.total(at: day(2024, 1, 10, 11)) == 0 && a.total(at: now) == 120)
+            let old = S.compare([item("Artist A")], history: history, now: day(2025, 2, 1))?.series.first
+            check("last 12 months counts back a year from now", a.playsLastYear == 120 && old?.playsLastYear == 97, "\(old?.playsLastYear ?? -1)")
+
+            // Averages.
+            check("exact months start at the first play and keep the month under way", S.monthly(b, in: made, smoothing: .none).map(\.month) == [2, 3, 4, 5, 6])
+            let three = S.monthly(a, in: made, smoothing: .three)
+            check("an average uses whole months only: not the first, begun part-way, nor the one under way", made.firstWholeMonth == 1 && three.map(\.month) == [3, 4, 5], "\(three)")
+            check("…and is the mean of its months", three.map(\.plays) == [30, 23, Double(38) / 3])
+            check("months before an item's first play count as none", S.monthly(c, in: made, smoothing: .three) == [S.MonthPoint(month: 5, plays: Double(2) / 3)])
+            check("too short a history gives no average line", S.monthly(a, in: made, smoothing: .twelve).isEmpty)
+            let whole = S.compare([item("Artist A")], history: run("Artist A", 100, from: day(2024, 1, 1, 9), every: 24), now: now)
+            check("a history begun on the 1st has a whole first month", whole?.firstWholeMonth == 0)
+
+            // Who passed whom.
+            let passes = S.leadChanges(made.series)
+            check("the last lead change of each pair, once", passes.count == 1 && passes.first?.leader.name == "Artist B" && passes.first?.passed.name == "artist a", "\(passes)")
+            if let pass = passes.first {
+                let before = pass.date.addingTimeInterval(-1)
+                check("…on the very play that did it", b.total(at: pass.date) == a.total(at: pass.date) + 1 && b.total(at: before) <= a.total(at: before))
+            }
+            let opening = S.compare([item("Artist A"), item("Artist B")], history: sorted(run("Artist A", 1, from: day(2024, 1, 1), every: 1) + run("Artist B", 200, from: day(2024, 1, 2), every: 5) + run("Artist A", 100, from: day(2024, 1, 3), every: 24)), now: now)
+            check("a lead that changed only in the opening plays isn't mentioned", opening.map { S.leadChanges($0.series).isEmpty } == true)
+            let level = S.compare([item("Artist A"), item("Artist B")], history: sorted(run("Artist A", 20, from: day(2024, 1, 1), every: 24) + run("Artist B", 20, from: day(2024, 2, 1), every: 24)), now: now)
+            check("drawing level is not passing", level.map { S.leadChanges($0.series).isEmpty } == true)
+
+            // Charts.
+            let totals = S.totalsPlot(made, alignment: .date), aged = S.totalsPlot(made, alignment: .firstPlay)
+            check("a running total ends at the item's plays, whichever way it is lined up", [totals, aged].allSatisfy { plot in zip(plot.lines, made.series).allSatisfy { $0.points.last?.y == Double($1.times.count) } })
+            check("since first play, every line starts at zero days", aged.lines.allSatisfy { $0.points.first?.x == 0 } && aged.domain.lowerBound == 0)
+            check("lines and dots stay inside the chart", [totals, aged].allSatisfy { plot in plot.lines.allSatisfy { ($0.points + $0.marks).allSatisfy { plot.domain.contains($0.x) && $0.y <= plot.highest } } })
+            check("a milestone's dot sits on its play", totals.lines[0].marks == [.init(x: a.milestones[0].date.timeIntervalSinceReferenceDate, y: 100)])
+            for alignment in S.Alignment.allCases {
+                for smoothing in [S.Smoothing.none, .three] {
+                    let plot = S.monthsPlot(made, alignment: alignment, smoothing: smoothing), row = S.monthsPlot(made, alignment: alignment, smoothing: smoothing, only: c.id, bars: true)
+                    check("\(alignment.label), \(smoothing.label): a row of its own shares the scale and the stretch of time", row.top == plot.top && row.lines.count == 1 && row.domain.lowerBound + 0.5 == plot.domain.lowerBound && row.domain.upperBound - 0.5 == plot.domain.upperBound)
+                    check("…and labels are in order, inside the chart", !plot.ticks.isEmpty && plot.ticks.allSatisfy { plot.domain.contains($0.x) } && plot.ticks.map(\.x) == Array(Set(plot.ticks.map(\.x))).sorted())
+                }
+            }
+            let long = S.dateTicks(from: day(2021, 3, 21), to: day(2026, 12, 26), calendar: calendar)
+            check("a long history is labelled by year", long.map(\.label) == ["2022", "2023", "2024", "2025", "2026"], "\(long.map(\.label))")
+            check("a very long one is thinned out", S.dateTicks(from: day(2003, 1, 1), to: day(2026, 12, 26), calendar: calendar).count <= 10)
+            check("ages are labelled in years, months or days", S.ageTicks(days: 800).map(\.label) == ["First play", "1 year", "2 years"] && S.ageTicks(days: 100).last?.label == "3 months" && S.ageTicks(days: 5).last?.label == "5 days")
+            let reading = S.totalsReading(made, alignment: .date, x: a.milestones[0].date.timeIntervalSinceReferenceDate, tolerance: 3600)
+            check("pointing at the chart gives exact totals, highest first, and the milestone there", reading?.rows.map(\.value) == [S.count(in: b.times, through: a.milestones[0].date), 100].sorted(by: >).map { $0.formatted() } && reading?.notes.count == 1, "\(String(describing: reading))")
+            check("…and nothing before the first play", S.totalsReading(made, alignment: .date, x: day(2023, 12, 1).timeIntervalSinceReferenceDate, tolerance: 1) == nil)
+            check("the month under way says so", S.monthsReading(made, alignment: .date, smoothing: .none, x: 6)?.title.hasSuffix("so far") == true && S.monthsReading(made, alignment: .date, smoothing: .none, x: 5)?.title.hasSuffix("so far") == false)
+            check("an average names the months it covers", S.monthsReading(made, alignment: .date, smoothing: .three, x: 3)?.title == "\(S.monthText(made.monthStarts[1])) to \(S.monthText(made.monthStarts[3]))")
+            check("only items known from the start of the history are noted", S.knownFromTheStart(made).map(\.name) == ["artist a"])
+            check("names at the ends of lines are moved apart and kept inside", SideBySideChart.spread([10, 12, 95, 99], gap: 16, within: 0...100) == [10, 26, 84, 100])
+
+            // What counts as an item's play is what its page counts.
+            let context = ModelContext(container)
+            let library = [
+                play("Artist A", "Harbour Lights", "One", day(2024, 1, 1)), play("Artist A", "harbour  lights", "ONE", day(2024, 1, 2)), play("Artist A & Artist B", "Harbour Lights", "Two", day(2024, 1, 3)),
+                play("Artist B", "Harbour Lights", "One", day(2024, 1, 4)), play("Artist A", "Harbour Lights (Live)", "One", day(2024, 1, 5)), play("Artist C", "Film Songs", "Three", day(2024, 1, 6)), play("Artist D", "Film Songs", "Four", day(2024, 1, 7)), play("Artist C", "Album Two", "Five", day(2024, 1, 8)),
+            ]
+            for one in library { context.insert(Scrobble(artistName: one.artistName, albumName: one.albumName, trackName: one.trackName, imageURL: nil, playedAt: one.playedAt, lastConfirmedAt: one.playedAt)) }
+            try context.save()
+            let everything = DateRange(from: .distantPast, to: .distantFuture)
+            for (item, expected) in [
+                (S.Item(kind: .artist, artist: "Artist A", name: "Artist A"), 3), (S.Item(kind: .album, artist: "Artist A", name: "Harbour Lights"), 3),
+                (S.Item(kind: .album, artist: TextNormalization.variousArtistsLabel, name: "Film Songs"), 2), (S.Item(kind: .track, artist: "Artist A", name: "One"), 3),
+            ] {
+                let page: Int = switch item.kind {
+                case .artist: try EntityStatsEngine.fetchArtistStats(context: context, artist: item.artist, range: everything).plays
+                case .album: try EntityStatsEngine.fetchAlbumStats(context: context, artist: item.artist, album: item.name, range: everything).plays
+                case .track: try EntityStatsEngine.fetchTrackStats(context: context, artist: item.artist, track: item.name, range: everything).plays
+                }
+                let here = S.plays(of: item, in: library).count
+                check("\(item.kind.rawValue) “\(item.name)” by \(item.artist) counts the plays its page counts", here == expected && page == expected, "here \(here), page \(page)")
+            }
+
+            let top = await S.topItems(.artist, count: 2, container: container)
+            check("starting from the top takes the most played, in order", top.map(\.name).first == "Artist A" && top.map(\.slot) == [0, 1], "\(top.map(\.name))")
+
+            // Choosing.
+            var chosen: [S.Item] = []
+            for name in ["A", "B", "C", "a", "D", "E", "F"] { chosen = S.adding(item(name), to: chosen) }
+            check("at most five, each once, each in its own colour", chosen.map(\.name) == ["A", "B", "C", "D", "E"] && chosen.map(\.slot) == [0, 1, 2, 3, 4])
+            chosen.removeAll { $0.name == "B" }
+            check("removing one leaves the others' colours, and the next takes the free one", S.adding(item("G"), to: chosen).map(\.slot) == [0, 2, 3, 4, 1])
+            check("an album or track of one name by two artists is two items", S.Item(kind: .track, artist: "A", name: "One").id != S.Item(kind: .track, artist: "B", name: "One").id)
+            check("Various Artists and plays with no album can't be compared", S.Item(ImageTarget(kind: .artist, artist: TextNormalization.variousArtistsLabel, album: nil, track: nil)) == nil && S.Item(ImageTarget(kind: .album, artist: "A", album: "", track: nil)) == nil)
+            var options = SideBySideView.Options()
+            options.items = [item("A")]
+            options.kind = .album
+            check("each kind keeps its own list", options.items.isEmpty && options.artists.count == 1)
+            ToolFilterSettingsStore.save(options, toolId: S.toolId, context: context)
+            check("the choices are remembered", ToolFilterSettingsStore.load(SideBySideView.Options.self, toolId: S.toolId, context: context, default: .init()) == options)
+            let router = SideBySideRouter()
+            router.show(item("A"))
+            check("a request from a menu is taken once", router.take()?.name == "A" && router.take() == nil)
+            check("the tool is in the Tools grid under its one name, with a symbol no other tool has", ToolDescriptor.all.filter { $0.systemImage == S.symbol }.map(\.name) == [S.toolName] && NSImage(systemSymbolName: S.symbol, accessibilityDescription: nil) != nil)
+            HeadlessTask.finish(failures)
+        }
+    }
+
+    /// `SCROBLYTICS_SIDEBYSIDE_REAL=1` (with `SCROBLYTICS_STORE_PATH` on a COPY of a real library and `SCROBLYTICS_OFFLINE=1`): prints what the
+    /// tool says of the most played items, to compare with an independent count. The output holds the library's own names: never save it in the project.
+    @MainActor
+    private static func runReal(container: ModelContainer) {
+        HeadlessTask.run("sidebyside-real") {
+            for kind in SideBySide.Kind.allCases {
+                let items = await SideBySide.topItems(kind, count: 5, container: container)
+                for round in 1...2 {
+                    let started = Date()
+                    guard let made = try await SideBySide.load(items, container: container) else { continue }
+                    let seconds = Date().timeIntervalSince(started)
+                    let drawing = Date()
+                    _ = SideBySide.totalsPlot(made, alignment: .date); _ = SideBySide.leadChanges(made.series)
+                    print("TIME\t\(kind.rawValue)\tround \(round)\tload \(String(format: "%.2f", seconds))\tplot \(String(format: "%.3f", Date().timeIntervalSince(drawing)))")
+                    guard round == 1 else { continue }
+                    for s in made.series {
+                        print(["ROW", kind.rawValue, s.item.artist, s.item.name, String(s.times.count), String(Int(s.first.timeIntervalSince1970)), s.months.map(String.init).joined(separator: ","),
+                               s.milestones.map { "\($0.plays):\(Int($0.date.timeIntervalSince1970))" }.joined(separator: ","), s.imageURL == nil ? "nopicture" : "picture"].joined(separator: "\t"))
+                    }
+                    for change in SideBySide.leadChanges(made.series) { print("PASS\t\(change.leader.name)\t\(change.passed.name)\t\(Int(change.date.timeIntervalSince1970))") }
+                }
+            }
+            exit(0)
+        }
+    }
+
+    /// `SCROBLYTICS_SIDEBYSIDE_PICTURES=<folder>`: the page's parts, light and dark, wide and narrow. Made-up names and plays.
+    @MainActor
+    private static func pictures(into folder: String) {
+        Task { @MainActor in
+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            let start = Date(timeIntervalSince1970: 1_616_340_000), now = Date(timeIntervalSince1970: 1_798_300_000)
+            let names = ["Artist A", "The Orchestra of the Old Harbour Town", "Artist C", "Artist D", "Artist E"]
+            var history: [ScrobbleSnapshot] = []
+            for (index, name) in names.enumerated() {
+                var date = start.addingTimeInterval(Double(index > 2 ? index * 200 : index) * 86400), step = 0
+                while date < now {
+                    history.append(ScrobbleSnapshot(artistName: name, albumName: "Album \(index)", trackName: "Song \(index)", imageURL: nil, playedAt: date))
+                    step += 1
+                    let wave = 1.4 + sin(date.timeIntervalSince(start) / 86400 / 90 + Double(index) * 1.7)
+                    date.addTimeInterval(86400 * (0.5 + Double((step * 7 + index) % 5) / 6) / wave)
+                }
+            }
+            history.sort { $0.playedAt < $1.playedAt }
+            func comparison(_ kind: SideBySide.Kind, _ count: Int) -> SideBySide.Comparison {
+                let items = (0..<count).map { SideBySide.Item(kind: kind, artist: names[$0], name: kind == .artist ? names[$0] : kind == .album ? "Album \($0)" : "Song \($0)", slot: $0) }
+                return SideBySide.compare(items, history: history, now: now)!
+            }
+            typealias Options = SideBySideView.Options
+            let cases: [(String, Options, Int, Bool)] = [
+                ("total", Options(), 4, false), ("total-five-focus", Options(), 5, true), ("total-since", Options(alignment: .firstPlay), 5, false),
+                ("months", Options(showing: .months), 4, false), ("months-exact-focus", Options(showing: .months, smoothing: .none), 4, true),
+                ("months-since", Options(showing: .months, alignment: .firstPlay), 5, false),
+                ("rows", Options(showing: .months, smoothing: .none, separateRows: true), 4, false), ("albums", Options(kind: .album), 2, false), ("one", Options(kind: .track), 1, false),
+            ]
+            for (name, options, count, focused) in cases {
+                let made = comparison(options.kind, count)
+                let focus = focused ? made.series[1].id : nil
+                for (dark, width) in [(true, 1000), (false, 1000), (true, 520)] as [(Bool, CGFloat)] {
+                    let view = VStack(alignment: .leading, spacing: 16) {
+                        PageSettingsHeader(LocalizedStringKey(SideBySide.toolName)) { SideBySideControls(options: .constant(options)) }
+                        SideBySideItemsBar(items: made.series.map(\.item), comparison: made, kind: options.kind, focus: .constant(focus), onAdd: {}, onRemove: { _ in })
+                        SideBySideResults(comparison: made, options: .constant(options), focus: focus, needsAnother: count < 2, onOpen: { _ in })
+                    }
+                    .padding(16).frame(width: width).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, dark ? .dark : .light)
+                    let host = NSHostingView(rootView: view)
+                    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+                    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                    window.contentView = host
+                    for _ in 0..<3 { try? await Task.sleep(for: .milliseconds(100)); host.layoutSubtreeIfNeeded() }
+                    window.setContentSize(NSSize(width: width, height: host.fittingSize.height))
+                    host.layoutSubtreeIfNeeded()
+                    if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                        host.cacheDisplay(in: host.bounds, to: rep)
+                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "\(name)-\(dark ? "dark" : "light")-\(Int(width)).png"))
+                    }
+                }
+            }
+            exit(0)
+        }
+    }
+}
+#endif

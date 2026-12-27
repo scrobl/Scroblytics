@@ -343,7 +343,8 @@ extension View {
         gapBadges: LibraryGapBadgeStore, tagWriter: TagWriteRunner, work: BackgroundWorkStore, container: ModelContainer,
         askRouter: AskSimilarRouter, askSuggestions: AskSuggestionStore, nowPlaying: NowPlayingStore, popularity: PopularityStore, onAskSimilar: @escaping () -> Void,
         onAccountConnected: @escaping () -> Void, onStopRequested: @escaping () -> Void, onOpenTool: @escaping (ToolDescriptor.Kind) -> Void,
-        artistMap: ArtistMapRouter, onShowArtistMap: @escaping () -> Void, playsQuery: PlaysQueryRouter, onShowPlaysQuery: @escaping () -> Void
+        artistMap: ArtistMapRouter, onShowArtistMap: @escaping () -> Void, playsQuery: PlaysQueryRouter, onShowPlaysQuery: @escaping () -> Void,
+        sideBySide: SideBySideRouter, onShowSideBySide: @escaping () -> Void
     ) -> some View {
         libraryGapBadges(gapBadges, container: container)
             .connectivityPrompt()
@@ -353,6 +354,8 @@ extension View {
             .environment(askSuggestions)
             .environment(artistMap)
             .onChange(of: artistMap.request?.id) { onShowArtistMap() }
+            .environment(sideBySide)
+            .onChange(of: sideBySide.request?.id) { onShowSideBySide() }
             .environment(playsQuery)
             .onChange(of: playsQuery.request?.id) { onShowPlaysQuery() }
             .autoPlaylistRuntime(container: container, popularity: popularity, work: work)

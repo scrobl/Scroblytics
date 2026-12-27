@@ -955,9 +955,9 @@ struct ArtistMapView: View {
                 if !mapFillsWindow {
                     VStack(alignment: .leading, spacing: Self.pageSpacing) {
                         if navigation.originWasOpenedOverAnotherPage {
-                            returnBreadcrumb("Back", help: "Back to the page you came from") { navigation.closePageOver() }
+                            ToolReturnBreadcrumb(title: "Back", page: "Artist Map", help: "Back to the page you came from") { navigation.closePageOver() }
                         } else if let predecessor = navigation.predecessor, !navigation.isOverAnotherPage {
-                            returnBreadcrumb(predecessor.source, help: "Back to \(predecessor.detail)") { navigation.returnToPredecessor() }
+                            ToolReturnBreadcrumb(title: predecessor.source, page: "Artist Map", help: "Back to \(predecessor.detail)") { navigation.returnToPredecessor() }
                         }
                         PageSettingsHeader("Artist Map") { controls }
                     }
@@ -1130,31 +1130,6 @@ struct ArtistMapView: View {
             }
             .tint(.accentColor)
             .help("Nothing is playing now. The map stays on the last artist and moves to the next one that plays. Click to stop following.")
-        }
-    }
-
-    /// "‹ Library › Artist Map": the way back to the tab or page the map was asked for from, as the Query page shows its way back.
-    private func returnBreadcrumb(_ title: String, help: String, action: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
-            Button(action: action) {
-                Image(systemName: "chevron.left")
-                    .font(AppTypography.navigationIcon)
-                    .frame(width: 34, height: 34)
-                    .background(.regularMaterial, in: Circle())
-                    .overlay(Circle().stroke(.separator.opacity(0.5), lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-            .help(help)
-            Button(title, action: action)
-                .buttonStyle(.plain)
-                .font(AppTypography.metadata)
-                .foregroundStyle(.secondary)
-            Image(systemName: "chevron.right")
-                .font(AppTypography.denseBadge)
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
-            Text("Artist Map").font(AppTypography.compactTitle)
-            Spacer()
         }
     }
 

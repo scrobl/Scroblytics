@@ -202,6 +202,7 @@ struct ScroblyticsApp: App {
         LayoutSnapshots.runHeadlessIfRequested(container: modelContainer)
         LovedAuditChecks.runHeadlessIfRequested(container: modelContainer)
         QueryCapChecks.runHeadlessIfRequested()
+        SideBySideChecks.runHeadlessIfRequested(container: modelContainer)
         CombinedAlbumsChecks.runHeadlessIfRequested(container: modelContainer)
         CombinedAlbumsChecks.runRealIfRequested(container: modelContainer)
         PlayPatternChecks.runHeadlessIfRequested(container: modelContainer)

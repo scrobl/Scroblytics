@@ -307,6 +307,7 @@ private struct EntityContextMenuItems: View {
     @Environment(PopularityStore.self) private var popularityStore
     /// Absent outside the main window, where there is no map to show.
     @Environment(ArtistMapRouter.self) private var artistMapRouter: ArtistMapRouter?
+    @Environment(SideBySideRouter.self) private var sideBySideRouter: SideBySideRouter?
     @Binding var hasCustomImage: Bool
     @Binding var errorMessage: String?
     @Binding var resyncMessage: String?
@@ -383,6 +384,12 @@ private struct EntityContextMenuItems: View {
         if target.kind == .artist, let artistMapRouter, !TextNormalization.isCompilationArtist(target.artist) {
             Button("Show in Artist Map") { artistMapRouter.show(artist: target.artist) }
                 .help("Draws the Artist Map from this artist: the artists in your library that Last.fm says are most similar")
+            Divider()
+        }
+
+        if let sideBySideRouter, let item = SideBySide.Item(target) {
+            Button("Compare with…") { sideBySideRouter.show(item) }
+                .help("Starts a comparison in \(SideBySide.toolName) from this \(item.kind.rawValue), and asks what to compare it with")
             Divider()
         }
 

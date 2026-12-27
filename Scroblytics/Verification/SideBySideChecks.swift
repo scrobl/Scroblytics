@@ -31,7 +31,7 @@ enum SideBySideChecks {
             let history = sorted(run("Artist A", 120, from: day(2024, 1, 10), every: 24) + run("Artist B", 150, from: day(2024, 3, 1), every: 12)
                 + [day(2024, 6, 2), day(2024, 6, 3), day(2024, 7, 4)].map { play("Artist C", "Album Two", "Song Two", $0) })
             guard let made = S.compare([item("artist a"), item("Artist B", 1), item("Artist C", 2), item("Nobody", 3)], history: history, now: now), made.series.count == 3 else {
-                check("the comparison is made", false); HeadlessTask.finish(failures); return
+                check("the comparison is made", false); HeadlessTask.finish(failures)
             }
             let (a, b, c) = (made.series[0], made.series[1], made.series[2])
             check("each line has the item's plays, whatever the capitals; one never played is named apart", [a, b, c].map(\.times.count) == [120, 150, 3] && made.missing.map(\.name) == ["Nobody"])
@@ -92,6 +92,34 @@ enum SideBySideChecks {
             check("the slower of the two gains sets the date", near.count == 1 && near[0].chaser.name == "Artist B" && near[0].behind == 12 && abs(near[0].gain - 4) < 0.001 && abs(near[0].date.timeIntervalSince(day(2024, 3, 20)) / 86400 - 3.25 * 30.44) < 0.01, "\(near)")
             check("a burst after a quieter year isn't catching up", S.catchUps(race([Int](repeating: 20, count: 14) + [0], [Int](repeating: 15, count: 11) + [30, 30, 30, 0])).isEmpty)
             check("a gain of two plays in three months isn't either", S.catchUps(race([5] + [Int](repeating: 1, count: 13) + [0], [0] + [Int](repeating: 1, count: 1) + [Int](repeating: 2, count: 9) + [2, 2, 1, 0])).isEmpty)
+
+            // Swaps. Each number is a month's plays; the last month is under way.
+            let rising = [10, 10, 10, 10, 10, 10, 20, 30, 40, 40, 40, 40, 40, 0], falling = [40, 40, 40, 40, 40, 40, 30, 20, 10, 10, 10, 10, 10, 0]
+            let crossing = race(rising, falling), crossed = S.mostSwaps(crossing)
+            let one = crossed?.swaps.first
+            check("one rising while the other falls is a swap, named the right way round", crossed?.swaps.count == 1 && one?.riser.name == "Artist A" && one?.faller.name == "Artist B", "\(String(describing: crossed))")
+            check("…over the months the averages moved, with the averages at each end", one?.from == 5 && one?.through == 10 && one?.rose == 10...40 && one?.fell == 10...40, "\(String(describing: one))")
+            let there = [10, 10, 10, 20, 30, 40, 40, 40, 40, 30, 20, 10, 10, 10]
+            check("…and back again is a second swap", S.mostSwaps(race(there + [0], there.map { 50 - $0 } + [0]))?.swaps.map(\.riser.name) == ["Artist A", "Artist B"])
+            check("rising together, or one steady, is not a swap", S.mostSwaps(race(rising, rising)) == nil && S.mostSwaps(race(rising, [Int](repeating: 20, count: 14))) == nil)
+            check("wobbles are not swaps", S.mostSwaps(race([20, 22, 20, 22, 20, 22, 20, 22, 20, 22, 20, 22, 0], [22, 20, 22, 20, 22, 20, 22, 20, 22, 20, 22, 20, 0])) == nil)
+            let evenly = [Int](repeating: 20, count: 14)
+            check("the month under way never makes a swap", S.mostSwaps(race(evenly + [90], evenly + [0])) == nil && S.mostSwaps(race([Int](evenly.dropLast()) + [90, 0], [Int](evenly.dropLast()) + [0, 0])) != nil)
+            let trio = S.compare([item("Artist A"), item("Artist B", 1), item("Artist C", 2)], history: sorted(monthly("Artist A", rising) + monthly("Artist B", falling) + monthly("Artist C", [Int](repeating: 20, count: 14))), now: day(2024, 2, 20))!
+            check("with more than two, it is the pair that swapped most, or none for one that never did", S.mostSwaps(trio)?.ids == [trio.series[0].id, trio.series[1].id] && S.mostSwaps(trio, focus: trio.series[2].id) == nil && S.mostSwaps(trio, focus: trio.series[1].id) != nil)
+            let tinted = S.monthsPlot(trio, alignment: .date, smoothing: .three, swaps: S.mostSwaps(trio))
+            check("a swap is tinted in the riser's colour, inside the chart", tinted.bands == [.init(from: 5, through: 10, slot: 0)] && tinted.domain.contains(5) && tinted.domain.contains(10), "\(tinted.bands)")
+            check("…only by date, and only in the rows of the two", S.monthsPlot(trio, alignment: .firstPlay, smoothing: .three, swaps: S.mostSwaps(trio)).bands.isEmpty
+                && S.monthsPlot(trio, alignment: .date, smoothing: .three, only: trio.series[2].id, bars: true, swaps: S.mostSwaps(trio)).bands.isEmpty && S.monthsPlot(trio, alignment: .date, smoothing: .three, only: trio.series[1].id, bars: true, swaps: S.mostSwaps(trio)).bands.count == 1)
+            check("…and cut short where a longer average starts later", S.monthsPlot(trio, alignment: .date, smoothing: .six, swaps: S.mostSwaps(trio)).bands.allSatisfy { $0.from >= 5 && $0.through <= 12 && $0.from < $0.through })
+            check("pointing at a swap says who was rising", S.monthsReading(trio, alignment: .date, smoothing: .three, swaps: S.mostSwaps(trio), x: 7)?.notes == ["Artist A rising, Artist B falling"] && S.monthsReading(trio, alignment: .date, smoothing: .three, swaps: S.mostSwaps(trio), x: 12)?.notes == [])
+            check("the biggest swap is put in words", crossed?.text(months: crossing.monthStarts) == "Artist A and Artist B swapped once. From Jun 2023 to Nov 2023, Artist A rose from 10 to 40 a month while Artist B fell from 40 to 10.", crossed?.text(months: crossing.monthStarts) ?? "")
+            var switched = SideBySideView.Options()
+            switched.highlightsSwaps = true
+            let byDate = switched.alignment
+            let kept = try? JSONDecoder().decode(SideBySideView.Options.self, from: JSONEncoder().encode(switched))
+            switched.alignment = .firstPlay
+            check("highlighting swaps goes by date, is remembered, and ends with Since first play", byDate == .date && kept?.highlightsSwaps == true && kept?.alignment == .date && !switched.highlightsSwaps && !SideBySideView.Options().highlightsSwaps)
 
             // Charts.
             let totals = S.totalsPlot(made, alignment: .date), aged = S.totalsPlot(made, alignment: .firstPlay)
@@ -226,6 +254,19 @@ enum SideBySideChecks {
                 print("CLOSEST\t\(kind.rawValue)\t\(seed.name)\t\(items.map { "\($0.name) (\($0.artist))" }.joined(separator: "; "))")
                 print("RANDOM\t\(kind.rawValue)\t\(await SideBySide.randomItems(kind, count: SideBySide.starters, container: container).map { "\($0.name) (\($0.artist))" }.joined(separator: "; "))")
             }
+            // Every pair of the 25 most played, for the swaps.
+            for kind in SideBySide.Kind.allCases {
+                let played = await GlobalSearchIndex.shared.current(container: container).values(kind.searchKind).sorted { $0.playCount > $1.playCount }.lazy.compactMap { SideBySide.Item($0) }.prefix(25)
+                guard let made = SideBySide.compare(Array(played), history: try await ScrobbleHistoryCache.shared.canonicalSnapshots(container: container), now: Date()) else { continue }
+                for (index, a) in made.series.enumerated() {
+                    for b in made.series.dropFirst(index + 1) {
+                        let two = SideBySide.Comparison(historyStart: made.historyStart, now: made.now, monthStarts: made.monthStarts, firstWholeMonth: made.firstWholeMonth, series: [a, b], missing: [])
+                        let pair = SideBySide.mostSwaps(two)
+                        let list = (pair?.swaps ?? []).map { "\($0.from)-\($0.through)-\($0.riser.id == a.id ? 1 : -1)" }.joined(separator: ",")
+                        print("SWAPS\t\(kind.rawValue)\t\(a.item.name)\t\(b.item.name)\t\(list)\t\(pair?.text(months: made.monthStarts) ?? "")")
+                    }
+                }
+            }
             for kind in SideBySide.Kind.allCases {
                 let items = await SideBySide.topItems(kind, count: 5, container: container)
                 for round in 1...2 {
@@ -275,6 +316,7 @@ enum SideBySideChecks {
             let cases: [(String, Options, Int, Bool)] = [
                 ("defaults", Options(), 5, false), ("total", Options(showing: .total, alignment: .date), 4, false),
                 ("months", Options(alignment: .date, smoothing: .six), 4, false),
+                ("swaps-two", Options(alignment: .date, highlightsSwaps: true), 2, false), ("swaps-focus", Options(alignment: .date, highlightsSwaps: true), 5, true), ("swaps-rows", Options(alignment: .date, smoothing: .none, separateRows: true, highlightsSwaps: true), 3, false),
                 ("rows", Options(showing: .months, smoothing: .none, separateRows: true), 4, false), ("albums", Options(kind: .album), 2, false), ("one", Options(kind: .track), 1, false),
             ]
             for (name, options, count, focused) in cases {

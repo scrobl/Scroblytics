@@ -19,12 +19,14 @@ struct SideBySideView: View {
         var albums: [SideBySide.Item] = []
         var tracks: [SideBySide.Item] = []
         var showing = Showing.months
-        var alignment = SideBySide.Alignment.firstPlay
+        var alignment = SideBySide.Alignment.firstPlay { didSet { if alignment != .date { highlightsSwaps = false } } }
         var smoothing = SideBySide.Smoothing.three
         var separateRows = false
+        /// Swaps are stretches of the calendar: showing them lines the chart up by date, and leaving that hides them.
+        var highlightsSwaps = false { didSet { if highlightsSwaps { alignment = .date } } }
 
         enum CodingKeys: String, CodingKey {
-            case kind, artists, albums, tracks, showing = "view", alignment = "lineUp", smoothing = "average", separateRows = "rows"
+            case kind, artists, albums, tracks, showing = "view", alignment = "lineUp", smoothing = "average", separateRows = "rows", highlightsSwaps = "swaps"
         }
 
         var items: [SideBySide.Item] {
@@ -247,6 +249,7 @@ extension SideBySideView.Options {
         alignment = try saved.decodeIfPresent(SideBySide.Alignment.self, forKey: .alignment) ?? alignment
         smoothing = try saved.decodeIfPresent(SideBySide.Smoothing.self, forKey: .smoothing) ?? smoothing
         separateRows = try saved.decodeIfPresent(Bool.self, forKey: .separateRows) ?? separateRows
+        highlightsSwaps = try saved.decodeIfPresent(Bool.self, forKey: .highlightsSwaps) ?? highlightsSwaps
     }
 }
 
@@ -296,6 +299,9 @@ struct SideBySideControls: View {
                 Picker("Smoothing", selection: $options.smoothing) { ForEach(SideBySide.Smoothing.allCases) { Text($0.label).tag($0) } }
                     .fixedSize()
                     .help("An average of the last few whole months makes the rises and falls easier to follow. Exact months shows every month as it was.")
+                Toggle("Highlight swaps", isOn: $options.highlightsSwaps)
+                    .toggleStyle(.checkbox).fixedSize()
+                    .help("Tints the stretches where one rose while another fell, in the color of the one that rose. Lines the chart up by date.")
             }
         }
     }
@@ -344,7 +350,7 @@ struct SideBySideItemsBar: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(isFocused ? "Show every line in its colour again" : "Bring this line forward")
+            .help(isFocused ? "Show every line in its color again" : "Bring this line forward")
             .accessibilityAddTraits(isFocused ? .isSelected : [])
             Button { onRemove(item) } label: { Image(systemName: "xmark").font(AppTypography.denseBadge).frame(width: 18, height: 18).contentShape(Rectangle()) }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
@@ -408,15 +414,18 @@ struct SideBySideResults: View {
         }
     }
 
+    private var showsSwaps: Bool { options.showing == .months && options.alignment == .date && options.highlightsSwaps && comparison.series.count > 1 }
+
     @ViewBuilder
     private var chart: some View {
+        let swaps = showsSwaps ? SideBySide.mostSwaps(comparison, focus: focus) : nil
         if options.showing == .total {
             SideBySideChart(plot: SideBySide.totalsPlot(comparison, alignment: options.alignment), focus: focus, describe: describe) { x, tolerance in
                 SideBySide.totalsReading(comparison, alignment: options.alignment, x: x, tolerance: tolerance)
             }
             .frame(height: 340)
         } else {
-            let plot = SideBySide.monthsPlot(comparison, alignment: options.alignment, smoothing: options.smoothing)
+            let plot = SideBySide.monthsPlot(comparison, alignment: options.alignment, smoothing: options.smoothing, swaps: swaps)
             if (plot.lines.map(\.points.count).max() ?? 0) < 2 {
                 ContentUnavailableView {
                     Label("Not enough months yet", systemImage: SideBySide.symbol)
@@ -429,25 +438,36 @@ struct SideBySideResults: View {
             } else if options.separateRows {
                 ForEach(comparison.series) { series in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(series.item.name).font(AppTypography.compactTitle).foregroundStyle(focus == nil || focus == series.id ? .primary : .secondary).lineLimit(1)
+                        Text(series.item.name).font(AppTypography.compactTitle).foregroundStyle(swaps?.ids.contains(series.id) ?? (focus == nil || focus == series.id) ? .primary : .secondary).lineLimit(1)
                         SideBySideChart(
-                            plot: SideBySide.monthsPlot(comparison, alignment: options.alignment, smoothing: options.smoothing, only: series.id, bars: true), focus: focus, namesLines: false,
+                            plot: SideBySide.monthsPlot(comparison, alignment: options.alignment, smoothing: options.smoothing, only: series.id, bars: true, swaps: swaps), focus: focus, paired: swaps?.ids, namesLines: false,
                             describe: describe
-                        ) { x, _ in SideBySide.monthsReading(comparison, alignment: options.alignment, smoothing: options.smoothing, only: series.id, x: x) }
+                        ) { x, _ in SideBySide.monthsReading(comparison, alignment: options.alignment, smoothing: options.smoothing, only: series.id, swaps: swaps, x: x) }
                         .frame(height: 92)
                     }
                 }
             } else {
-                SideBySideChart(plot: plot, focus: focus, describe: describe) { x, _ in
-                    SideBySide.monthsReading(comparison, alignment: options.alignment, smoothing: options.smoothing, x: x)
+                SideBySideChart(plot: plot, focus: focus, paired: swaps?.ids, describe: describe) { x, _ in
+                    SideBySide.monthsReading(comparison, alignment: options.alignment, smoothing: options.smoothing, swaps: swaps, x: x)
                 }
                 .frame(height: 340)
+            }
+            if showsSwaps {
+                Text(swaps?.text(months: comparison.monthStarts) ?? noSwaps).font(AppTypography.metadata).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
+    private var noSwaps: String {
+        let only = focus.flatMap { id in comparison.series.first { $0.id == id } }
+        return only.map { "\($0.item.name) never clearly rose while another of these fell, or the other way round." } ?? "None of these clearly rose while another fell."
+    }
+
     private var notes: [String] {
         var notes: [String] = []
+        if showsSwaps {
+            notes.append("A tint marks a swap, in the color of the one that rose, judged by 3-month averages." + (comparison.series.count > 2 && focus == nil ? " It shows the pair that swapped most; click a name above to see that one’s swaps." : ""))
+        }
         if options.showing == .total, comparison.series.contains(where: { !$0.milestones.isEmpty }) { notes.append("Dots mark milestones, such as the 100th and 1,000th play.") }
         if options.showing == .months, options.smoothing != .none {
             notes.append("Each point is the average of the last \(options.smoothing.rawValue) whole months, which flattens short bursts.")
@@ -467,6 +487,15 @@ struct SideBySideResults: View {
 
 extension SideBySide.LeadChange {
     var text: String { "\(leader.name) passed \(passed.name) on \(SideBySide.dayText(date)), and has stayed ahead or level since." }
+}
+
+extension SideBySide.SwapPair {
+    func text(months: [Date]) -> String {
+        guard let biggest else { return "" }
+        let when = "\(SideBySide.monthText(months[biggest.from])) to \(SideBySide.monthText(months[biggest.through]))"
+        let change = "\(biggest.riser.name) rose from \(SideBySide.rateText(biggest.rose.lowerBound)) to \(SideBySide.rateText(biggest.rose.upperBound)) a month while \(biggest.faller.name) fell from \(SideBySide.rateText(biggest.fell.upperBound)) to \(SideBySide.rateText(biggest.fell.lowerBound))."
+        return "\(a.name) and \(b.name) swapped \(swaps.count == 1 ? "once. From" : "\(swaps.count) times. The biggest: from") \(when), \(change)"
+    }
 }
 
 extension SideBySide.CatchUp {

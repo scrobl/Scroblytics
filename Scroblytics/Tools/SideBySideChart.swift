@@ -18,6 +18,13 @@ struct SideBySideChart: View {
         var marks: [Point] = []
     }
 
+    /// A tinted stretch behind the lines, in one item's colour.
+    struct Band: Hashable, Sendable {
+        let from: Double
+        let through: Double
+        let slot: Int
+    }
+
     struct Tick: Hashable, Sendable {
         let x: Double
         let label: String
@@ -30,6 +37,7 @@ struct SideBySideChart: View {
         var bars = false
         /// The top of the scale; nil for the highest value drawn. Separate rows share one.
         var top: Double?
+        var bands: [Band] = []
 
         var highest: Double { lines.flatMap(\.points).map(\.y).max() ?? 0 }
     }
@@ -52,6 +60,8 @@ struct SideBySideChart: View {
     let plot: Plot
     /// The line brought forward; the others turn grey.
     var focus: String?
+    /// The lines the bands are about: only they keep their colour. nil when there are no bands.
+    var paired: Set<String>?
     /// Whether each line's name is written at its end, where there is room for it.
     var namesLines = true
     let describe: (String) -> String
@@ -63,9 +73,17 @@ struct SideBySideChart: View {
 
     private static let nameWidth: CGFloat = 128
     private var showsNames: Bool { namesLines && width >= 620 }
+    private var scaleTop: Double { max(1, (plot.top ?? plot.highest) * 1.05) }
 
     var body: some View {
         Chart {
+            ForEach(plot.bands, id: \.self) { band in
+                let color = SideBySideColors.color(band.slot, scheme: colorScheme)
+                RectangleMark(xStart: .value("When", band.from + 0.08), xEnd: .value("When", band.through - 0.08), yStart: .value("Plays", 0), yEnd: .value("Plays", scaleTop))
+                    .foregroundStyle(color.opacity(colorScheme == .dark ? 0.26 : 0.18))
+                RectangleMark(xStart: .value("When", band.from + 0.08), xEnd: .value("When", band.through - 0.08), yStart: .value("Plays", scaleTop * (plot.bars ? 0.95 : 0.985)), yEnd: .value("Plays", scaleTop))
+                    .foregroundStyle(color)
+            }
             ForEach(ordered) { line in
                 let color = color(line)
                 ForEach(line.points, id: \.x) { point in
@@ -84,7 +102,7 @@ struct SideBySideChart: View {
         }
         .chartLegend(.hidden)
         .chartXScale(domain: plot.domain)
-        .chartYScale(domain: 0...max(1, (plot.top ?? plot.highest) * 1.05))
+        .chartYScale(domain: 0...scaleTop)
         .chartXAxis {
             AxisMarks(values: plot.ticks.map(\.x)) { value in
                 AxisTick().foregroundStyle(.quaternary)
@@ -116,11 +134,13 @@ struct SideBySideChart: View {
 
     private func isAtStart(_ tick: Tick?) -> Bool { tick.map { $0.x <= plot.domain.lowerBound } ?? false }
 
-    /// The line brought forward is drawn last, over the others.
-    private var ordered: [Line] { plot.lines.filter { $0.id != focus } + plot.lines.filter { $0.id == focus } }
+    private func isForward(_ line: Line) -> Bool { paired?.contains(line.id) ?? (focus == nil || focus == line.id) }
+
+    /// Lines in the background first, and the one brought forward last, over the others.
+    private var ordered: [Line] { plot.lines.filter { !isForward($0) } + plot.lines.filter { isForward($0) && $0.id != focus } + plot.lines.filter { isForward($0) && $0.id == focus } }
 
     private func color(_ line: Line) -> Color {
-        focus == nil || focus == line.id ? SideBySideColors.color(line.slot, scheme: colorScheme) : Color.secondary.opacity(0.35)
+        isForward(line) ? SideBySideColors.color(line.slot, scheme: colorScheme) : Color.secondary.opacity(0.35)
     }
 
     private func names(_ proxy: ChartProxy, _ frame: CGRect) -> some View {
@@ -132,7 +152,7 @@ struct SideBySideChart: View {
         return ForEach(Array(ends.enumerated()), id: \.element.line.id) { index, end in
             HStack(spacing: 5) {
                 RoundedRectangle(cornerRadius: 2).fill(color(end.line)).frame(width: 8, height: 8)
-                Text(end.line.name).font(AppTypography.compactMetadata).foregroundStyle(focus == nil || focus == end.line.id ? .primary : .secondary).lineLimit(1).truncationMode(.tail)
+                Text(end.line.name).font(AppTypography.compactMetadata).foregroundStyle(isForward(end.line) ? .primary : .secondary).lineLimit(1).truncationMode(.tail)
             }
             .frame(width: Self.nameWidth - 10, height: 16, alignment: .leading)
             .offset(x: end.x + 9, y: heights[index] - 8)
@@ -251,7 +271,8 @@ extension SideBySide {
 
     /// Plays each month. `only` draws one item, for a row of its own, on the scale and stretch of time all of them share.
     static func monthsPlot(
-        _ comparison: Comparison, alignment: Alignment, smoothing: Smoothing, only: String? = nil, bars: Bool = false, calendar: Calendar = AppCalendars.listening
+        _ comparison: Comparison, alignment: Alignment, smoothing: Smoothing, only: String? = nil, bars: Bool = false, swaps: SwapPair? = nil,
+        calendar: Calendar = AppCalendars.listening
     ) -> SideBySideChart.Plot {
         let all = comparison.series.map { series in
             SideBySideChart.Line(id: series.id, name: series.item.name, slot: series.item.slot, points: monthly(series, in: comparison, smoothing: smoothing).map {
@@ -264,7 +285,13 @@ extension SideBySide {
         let ticks: [SideBySideChart.Tick] = alignment == .date
             ? monthTicks(comparison.monthStarts, from: Int(low), through: Int(high), calendar: calendar)
             : ageTicks(days: high * 30.44).map { .init(x: ($0.x / 30.44).rounded(), label: $0.label) }.filter { $0.x >= low && $0.x <= high }
-        return .init(lines: only.map { id in all.filter { $0.id == id } } ?? all, domain: (low - edge)...(high + edge), ticks: ticks, bars: bars, top: all.flatMap(\.points).map(\.y).max())
+        // Swaps are stretches of the calendar, so they fit only a chart by date, and only the rows of the two they are about.
+        let isShown = alignment == .date && (only.map { swaps?.ids.contains($0) == true } ?? true)
+        let bands = (isShown ? swaps?.swaps ?? [] : []).compactMap { swap -> SideBySideChart.Band? in
+            let from = max(low, Double(swap.from)), through = min(high, Double(swap.through))
+            return from < through ? .init(from: from, through: through, slot: swap.riser.slot) : nil
+        }
+        return .init(lines: only.map { id in all.filter { $0.id == id } } ?? all, domain: (low - edge)...(high + edge), ticks: ticks, bars: bars, top: all.flatMap(\.points).map(\.y).max(), bands: bands)
     }
 
     /// Each January 1, or months when there are fewer than three to show.
@@ -317,7 +344,7 @@ extension SideBySide {
         return .init(x: x, title: title, rows: rows.sorted { $0.plays > $1.plays }.map(\.row), notes: notes)
     }
 
-    static func monthsReading(_ comparison: Comparison, alignment: Alignment, smoothing: Smoothing, only: String? = nil, x: Double) -> SideBySideChart.Reading? {
+    static func monthsReading(_ comparison: Comparison, alignment: Alignment, smoothing: Smoothing, only: String? = nil, swaps: SwapPair? = nil, x: Double) -> SideBySideChart.Reading? {
         let column = Int(x.rounded())
         var rows: [(plays: Double, row: SideBySideChart.Reading.Row)] = []
         for series in comparison.series where only == nil || only == series.id {
@@ -335,7 +362,8 @@ extension SideBySide {
             title = smoothing == .none ? monthText(comparison.monthStarts[column]) + running
                 : "\(monthText(comparison.monthStarts[column - smoothing.rawValue + 1])) to \(monthText(comparison.monthStarts[column]))"
         }
-        return .init(x: Double(column), title: title, rows: rows.sorted { $0.plays > $1.plays }.map(\.row))
+        let swap = alignment == .date ? swaps?.swaps.first { Double($0.from) <= x && x <= Double($0.through) } : nil
+        return .init(x: Double(column), title: title, rows: rows.sorted { $0.plays > $1.plays }.map(\.row), notes: swap.map { ["\($0.riser.name) rising, \($0.faller.name) falling"] } ?? [])
     }
 
     private static func style() -> Date.FormatStyle {

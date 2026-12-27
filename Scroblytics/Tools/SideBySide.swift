@@ -303,6 +303,108 @@ enum SideBySide {
         return found.sorted { $0.date < $1.date }
     }
 
+    // MARK: - Swaps
+
+    /// A stretch of months in which one item was clearly rising while another was clearly falling.
+    struct Swap: Sendable, Equatable {
+        /// Indices in `Comparison.monthStarts`: the change runs from the first to the last.
+        let from: Int
+        let through: Int
+        let riser: Item
+        let faller: Item
+        /// Plays a month at each end, averaged over that month and the two before it.
+        let rose: ClosedRange<Double>
+        let fell: ClosedRange<Double>
+
+        var size: Double { rose.upperBound - rose.lowerBound + fell.upperBound - fell.lowerBound }
+    }
+
+    struct SwapPair: Sendable, Equatable {
+        let a: Item
+        let b: Item
+        /// Oldest first.
+        let swaps: [Swap]
+
+        var biggest: Swap? { swaps.max { $0.size < $1.size } }
+        var ids: Set<String> { [a.id, b.id] }
+    }
+
+    /// The pair that swapped most often (then most strongly), of those with `focus` in them when one is given. nil when none ever did.
+    static func mostSwaps(_ comparison: Comparison, focus: String? = nil) -> SwapPair? {
+        let trends = comparison.series.map { (series: $0, trend: trend($0, in: comparison)) }
+        var best: SwapPair?, bestSize = 0.0
+        for (index, a) in trends.enumerated() {
+            for b in trends.dropFirst(index + 1) where focus == nil || focus == a.series.id || focus == b.series.id {
+                let found = swaps(a.series.item, a.trend, b.series.item, b.trend), size = found.reduce(0) { $0 + $1.size }
+                guard !found.isEmpty, (found.count, size) > (best?.swaps.count ?? 0, bestSize) else { continue }
+                best = SwapPair(a: a.series.item, b: b.series.item, swaps: found)
+                bestSize = size
+            }
+        }
+        return best
+    }
+
+    private struct Trend {
+        /// For each month, the average of it and the two before it; nil where those aren't all whole months.
+        let averages: [Double?]
+        /// Which way the average was going from the month before to this one: 1, -1, or 0 when steady.
+        let direction: [Int]
+        /// The least change that counts, in plays a month: a track is played far less than an artist.
+        let least: Double
+    }
+
+    private static func trend(_ series: Series, in comparison: Comparison) -> Trend {
+        let count = series.months.count, span = paceMonths
+        let averages = (0..<count).map { month -> Double? in
+            guard month - span + 1 >= comparison.firstWholeMonth, month < count - 1 else { return nil }
+            return Double(series.months[(month - span + 1)...month].reduce(0, +)) / Double(span)
+        }
+        let peak = averages.compactMap(\.self).max() ?? 0, least: Double = series.item.kind == .artist ? 4 : series.item.kind == .album ? 2 : 1
+        // Against the three months before, which share no plays with these. Small wobbles are left out.
+        let turns = averages.indices.map { month -> Int in
+            guard month >= span, let now = averages[month], let before = averages[month - span] else { return 0 }
+            let change = now - before
+            return abs(change) >= max(least, 0.15 * peak) && abs(change) >= 0.25 * max(now, before) ? (change > 0 ? 1 : -1) : 0
+        }
+        var direction = [Int](repeating: 0, count: count), painted = 0, month = 0
+        while month < count {
+            guard turns[month] != 0 else { month += 1; continue }
+            var last = month
+            while last + 1 < count, turns[last + 1] == turns[month] { last += 1 }
+            // A change over three months began three months earlier, but never before the turn that came first.
+            for step in max(month - span + 1, painted + 1)...last { direction[step] = turns[month] }
+            painted = last
+            month = last + 1
+        }
+        return Trend(averages: averages, direction: direction, least: least)
+    }
+
+    private static func swaps(_ a: Item, _ first: Trend, _ b: Item, _ second: Trend) -> [Swap] {
+        var found: [Swap] = [], month = 1
+        let count = first.direction.count
+        while month < count {
+            guard first.direction[month] * second.direction[month] == -1 else { month += 1; continue }
+            var last = month
+            while last + 1 < count, first.direction[last + 1] == first.direction[month], second.direction[last + 1] == second.direction[month] { last += 1 }
+            let aRises = first.direction[month] > 0, (up, down) = aRises ? (first, second) : (second, first)
+            // The two stretches rarely match exactly. Of what they share, take the part with the most change, the shortest if several have it,
+            // which leaves off months at either end when nothing moved. It must be a real change for both.
+            var most: Swap?
+            for start in (month - 1)..<last {
+                for end in (start + 1)...last {
+                    guard let low = up.averages[start], let high = up.averages[end], let top = down.averages[start], let bottom = down.averages[end],
+                          high - low >= up.least, top - bottom >= down.least else { continue }
+                    let swap = Swap(from: start, through: end, riser: aRises ? a : b, faller: aRises ? b : a, rose: low...high, fell: bottom...top)
+                    let gain = swap.size - (most?.size ?? 0)
+                    if gain > 1e-9 || (gain > -1e-9 && end - start < most.map { $0.through - $0.from } ?? .max) { most = swap }
+                }
+            }
+            if let most { found.append(most) }
+            month = last + 1
+        }
+        return found
+    }
+
     /// Items already played in the first 30 days of the history, whose real first play may be older than it.
     static func knownFromTheStart(_ comparison: Comparison) -> [Item] {
         comparison.series.filter { $0.first < comparison.historyStart.addingTimeInterval(30 * 86400) }.map(\.item)

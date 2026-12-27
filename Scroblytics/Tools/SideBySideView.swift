@@ -19,14 +19,16 @@ struct SideBySideView: View {
         var albums: [SideBySide.Item] = []
         var tracks: [SideBySide.Item] = []
         var showing = Showing.months
-        var alignment = SideBySide.Alignment.firstPlay { didSet { if alignment != .date { highlightsSwaps = false } } }
+        var alignment = SideBySide.Alignment.firstPlay { didSet { if alignment != .date { highlightsSwaps = false; showsLibrary = false } } }
         var smoothing = SideBySide.Smoothing.three
         var separateRows = false
         /// Swaps are stretches of the calendar: showing them lines the chart up by date, and leaving that hides them.
         var highlightsSwaps = false { didSet { if highlightsSwaps { alignment = .date } } }
+        /// Every play in the history as one more line. What else was played at the time needs the calendar, as swaps do.
+        var showsLibrary = false { didSet { if showsLibrary { alignment = .date } } }
 
         enum CodingKeys: String, CodingKey {
-            case kind, artists, albums, tracks, showing = "view", alignment = "lineUp", smoothing = "average", separateRows = "rows", highlightsSwaps = "swaps"
+            case kind, artists, albums, tracks, showing = "view", alignment = "lineUp", smoothing = "average", separateRows = "rows", highlightsSwaps = "swaps", showsLibrary = "library"
         }
 
         var items: [SideBySide.Item] {
@@ -242,6 +244,9 @@ extension SideBySideView.Options {
     /// Whether the chart marks swaps: they need the calendar, months, and two to compare.
     func showsSwaps(_ comparison: SideBySide.Comparison) -> Bool { showing == .months && alignment == .date && highlightsSwaps && comparison.series.count > 1 }
 
+    /// The full library, when it is on the chart.
+    func library(in comparison: SideBySide.Comparison) -> SideBySide.Series? { alignment == .date && showsLibrary ? comparison.library : nil }
+
     /// A choice that wasn't saved has its default, so one added later never loses the others.
     init(from decoder: Decoder) throws {
         let saved = try decoder.container(keyedBy: CodingKeys.self)
@@ -255,6 +260,7 @@ extension SideBySideView.Options {
         smoothing = try saved.decodeIfPresent(SideBySide.Smoothing.self, forKey: .smoothing) ?? smoothing
         separateRows = try saved.decodeIfPresent(Bool.self, forKey: .separateRows) ?? separateRows
         highlightsSwaps = try saved.decodeIfPresent(Bool.self, forKey: .highlightsSwaps) ?? highlightsSwaps
+        showsLibrary = try saved.decodeIfPresent(Bool.self, forKey: .showsLibrary) ?? showsLibrary
     }
 }
 
@@ -308,6 +314,9 @@ struct SideBySideControls: View {
                     .toggleStyle(.checkbox).fixedSize()
                     .help("Tints the stretches where one rose while another fell, in the color of the one that rose. Lines the chart up by date.")
             }
+            Toggle(SideBySide.libraryName, isOn: $options.showsLibrary)
+                .toggleStyle(.checkbox).fixedSize()
+                .help("Adds everything you played as a dashed grey line, made smaller to fit. Lines the chart up by date.")
         }
     }
 }
@@ -400,7 +409,7 @@ struct SideBySideResults: View {
                     ForEach(SideBySide.notes(comparison, options: options, focus: focus), id: \.self) { Text($0).font(AppTypography.compactMetadata).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 }
                 .modifier(SideBySideCard())
-                SideBySideTable(comparison: comparison, onOpen: onOpen).modifier(SideBySideCard())
+                SideBySideTable(comparison: comparison, library: options.library(in: comparison), onOpen: onOpen).modifier(SideBySideCard())
                 let changes = SideBySide.leadChanges(comparison.series)
                 if !changes.isEmpty {
                     VStack(alignment: .leading, spacing: 6) {
@@ -424,17 +433,18 @@ struct SideBySideResults: View {
     }
 
     private var showsSwaps: Bool { options.showsSwaps(comparison) }
+    private var showsLibrary: Bool { options.library(in: comparison) != nil }
 
     @ViewBuilder
     private var chart: some View {
         let swaps = showsSwaps ? SideBySide.mostSwaps(comparison, focus: focus) : nil
         if options.showing == .total {
-            SideBySideChart(plot: SideBySide.totalsPlot(comparison, alignment: options.alignment), focus: focus, describe: describe) { x, tolerance in
-                SideBySide.totalsReading(comparison, alignment: options.alignment, x: x, tolerance: tolerance)
+            SideBySideChart(plot: SideBySide.totalsPlot(comparison, alignment: options.alignment, library: showsLibrary), focus: focus, describe: describe) { x, tolerance in
+                SideBySide.totalsReading(comparison, alignment: options.alignment, library: showsLibrary, x: x, tolerance: tolerance)
             }
             .frame(height: 340)
         } else {
-            let plot = SideBySide.monthsPlot(comparison, alignment: options.alignment, smoothing: options.smoothing, swaps: swaps)
+            let plot = SideBySide.monthsPlot(comparison, alignment: options.alignment, smoothing: options.smoothing, swaps: swaps, library: showsLibrary)
             if (plot.lines.map(\.points.count).max() ?? 0) < 2 {
                 ContentUnavailableView {
                     Label("Not enough months yet", systemImage: SideBySide.symbol)
@@ -449,15 +459,15 @@ struct SideBySideResults: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(series.item.name).font(AppTypography.compactTitle).foregroundStyle(swaps?.ids.contains(series.id) ?? (focus == nil || focus == series.id) ? .primary : .secondary).lineLimit(1)
                         SideBySideChart(
-                            plot: SideBySide.monthsPlot(comparison, alignment: options.alignment, smoothing: options.smoothing, only: series.id, bars: true, swaps: swaps), focus: focus, paired: swaps?.ids, namesLines: false,
+                            plot: SideBySide.monthsPlot(comparison, alignment: options.alignment, smoothing: options.smoothing, only: series.id, bars: true, swaps: swaps, library: showsLibrary), focus: focus, paired: swaps?.ids, namesLines: false,
                             describe: describe
-                        ) { x, _ in SideBySide.monthsReading(comparison, alignment: options.alignment, smoothing: options.smoothing, only: series.id, swaps: swaps, x: x) }
+                        ) { x, _ in SideBySide.monthsReading(comparison, alignment: options.alignment, smoothing: options.smoothing, only: series.id, swaps: swaps, library: showsLibrary, x: x) }
                         .frame(height: 92)
                     }
                 }
             } else {
                 SideBySideChart(plot: plot, focus: focus, paired: swaps?.ids, describe: describe) { x, _ in
-                    SideBySide.monthsReading(comparison, alignment: options.alignment, smoothing: options.smoothing, swaps: swaps, x: x)
+                    SideBySide.monthsReading(comparison, alignment: options.alignment, smoothing: options.smoothing, swaps: swaps, library: showsLibrary, x: x)
                 }
                 .frame(height: 340)
             }
@@ -482,6 +492,7 @@ extension SideBySide {
     /// What the chart needs explained under it. `onScreen` is off for a share card, where there is nothing to click.
     static func notes(_ comparison: Comparison, options: SideBySideView.Options, focus: String?, onScreen: Bool = true) -> [String] {
         var notes: [String] = []
+        if onScreen, let library = libraryNote(comparison, options: options) { notes.append(library) }
         if options.showsSwaps(comparison) {
             let which = comparison.series.count > 2 && focus == nil ? " It shows the pair that swapped most\(onScreen ? "; click a name above to see that one’s swaps" : "")." : ""
             notes.append("A tint marks a swap, in the color of the one that rose, judged by 3-month averages." + which)
@@ -497,6 +508,21 @@ extension SideBySide {
                 : "My history starts on \(start). I played \(names) within a month of that, so the real first play may be older.")
         }
         return notes
+    }
+
+    /// The full library as it is drawn, with how much smaller; nil when it isn't on the chart.
+    static func libraryLine(_ comparison: Comparison, options: SideBySideView.Options) -> SideBySideChart.Library? {
+        guard options.library(in: comparison) != nil else { return nil }
+        let plot = options.showing == .total ? totalsPlot(comparison, alignment: options.alignment, library: true)
+            : monthsPlot(comparison, alignment: options.alignment, smoothing: options.smoothing, library: true)
+        return plot.library.flatMap { $0.points.isEmpty ? nil : $0 }
+    }
+
+    /// A share card says it in the key under its chart.
+    static func libraryNote(_ comparison: Comparison, options: SideBySideView.Options) -> String? {
+        guard let line = libraryLine(comparison, options: options) else { return nil }
+        guard line.divisor > 1 else { return "The dashed line is everything you played." }
+        return "The dashed line is everything you played, drawn at 1/\(line.divisor.formatted()) of its height to fit: compare its shape, not its height. Point at the chart for the real numbers."
     }
 }
 
@@ -531,8 +557,12 @@ private struct SideBySideCard: ViewModifier {
 
 struct SideBySideTable: View {
     let comparison: SideBySide.Comparison
+    /// A last row for everything played, when it is on the chart.
+    var library: SideBySide.Series?
     let onOpen: (SideBySide.Item) -> Void
     @Environment(\.colorScheme) private var colorScheme
+
+    private var rows: [SideBySide.Series] { comparison.series + [library].compactMap(\.self) }
 
     private static let headings = ["Plays", "Last 12 months", "Pace a month", "First play", "Busiest month", "Latest milestone"]
 
@@ -544,7 +574,7 @@ struct SideBySideTable: View {
                     ForEach(Self.headings, id: \.self) { Text($0).fixedSize().gridColumnAlignment(.trailing).help($0 == "Pace a month" ? Self.paceHelp : "") }
                 }
                 .font(AppTypography.tableHeading).foregroundStyle(.secondary)
-                ForEach(comparison.series) { series in
+                ForEach(rows) { series in
                     Divider()
                     GridRow {
                         name(series).frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
@@ -559,14 +589,14 @@ struct SideBySideTable: View {
                 }
             }
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(comparison.series) { series in
+                ForEach(rows) { series in
                     VStack(alignment: .leading, spacing: 4) {
                         name(series)
                         ForEach(Array(zip(Self.headings, values(series))), id: \.0) { heading, value in
                             HStack { Text(heading).foregroundStyle(.secondary); Spacer(minLength: 12); Text([value.main, value.detail].compactMap(\.self).joined(separator: ", ")).monospacedDigit() }.font(AppTypography.metadata)
                         }
                     }
-                    if series.id != comparison.series.last?.id { Divider() }
+                    if series.id != rows.last?.id { Divider() }
                 }
             }
         }
@@ -589,7 +619,19 @@ struct SideBySideTable: View {
         ]
     }
 
+    @ViewBuilder
     private func name(_ series: SideBySide.Series) -> some View {
+        if series.id == library?.id {
+            HStack(spacing: 8) {
+                SideBySideDash(width: 10)
+                Text(series.item.name).font(AppTypography.contentTitle).foregroundStyle(.secondary)
+            }
+        } else {
+            link(series)
+        }
+    }
+
+    private func link(_ series: SideBySide.Series) -> some View {
         let item = series.item
         return HStack(spacing: 8) {
             RoundedRectangle(cornerRadius: 2).fill(SideBySideColors.color(item.slot, scheme: colorScheme)).frame(width: 10, height: 10)

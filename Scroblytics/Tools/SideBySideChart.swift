@@ -30,6 +30,13 @@ struct SideBySideChart: View {
         let label: String
     }
 
+    /// Every play in the history, as a grey dashed line. It would flatten all the others on their scale, so its points are already divided
+    /// by `divisor`, a whole number: one scale for everything, and a line whose shape is what counts.
+    struct Library: Sendable {
+        let points: [Point]
+        let divisor: Int
+    }
+
     struct Plot: Sendable {
         let lines: [Line]
         let domain: ClosedRange<Double>
@@ -38,6 +45,7 @@ struct SideBySideChart: View {
         /// The top of the scale; nil for the highest value drawn. Separate rows share one.
         var top: Double?
         var bands: [Band] = []
+        var library: Library?
 
         var highest: Double { lines.flatMap(\.points).map(\.y).max() ?? 0 }
     }
@@ -47,7 +55,8 @@ struct SideBySideChart: View {
         struct Row: Identifiable {
             let id: String
             let name: String
-            let slot: Int
+            /// nil for the full library, which has no colour.
+            let slot: Int?
             let value: String
         }
         /// Where the reading is taken, which may be the nearest month rather than the pointer.
@@ -76,6 +85,7 @@ struct SideBySideChart: View {
     @State private var width: CGFloat = 0
 
     private static let nameWidth: CGFloat = 128
+    private static let libraryID = "library"
     private var showsNames: Bool { namesLines && width >= 620 }
     private var scaleTop: Double { max(1, (plot.top ?? plot.highest) * 1.05) }
 
@@ -88,6 +98,7 @@ struct SideBySideChart: View {
                 RectangleMark(xStart: .value("When", band.from + 0.08), xEnd: .value("When", band.through - 0.08), yStart: .value("Plays", scaleTop * (plot.bars ? 0.95 : 0.985)), yEnd: .value("Plays", scaleTop))
                     .foregroundStyle(color)
             }
+            if !plot.bars { libraryMarks }
             ForEach(ordered) { line in
                 let color = color(line)
                 ForEach(line.points, id: \.x) { point in
@@ -103,6 +114,8 @@ struct SideBySideChart: View {
                     PointMark(x: .value("When", mark.x), y: .value("Plays", mark.y)).foregroundStyle(color).symbolSize(48)
                 }
             }
+            // Bars would hide it.
+            if plot.bars { libraryMarks }
         }
         .chartLegend(.hidden)
         .chartXScale(domain: plot.domain)
@@ -133,7 +146,14 @@ struct SideBySideChart: View {
         .padding(.trailing, showsNames ? Self.nameWidth : 0)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(plot.lines.map { describe($0.id) }.joined(separator: ". "))
+        .accessibilityLabel((plot.lines.map { describe($0.id) } + (plot.library == nil ? [] : ["\(SideBySide.libraryName), as a dashed line"])).joined(separator: ". "))
+    }
+
+    private var libraryMarks: some ChartContent {
+        ForEach(plot.library?.points ?? [], id: \.x) { point in
+            LineMark(x: .value("When", point.x), y: .value("Plays", point.y), series: .value("Item", Self.libraryID))
+                .foregroundStyle(SideBySideColors.library).lineStyle(StrokeStyle(lineWidth: 1.5, lineJoin: .round, dash: [5, 4]))
+        }
     }
 
     private func isAtStart(_ tick: Tick?) -> Bool { tick.map { $0.x <= plot.domain.lowerBound } ?? false }
@@ -148,15 +168,17 @@ struct SideBySideChart: View {
     }
 
     private func names(_ proxy: ChartProxy, _ frame: CGRect) -> some View {
-        let ends = plot.lines.compactMap { line -> (line: Line, x: CGFloat, y: CGFloat)? in
+        let library = plot.library.map { [Line(id: Self.libraryID, name: SideBySide.libraryName, slot: 0, points: $0.points)] } ?? []
+        let ends = (plot.lines + library).compactMap { line -> (line: Line, x: CGFloat, y: CGFloat)? in
             guard let last = line.points.last, let x = proxy.position(forX: last.x), let y = proxy.position(forY: last.y) else { return nil }
             return (line, frame.minX + x, frame.minY + y)
         }.sorted { $0.y < $1.y }
         let heights = Self.spread(ends.map(\.y), gap: 16, within: frame.minY...frame.maxY)
         return ForEach(Array(ends.enumerated()), id: \.element.line.id) { index, end in
             HStack(spacing: 5) {
-                RoundedRectangle(cornerRadius: 2).fill(color(end.line)).frame(width: 8, height: 8)
-                Text(end.line.name).font(AppTypography.compactMetadata).foregroundStyle(isForward(end.line) ? .primary : .secondary).lineLimit(1).truncationMode(.tail)
+                let isLibrary = end.line.id == Self.libraryID
+                if isLibrary { SideBySideDash(width: 12) } else { RoundedRectangle(cornerRadius: 2).fill(color(end.line)).frame(width: 8, height: 8) }
+                Text(end.line.name).font(AppTypography.compactMetadata).foregroundStyle(!isLibrary && isForward(end.line) ? .primary : .secondary).lineLimit(1).truncationMode(.tail)
             }
             .frame(width: Self.nameWidth - 10, height: 16, alignment: .leading)
             .offset(x: end.x + 9, y: heights[index] - 8)
@@ -215,7 +237,7 @@ private struct SideBySideHover: View {
             Text(reading.title).font(AppTypography.metadata.weight(.semibold))
             ForEach(reading.rows) { row in
                 HStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 2).fill(SideBySideColors.color(row.slot, scheme: colorScheme)).frame(width: 8, height: 8)
+                    if let slot = row.slot { RoundedRectangle(cornerRadius: 2).fill(SideBySideColors.color(slot, scheme: colorScheme)).frame(width: 8, height: 8) } else { SideBySideDash(width: 8) }
                     Text(row.name).font(AppTypography.compactMetadata).lineLimit(1)
                     Spacer(minLength: 10)
                     Text(row.value).font(AppTypography.compactMetadata.monospacedDigit())
@@ -235,6 +257,24 @@ private struct SideBySideHover: View {
 enum SideBySideColors {
     private static let slots = [0, 2, 1, 3, 6]
     static func color(_ slot: Int, scheme: ColorScheme) -> Color { RankBumpColors.color(slots[slot % slots.count], scheme: scheme) }
+    static let library = Color.secondary
+}
+
+/// The full library's mark beside its name: a piece of its dashed line.
+struct SideBySideDash: View {
+    var width: CGFloat = 12
+    var thickness: CGFloat = 1.5
+    var color = SideBySideColors.library
+
+    var body: some View {
+        Path { path in
+            path.move(to: CGPoint(x: 0, y: thickness / 2))
+            path.addLine(to: CGPoint(x: width, y: thickness / 2))
+        }
+        .stroke(color, style: StrokeStyle(lineWidth: thickness, dash: [width * 0.4, width * 0.2]))
+        .frame(width: width, height: thickness)
+        .accessibilityHidden(true)
+    }
 }
 
 // MARK: - Making the plots
@@ -251,7 +291,8 @@ extension SideBySide {
 
     /// Running totals. Each line is drawn from evenly spaced readings (a long history has far more plays than the chart has points);
     /// the dots sit on the exact play each milestone was reached.
-    static func totalsPlot(_ comparison: Comparison, alignment: Alignment, calendar: Calendar = AppCalendars.listening) -> SideBySideChart.Plot {
+    /// `library` adds the line of every play, by date only: since first play, one moment is a different date for each line.
+    static func totalsPlot(_ comparison: Comparison, alignment: Alignment, library: Bool = false, calendar: Calendar = AppCalendars.listening) -> SideBySideChart.Plot {
         let now = comparison.now
         func x(_ date: Date, _ series: Series) -> Double { alignment == .date ? date.timeIntervalSinceReferenceDate : date.timeIntervalSince(series.first) }
         let lines = comparison.series.map { series -> SideBySideChart.Line in
@@ -268,14 +309,29 @@ extension SideBySide {
         let first = comparison.series.map(\.first).min() ?? now
         let span = max(day, now.timeIntervalSince(first))
         if alignment == .date {
-            return .init(lines: lines, domain: first.timeIntervalSinceReferenceDate...(first.timeIntervalSinceReferenceDate + span), ticks: dateTicks(from: first, to: now, calendar: calendar))
+            // From where the chart starts, with the plays there were by then.
+            let every = library ? comparison.library.map { all in
+                (0...samples).map { step -> SideBySideChart.Point in
+                    let date = step == samples ? now : first.addingTimeInterval(span * Double(step) / Double(samples))
+                    return .init(x: date.timeIntervalSinceReferenceDate, y: Double(all.total(at: date)))
+                }
+            } : nil
+            let start = first.timeIntervalSinceReferenceDate
+            return .init(lines: lines, domain: start...(start + span), ticks: dateTicks(from: first, to: now, calendar: calendar),
+                         library: every.map { scaled($0, under: lines.flatMap(\.points).map(\.y).max() ?? 0) })
         }
         return .init(lines: lines, domain: 0...span, ticks: ageTicks(days: span / day).map { .init(x: $0.x * day, label: $0.label) })
     }
 
+    /// The full library's points, made small enough for the highest of the others. Never made larger.
+    static func scaled(_ points: [SideBySideChart.Point], under top: Double) -> SideBySideChart.Library {
+        let divisor = max(1, ((points.map(\.y).max() ?? 0) / max(top, 1) - 1e-9).rounded(.up))
+        return .init(points: points.map { .init(x: $0.x, y: $0.y / divisor) }, divisor: Int(divisor))
+    }
+
     /// Plays each month. `only` draws one item, for a row of its own, on the scale and stretch of time all of them share.
     static func monthsPlot(
-        _ comparison: Comparison, alignment: Alignment, smoothing: Smoothing, only: String? = nil, bars: Bool = false, swaps: SwapPair? = nil,
+        _ comparison: Comparison, alignment: Alignment, smoothing: Smoothing, only: String? = nil, bars: Bool = false, swaps: SwapPair? = nil, library: Bool = false,
         calendar: Calendar = AppCalendars.listening
     ) -> SideBySideChart.Plot {
         let all = comparison.series.map { series in
@@ -295,7 +351,12 @@ extension SideBySide {
             let from = max(low, Double(swap.from)), through = min(high, Double(swap.through))
             return from < through ? .init(from: from, through: through, slot: swap.riser.slot) : nil
         }
-        return .init(lines: only.map { id in all.filter { $0.id == id } } ?? all, domain: (low - edge)...(high + edge), ticks: ticks, bars: bars, top: all.flatMap(\.points).map(\.y).max(), bands: bands)
+        let top = all.flatMap(\.points).map(\.y).max()
+        let every = library && alignment == .date ? comparison.library.map { series in
+            monthly(series, in: comparison, smoothing: smoothing).map { SideBySideChart.Point(x: Double($0.month), y: $0.plays) }.filter { $0.x >= low && $0.x <= high }
+        } : nil
+        return .init(lines: only.map { id in all.filter { $0.id == id } } ?? all, domain: (low - edge)...(high + edge), ticks: ticks, bars: bars, top: top, bands: bands,
+                     library: every.map { scaled($0, under: top ?? 0) })
     }
 
     /// Each January 1, or months when there are fewer than three to show.
@@ -332,7 +393,7 @@ extension SideBySide {
 
     // MARK: - Reading a plot
 
-    static func totalsReading(_ comparison: Comparison, alignment: Alignment, x: Double, tolerance: Double) -> SideBySideChart.Reading? {
+    static func totalsReading(_ comparison: Comparison, alignment: Alignment, library: Bool = false, x: Double, tolerance: Double) -> SideBySideChart.Reading? {
         var rows: [(plays: Int, row: SideBySideChart.Reading.Row)] = [], notes: [String] = []
         for series in comparison.series {
             let date = alignment == .date ? Date(timeIntervalSinceReferenceDate: x) : series.first.addingTimeInterval(x)
@@ -344,20 +405,25 @@ extension SideBySide {
             }
         }
         guard !rows.isEmpty else { return nil }
+        // Last whatever it is, with its real figure.
+        let every = library && alignment == .date ? comparison.library.map { libraryRow($0.total(at: Date(timeIntervalSinceReferenceDate: x)).formatted()) } : nil
         let title = alignment == .date ? dayText(Date(timeIntervalSinceReferenceDate: x)) : ageText(days: x / day)
-        return .init(x: x, title: title, rows: rows.sorted { $0.plays > $1.plays }.map(\.row), notes: notes)
+        return .init(x: x, title: title, rows: rows.sorted { $0.plays > $1.plays }.map(\.row) + [every].compactMap(\.self), notes: notes)
     }
 
-    static func monthsReading(_ comparison: Comparison, alignment: Alignment, smoothing: Smoothing, only: String? = nil, swaps: SwapPair? = nil, x: Double) -> SideBySideChart.Reading? {
+    private static func libraryRow(_ value: String) -> SideBySideChart.Reading.Row { .init(id: "library", name: libraryName, slot: nil, value: value) }
+
+    static func monthsReading(_ comparison: Comparison, alignment: Alignment, smoothing: Smoothing, only: String? = nil, swaps: SwapPair? = nil, library: Bool = false, x: Double) -> SideBySideChart.Reading? {
         let column = Int(x.rounded())
         var rows: [(plays: Double, row: SideBySideChart.Reading.Row)] = []
+        func text(_ plays: Double) -> String { smoothing == .none ? Int(plays).formatted() : plays.formatted(.number.precision(.fractionLength(1))) }
         for series in comparison.series where only == nil || only == series.id {
             let month = alignment == .date ? column : column + series.firstMonth
             guard let point = monthly(series, in: comparison, smoothing: smoothing).first(where: { $0.month == month }) else { continue }
-            let value = smoothing == .none ? Int(point.plays).formatted() : point.plays.formatted(.number.precision(.fractionLength(1)))
-            rows.append((point.plays, .init(id: series.id, name: series.item.name, slot: series.item.slot, value: value)))
+            rows.append((point.plays, .init(id: series.id, name: series.item.name, slot: series.item.slot, value: text(point.plays))))
         }
         guard !rows.isEmpty else { return nil }
+        let every = library && alignment == .date ? comparison.library.flatMap { all in monthly(all, in: comparison, smoothing: smoothing).first { $0.month == column } } : nil
         let title: String
         if alignment == .firstPlay {
             title = smoothing == .none ? "Month \(column + 1)" : "Months \(max(1, column + 2 - smoothing.rawValue)) to \(column + 1)"
@@ -367,7 +433,7 @@ extension SideBySide {
                 : "\(monthText(comparison.monthStarts[column - smoothing.rawValue + 1])) to \(monthText(comparison.monthStarts[column]))"
         }
         let swap = alignment == .date ? swaps?.swaps.first { Double($0.from) <= x && x <= Double($0.through) } : nil
-        return .init(x: Double(column), title: title, rows: rows.sorted { $0.plays > $1.plays }.map(\.row), notes: swap.map { ["\($0.riser.name) rising, \($0.faller.name) falling"] } ?? [])
+        return .init(x: Double(column), title: title, rows: rows.sorted { $0.plays > $1.plays }.map(\.row) + (every.map { [libraryRow(text($0.plays))] } ?? []), notes: swap.map { ["\($0.riser.name) rising, \($0.faller.name) falling"] } ?? [])
     }
 
     private static func style() -> Date.FormatStyle {

@@ -265,7 +265,24 @@ struct SideBySideShareCardView: View {
         .clipShape(RoundedRectangle(cornerRadius: side * 0.14, style: .continuous))
     }
 
+    private var showsLibrary: Bool { view.library(in: comparison) != nil }
+
+    /// The rows are the key to the other lines; the full library has none.
     private var chartPanel: some View {
+        VStack(alignment: .leading, spacing: isTight ? 10 : 14) {
+            plotPanel
+            if let library = SideBySide.libraryLine(comparison, options: view) {
+                HStack(spacing: 12) {
+                    SideBySideDash(width: 46, thickness: 3, color: palette.text(0.62))
+                    Text("Everything I played" + (library.divisor > 1 ? ", at 1/\(library.divisor.formatted()) of its height" : ""))
+                        .font(.system(size: hasSmallPrint ? 21 : 24, weight: .medium)).foregroundStyle(palette.text(0.68)).lineLimit(1).minimumScaleFactor(0.7)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var plotPanel: some View {
         GeometryReader { geometry in
             let zoom: CGFloat = isWide ? 1.8 : 1.9
             let inset: CGFloat = 22
@@ -287,20 +304,20 @@ struct SideBySideShareCardView: View {
     @ViewBuilder
     private func charts(height: CGFloat) -> some View {
         if view.showing == .total {
-            chart(SideBySide.totalsPlot(comparison, alignment: view.alignment))
+            chart(SideBySide.totalsPlot(comparison, alignment: view.alignment, library: showsLibrary))
         } else if view.separateRows {
             // The same height for every row, with room under the last for the dates.
             let gap: CGFloat = 6, dates: CGFloat = 18, count = CGFloat(comparison.series.count)
             let each = max(10, (height - dates - gap * (count - 1)) / count)
             VStack(spacing: gap) {
                 ForEach(comparison.series) { series in
-                    chart(SideBySide.monthsPlot(comparison, alignment: view.alignment, smoothing: view.smoothing, only: series.id, bars: true, swaps: swaps),
+                    chart(SideBySide.monthsPlot(comparison, alignment: view.alignment, smoothing: view.smoothing, only: series.id, bars: true, swaps: swaps, library: showsLibrary),
                           showsTimes: series.id == comparison.series.last?.id)
                         .frame(height: each + (series.id == comparison.series.last?.id ? dates : 0))
                 }
             }
         } else {
-            chart(SideBySide.monthsPlot(comparison, alignment: view.alignment, smoothing: view.smoothing, swaps: swaps))
+            chart(SideBySide.monthsPlot(comparison, alignment: view.alignment, smoothing: view.smoothing, swaps: swaps, library: showsLibrary))
         }
     }
 

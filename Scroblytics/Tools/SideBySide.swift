@@ -10,6 +10,8 @@ enum SideBySide {
     static let symbol = "chart.xyaxis.line"
     static let toolId = "sidebyside"
     static let fewest = 2
+    /// What the line of every play is called.
+    static let libraryName = "Full library"
     static let most = 5
 
     enum Kind: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -113,9 +115,11 @@ enum SideBySide {
         /// 1 when the history starts part-way through its first month, which then can't count toward an average.
         let firstWholeMonth: Int
         /// In the order chosen.
-        let series: [Series]
+        var series: [Series]
         /// Chosen, but with no plays in the history.
         let missing: [Item]
+        /// Every play in the history, to compare them against. It is not one of the items: it leads nobody and swaps with nobody.
+        var library: Series?
     }
 
     /// `history` must be ascending with canonical names. nil when it is empty.
@@ -125,23 +129,26 @@ enum SideBySide {
         while let next = calendar.date(byAdding: .month, value: monthStarts.count, to: firstMonth), next <= now { monthStarts.append(next) }
         let yearAgo = calendar.date(byAdding: .year, value: -1, to: now) ?? now
         var series: [Series] = [], missing: [Item] = []
-        for item in items {
-            let plays = Self.plays(of: item, in: history)
-            guard !plays.isEmpty else { missing.append(item); continue }
+        func made(_ item: Item, _ plays: [ScrobbleSnapshot]) -> Series {
             let times = plays.map(\.playedAt)
             var months = [Int](repeating: 0, count: monthStarts.count), month = 0
             for time in times {
                 while month + 1 < monthStarts.count, time >= monthStarts[month + 1] { month += 1 }
                 months[month] += 1
             }
-            series.append(Series(
+            return Series(
                 item: item, times: times, months: months,
                 milestones: MilestonesEngine.fetchForEntity(scrobblesSortedAscending: plays, referenceDate: now).achieved.reversed().map { Milestone(plays: $0.milestone, date: $0.achievedAt) },
                 playsLastYear: times.count - count(in: times, through: yearAgo)
-            ))
+            )
         }
+        for item in items {
+            let plays = Self.plays(of: item, in: history)
+            if plays.isEmpty { missing.append(item) } else { series.append(made(item, plays)) }
+        }
+        let library = made(Item(kind: .artist, artist: "", name: libraryName), history)
         let startsWhole = calendar.isDate(start, inSameDayAs: firstMonth)
-        return Comparison(historyStart: start, now: now, monthStarts: monthStarts, firstWholeMonth: startsWhole ? 0 : 1, series: series, missing: missing)
+        return Comparison(historyStart: start, now: now, monthStarts: monthStarts, firstWholeMonth: startsWhole ? 0 : 1, series: series, missing: missing, library: library)
     }
 
     /// The plays the item's own page counts: an album takes songs credited to its artist with a guest, a compilation takes every artist,
@@ -421,14 +428,14 @@ enum SideBySide {
     static func load(_ items: [Item], container: ModelContainer, now: Date = Date()) async throws -> Comparison? {
         try await offMain(priority: .userInitiated) {
             let history = try await ScrobbleHistoryCache.shared.canonicalSnapshots(container: container)
-            guard let made = compare(items, history: history, now: now) else { return nil }
+            guard var made = compare(items, history: history, now: now) else { return nil }
             let context = ModelContext(container)
-            let series = made.series.map { one in
+            made.series = made.series.map { one in
                 var one = one
                 one.imageURL = picture(of: one.item, history: history, context: context)
                 return one
             }
-            return Comparison(historyStart: made.historyStart, now: made.now, monthStarts: made.monthStarts, firstWholeMonth: made.firstWholeMonth, series: series, missing: made.missing)
+            return made
         }
     }
 

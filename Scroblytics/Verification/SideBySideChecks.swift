@@ -154,6 +154,32 @@ enum SideBySideChecks {
             check("only items known from the start of the history are noted", S.knownFromTheStart(made).map(\.name) == ["artist a"])
             check("names at the ends of lines are moved apart and kept inside", SideBySideChart.spread([10, 12, 95, 99], gap: 16, within: 0...100) == [10, 26, 84, 100])
 
+            // The full library.
+            let every = made.library
+            check("the full library is every play, once each, and isn't one of the items", every?.times == history.map(\.playedAt) && every?.months.reduce(0, +) == history.count && made.series.count == 3 && !passes.contains { $0.leader.id == every?.id || $0.passed.id == every?.id })
+            let without = S.monthsPlot(made, alignment: .date, smoothing: .none), withLibrary = S.monthsPlot(made, alignment: .date, smoothing: .none, library: true)
+            check("its line leaves the scale, the dates and the other lines as they were", without.library == nil && withLibrary.top == without.top && withLibrary.domain == without.domain && withLibrary.lines.map(\.points) == without.lines.map(\.points))
+            for smoothing in [S.Smoothing.none, .three] {
+                let plot = S.monthsPlot(made, alignment: .date, smoothing: smoothing, library: true), real = every.map { S.monthly($0, in: made, smoothing: smoothing).map(\.plays) } ?? []
+                let line = plot.library, divisor = Double(line?.divisor ?? 0), top = plot.top ?? 0
+                check("\(smoothing.label): it is the real figures over one whole number, the smallest that fits", line?.points.map { ($0.y * divisor * 1000).rounded() } == real.map { ($0 * 1000).rounded() } && (real.max() ?? 0) / divisor <= top + 1e-6 && (divisor == 1 || (real.max() ?? 0) / (divisor - 1) > top))
+                check("…and the same in a row of its own", S.monthsPlot(made, alignment: .date, smoothing: smoothing, only: c.id, bars: true, library: true).library?.divisor == line?.divisor)
+            }
+            let alone = S.compare([item("Artist A")], history: run("Artist A", 100, from: day(2024, 1, 1, 9), every: 24), now: now)!
+            check("one that fits is drawn at its real height", S.totalsPlot(alone, alignment: .date, library: true).library?.divisor == 1 && S.monthsPlot(alone, alignment: .date, smoothing: .three, library: true).library?.divisor == 1)
+            let late = S.compare([item("Artist C")], history: history, now: now)!, lateTotals = S.totalsPlot(late, alignment: .date, library: true)
+            let playedByThen = S.count(in: history.map(\.playedAt), through: day(2024, 6, 2)), lateEnds = [lateTotals.library?.points.first?.y, lateTotals.library?.points.last?.y].map { Int((($0 ?? 0) * Double(lateTotals.library?.divisor ?? 0)).rounded()) }
+            check("a running total starts with what had been played by then, and ends at every play", lateEnds == [playedByThen, history.count] && lateTotals.library?.points.allSatisfy { lateTotals.domain.contains($0.x) } == true, "\(lateEnds)")
+            check("since first play has no full library", S.totalsPlot(made, alignment: .firstPlay, library: true).library == nil && S.monthsPlot(made, alignment: .firstPlay, smoothing: .none, library: true).library == nil)
+            let pointed = S.monthsReading(made, alignment: .date, smoothing: .none, library: true, x: 2)?.rows, pointedTotal = S.totalsReading(made, alignment: .date, library: true, x: now.timeIntervalSinceReferenceDate, tolerance: 1)?.rows
+            check("pointing at the chart gives its real figure, last", pointed?.last?.name == S.libraryName && pointed?.last?.value == every?.months[2].formatted() && pointedTotal?.last?.value == history.count.formatted() && pointedTotal?.count == 4, "\(String(describing: pointed))")
+            var full = SideBySideView.Options()
+            full.showsLibrary = true
+            let fullByDate = full.alignment, fullKept = try? JSONDecoder().decode(SideBySideView.Options.self, from: JSONEncoder().encode(full)), fullNote = S.notes(made, options: full, focus: nil).first
+            check("the note under the chart says how much smaller it is", S.libraryLine(made, options: full).map { fullNote?.contains("1/\($0.divisor) of its height") == true } == true, fullNote ?? "")
+            full.alignment = .firstPlay
+            check("the full library goes by date, is remembered, starts off, and ends with Since first play", fullByDate == .date && fullKept?.showsLibrary == true && fullKept?.alignment == .date && !full.showsLibrary && !SideBySideView.Options().showsLibrary && S.libraryLine(made, options: full) == nil)
+
             // What counts as an item's play is what its page counts.
             let context = ModelContext(container)
             let library = [
@@ -297,6 +323,7 @@ enum SideBySideChecks {
             for kind in SideBySide.Kind.allCases {
                 let played = await GlobalSearchIndex.shared.current(container: container).values(kind.searchKind).sorted { $0.playCount > $1.playCount }.lazy.compactMap { SideBySide.Item($0) }.prefix(25)
                 guard let made = SideBySide.compare(Array(played), history: try await ScrobbleHistoryCache.shared.canonicalSnapshots(container: container), now: Date()) else { continue }
+                if kind == .artist, let all = made.library { print("LIBRARY\t\(all.times.count)\t\(all.months.map(String.init).joined(separator: ","))") }
                 for one in made.series { print("MONTHS\t\(kind.rawValue)\t\(made.firstWholeMonth)\t\(one.item.name)\t\(one.months.map(String.init).joined(separator: ","))") }
                 for (index, a) in made.series.enumerated() {
                     for b in made.series.dropFirst(index + 1) {
@@ -391,6 +418,8 @@ enum SideBySideChecks {
                 ("months", Options(alignment: .date, smoothing: .six), 4, false),
                 ("swaps-two", Options(alignment: .date, highlightsSwaps: true), 2, false), ("swaps-focus", Options(alignment: .date, highlightsSwaps: true), 5, true), ("swaps-rows", Options(alignment: .date, smoothing: .none, separateRows: true, highlightsSwaps: true), 3, false),
                 ("rows", Options(showing: .months, smoothing: .none, separateRows: true), 4, false), ("albums", Options(kind: .album), 2, false), ("one", Options(kind: .track), 1, false),
+                ("library", Options(alignment: .date, showsLibrary: true), 3, false), ("library-total", Options(showing: .total, alignment: .date, showsLibrary: true), 3, false),
+                ("library-rows", Options(alignment: .date, smoothing: .none, separateRows: true, highlightsSwaps: true, showsLibrary: true), 3, false), ("library-focus", Options(alignment: .date, showsLibrary: true), 5, true),
             ]
             for (name, options, count, focused) in cases {
                 let made = comparison(options.kind, count)
@@ -402,7 +431,8 @@ enum SideBySideChecks {
                     pictured[index].imageURL = url
                     stand[url] = NSImage(size: NSSize(width: 300, height: 200), flipped: false) { rect in color.setFill(); rect.fill(); NSColor.white.setFill(); NSBezierPath(ovalIn: rect.insetBy(dx: 90, dy: 40)).fill(); return true }
                 }
-                let withPictures = SideBySide.Comparison(historyStart: made.historyStart, now: made.now, monthStarts: made.monthStarts, firstWholeMonth: made.firstWholeMonth, series: pictured, missing: made.missing)
+                var withPictures = made
+                withPictures.series = pictured
                 if let card = SideBySideShare.card(withPictures, options: options, focus: focus) {
                     for size in ShareSize.allCases {
                         for theme in ShareTheme.allCases {

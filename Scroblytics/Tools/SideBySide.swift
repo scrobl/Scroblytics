@@ -2,8 +2,8 @@ import Foundation
 import Observation
 import SwiftData
 
-/// Compares the listening histories of two to five artists, albums or songs. Everything is worked out from the saved history; the network is
-/// never used.
+/// Compares the listening histories of two to five artists, albums or songs. Everything is worked out from the saved history. Only `Closest`
+/// asks Last.fm anything, and only when it is chosen.
 enum SideBySide {
     /// The tool's name, everywhere it is shown (Help included): change it here only.
     static let toolName = "Head to Head"
@@ -271,6 +271,126 @@ enum SideBySide {
     static func topItems(_ kind: Kind, count: Int, container: ModelContainer) async -> [Item] {
         let found = await GlobalSearchIndex.shared.current(container: container).values(kind.searchKind).sorted { ($0.playCount, $1.title) > ($1.playCount, $0.title) }
         return found.lazy.compactMap { Item($0) }.prefix(count).reduce(into: []) { $0 = adding($1, to: $0) }
+    }
+
+    /// How many items the ways to get started choose.
+    static let starters = 3
+    /// Fewer plays than this make hardly a line at all, so the app chooses such an item itself only when there is nothing better.
+    static let enoughPlays = 10
+
+    /// Any few of a kind that have been played enough.
+    static func randomItems(_ kind: Kind, count: Int, container: ModelContainer) async -> [Item] {
+        var random = SystemRandomNumberGenerator()
+        return randomItems(from: await GlobalSearchIndex.shared.current(container: container).values(kind.searchKind), count: count, using: &random)
+    }
+
+    static func randomItems(from found: [SearchResult], count: Int, using random: inout some RandomNumberGenerator) -> [Item] {
+        let shuffled = found.shuffled(using: &random)
+        return (shuffled.filter { $0.playCount >= enoughPlays } + shuffled.filter { $0.playCount < enoughPlays })
+            .lazy.compactMap { Item($0) }.prefix(count).reduce(into: []) { $0 = adding($1, to: $0) }
+    }
+}
+
+// MARK: - Closest matches
+
+extension SideBySide {
+    /// What in the library is most like one item, by Last.fm's similar artists and tracks. Last.fm has no similar albums, so an album is
+    /// matched with the most played album of each similar artist.
+    struct Closest: Sendable {
+        /// Last.fm's answers. The real ones are remembered for a month; checks use stand-ins. A failure is thrown, never an empty answer.
+        let similarArtists: @Sendable (String) async throws -> [SimilarArtist]
+        let similarTracks: @Sendable (_ artist: String, _ track: String) async throws -> [SimilarTrack]
+
+        struct NoAccount: LocalizedError {
+            var errorDescription: String? { "Connect Last.fm in Settings to look up similar artists." }
+        }
+
+        init(similarArtists: @escaping @Sendable (String) async throws -> [SimilarArtist], similarTracks: @escaping @Sendable (String, String) async throws -> [SimilarTrack]) {
+            self.similarArtists = similarArtists
+            self.similarTracks = similarTracks
+        }
+
+        /// Shares the Artist Map's saved answers, so an artist that is on the map needs no lookup.
+        init(container: ModelContainer) {
+            let store = SimilarityCacheStore(modelContainer: container)
+            let provider = LastfmCredentialsStore.load().map { LastfmSimilarityProvider(client: LastfmAPIClient(apiKey: $0.apiKey, username: $0.username), store: store) }
+            self.init(
+                similarArtists: { artist in
+                    try await Self.answer(for: artist, from: provider ?? ArtistMapSavedProvider(store: store))
+                },
+                similarTracks: { artist, track in
+                    guard let provider else { throw NoAccount() }
+                    return try await provider.similarTracks(artist: artist, track: track)
+                }
+            )
+        }
+
+        /// The saved answer, else a new one, else (when that fails) one that is out of date.
+        static func answer(for artist: String, from provider: any ArtistMapNeighborProviding) async throws -> [SimilarArtist] {
+            if let saved = await provider.savedNeighbors(of: artist) { return saved }
+            do {
+                return try await provider.fetchNeighbors(of: artist)
+            } catch {
+                if let stale = await provider.staleNeighbors(of: artist) { return stale }
+                throw error is ArtistMapSavedProvider.NoAccount ? NoAccount() : error
+            }
+        }
+
+        /// Up to `count` items of `seed`'s kind, closest first. Empty when nothing similar is in the library.
+        func items(to seed: Item, count: Int, library: GlobalSearchEngine.Candidates) async throws -> [Item] {
+            guard !TextNormalization.isCompilationArtist(seed.artist) else { return [] }
+            var tracks: [Item] = [], trackFailure: Error?
+            if seed.kind == .track {
+                do { tracks = SideBySide.closestTracks(to: seed, similar: try await similarTracks(seed.artist, seed.name), in: library.tracks, count: count) } catch { trackFailure = error }
+                if tracks.count == count { return tracks }
+            }
+            // Last.fm knows few similar tracks for many songs: similar artists make up the rest.
+            do {
+                let more = SideBySide.closestByArtist(to: seed, similar: try await similarArtists(seed.artist), in: library.values(seed.kind.searchKind), count: count)
+                if more.isEmpty, tracks.isEmpty, let trackFailure { throw trackFailure }
+                return Array((tracks + more.filter { one in !tracks.contains { $0.id == one.id } }).prefix(count))
+            } catch {
+                if tracks.isEmpty { throw error }
+                return tracks
+            }
+        }
+    }
+
+    private static func closestFirst<T>(_ similar: [T], match: (T) -> Double) -> [T] {
+        similar.enumerated().sorted { (match($0.element), $1.offset) > (match($1.element), $0.offset) }.map(\.element)
+    }
+
+    /// Those played enough, and then, only to make up the number, the rest.
+    private static func firstChoices(_ ranked: [SearchResult], count: Int) -> [Item] {
+        (ranked.filter { $0.playCount >= enoughPlays } + ranked.filter { $0.playCount < enoughPlays }).lazy.compactMap { Item($0) }.prefix(count).map { $0 }
+    }
+
+    /// Each similar artist, or its most played album or track, closest first.
+    static func closestByArtist(to seed: Item, similar: [SimilarArtist], in found: [SearchResult], count: Int) -> [Item] {
+        let wanted = Set(similar.map { ArtistMapNames.key($0.name) }).subtracting([ArtistMapNames.key(seed.artist), ""])
+        var best: [String: SearchResult] = [:]
+        for one in found {
+            guard let item = Item(one) else { continue }
+            let key = ArtistMapNames.key(item.artist)
+            guard wanted.contains(key) else { continue }
+            if let known = best[key], (known.playCount, one.title) >= (one.playCount, known.title) { continue }
+            best[key] = one
+        }
+        return firstChoices(closestFirst(similar, match: \.match).compactMap { best.removeValue(forKey: ArtistMapNames.key($0.name)) }, count: count)
+    }
+
+    static func closestTracks(to seed: Item, similar: [SimilarTrack], in found: [SearchResult], count: Int) -> [Item] {
+        func key(_ artist: String, _ track: String) -> String { ArtistMapNames.key(artist) + "\u{1F}" + TextNormalization.normalizeTrackTitle(track) }
+        let wanted = Set(similar.map { key($0.artist, $0.name) }).subtracting([key(seed.artist, seed.name)])
+        var best: [String: SearchResult] = [:]
+        for one in found {
+            guard let track = one.track else { continue }
+            let key = key(track.artist, track.name)
+            guard wanted.contains(key) else { continue }
+            if let known = best[key], (known.playCount, one.title) >= (one.playCount, known.title) { continue }
+            best[key] = one
+        }
+        return firstChoices(closestFirst(similar, match: \.match).compactMap { best.removeValue(forKey: key($0.artist, $0.name)) }, count: count)
     }
 }
 

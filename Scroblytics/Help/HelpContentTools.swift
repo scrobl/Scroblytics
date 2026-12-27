@@ -21,7 +21,7 @@ extension HelpContent {
                     ["[Similar Sounds](help://tool-similar-sounds)", "Music in your library like chosen seeds", "Last.fm credentials"],
                     ["[Rabbit Hole](help://tool-rabbit-hole)", "A path of recommendations from your library", "Last.fm credentials"],
                     ["[Artist Map](help://tool-artist-map)", "How your artists relate, by Last.fm’s similarity scores", "Last.fm credentials (for the first lookups)"],
-                    ["[\(SideBySide.toolName)](help://tool-side-by-side)", "The histories of two to five artists, albums or tracks on one chart", "Nothing"],
+                    ["[\(SideBySide.toolName)](help://tool-side-by-side)", "The histories of two to five artists, albums or tracks on one chart", "Nothing; Last.fm credentials for closest matches"],
                     ["[Album Turnovers](help://tool-album-turnovers)", "Albums you cycle through, and how fast", "Last.fm credentials"],
                     ["[Chart Toppers](help://tool-chart-toppers)", "The #1 per release period", "Release dates"],
                     ["[Multi-Album Tracks](help://tool-multi-album)", "Songs appearing on several albums", "Nothing"],
@@ -367,7 +367,14 @@ extension HelpContent {
             title: SideBySide.toolName,
             summary: "Lay the listening histories of two to five artists, albums or tracks over each other.",
             blocks: [
-                .paragraph("Choose **Artists**, **Albums** or **Tracks**, then **Add** two to five of them. Or choose **Compare with…** in an item’s menu (right-click it, or use the **…** button on its page): that starts a new comparison from that item and asks what to compare it with. Each kind keeps its own list, and everything covers your whole history."),
+                .paragraph("Choose **Artists**, **Albums** or **Tracks**, then get started in one of four ways, and **Add** more up to five. **Start Over** clears the list. Or choose **Compare with…** in an item’s menu (right-click it, or use the **…** button on its page): that starts a new comparison from that item and asks what to compare it with. Each kind keeps its own list, and everything covers your whole history."),
+                .table(headers: ["To start", "What it chooses"], rows: [
+                    ["Search…", "Whatever you pick"],
+                    ["My Top \(SideBySide.starters)", "Your most played"],
+                    ["Random \(SideBySide.starters)", "Any \(SideBySide.starters) you have played at least \(SideBySide.enoughPlays) times"],
+                    ["Closest Matches…", "You choose one, and the \(SideBySide.starters) in your history most like it are added. With only one item in the list, **Add Closest Matches** does the same"],
+                ]),
+                .paragraph("**Closest matches** are the ones Last.fm calls most similar, not the ones with the nearest play counts. Last.fm knows similar artists and tracks but not similar albums, so an album is matched with your most played album by each similar artist. A track with too few similar tracks in your history is filled up the same way, with your most played track by each similar artist. Anything you have played fewer than \(SideBySide.enoughPlays) times is chosen only when there is nothing better. A compilation has no artist of its own, so nothing is matched to it."),
                 .table(headers: ["Choice", "What you see"], rows: [
                     ["Running total", "Every play so far, as a rising line. The dots are milestones, such as the 100th and 1,000th play"],
                     ["Each month", "Plays in each month, **Overlaid** on one chart or in **Separate rows** on the same scale"],
@@ -381,7 +388,7 @@ extension HelpContent {
                     "**Who passed whom** gives the last time one total went past another. Changes in the opening plays are left out: the one passed must have had at least 5 plays, and a twentieth of its plays today.",
                     "**Click a name in the table** to open its page.",
                 ]),
-                .paragraph("If you played something within a month of the day your history starts, you may have known it longer than your history shows. **Since first play** says so under the chart. Plays are counted as on each item’s own page: a track counts on every album it is on, and an album includes tracks credited to its artist with a guest. Nothing is looked up online."),
+                .paragraph("If you played something within a month of the day your history starts, you may have known it longer than your history shows. **Since first play** says so under the chart. Plays are counted as on each item’s own page: a track counts on every album it is on, and an album includes tracks credited to its artist with a guest. Only the closest matches are looked up online, at Last.fm, and the answer is kept for a month."),
             ]
         ),
         HelpArticle(

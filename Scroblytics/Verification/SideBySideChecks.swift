@@ -115,6 +115,47 @@ enum SideBySideChecks {
             let top = await S.topItems(.artist, count: 2, container: container)
             check("starting from the top takes the most played, in order", top.map(\.name).first == "Artist A" && top.map(\.slot) == [0, 1], "\(top.map(\.name))")
 
+            // Other ways to start.
+            func found(_ kind: S.Kind, _ artist: String, _ name: String, _ plays: Int) -> SearchResult {
+                SearchResult(kind: kind.searchKind, title: name, subtitle: kind == .artist ? nil : artist, playCount: plays, imageURL: nil, artist: kind == .artist ? ArtistIdentity(name: artist) : nil,
+                             album: kind == .album ? AlbumIdentity(artist: artist, name: name) : nil, track: kind == .track ? TrackIdentity(artist: artist, name: name) : nil)
+            }
+            let shelf = GlobalSearchEngine.Candidates(
+                artists: [("Seed", 900), ("The Artist A", 40), ("Artist B", 3), ("Artist C & D", 15), ("Artist E", 200), ("Artist F", 700)].map { found(.artist, $0.0, $0.0, $0.1) },
+                albums: [("Seed", "Own", 90), ("The Artist A", "Lesser", 12), ("The Artist A", "Greater", 28), ("Artist B", "Few", 3), ("Artist E", "Several", 60)].map { found(.album, $0.0, $0.1, $0.2) },
+                tracks: [("Seed", "Song", 50), ("Seed", "Other Song", 30), ("Artist E", "Near", 20), ("Artist E", "Far", 25), ("The Artist A", "Hit", 11)].map { found(.track, $0.0, $0.1, $0.2) }
+            )
+            struct Down: Error {}
+            let alike = [SimilarArtist(name: "Never Played", match: 1), SimilarArtist(name: "artist a", match: 0.9), SimilarArtist(name: "Artist B", match: 0.8), SimilarArtist(name: "Seed", match: 0.75), SimilarArtist(name: "Artist E", match: 0.6), SimilarArtist(name: "Artist C and D", match: 0.7)]
+            let closest = S.Closest(similarArtists: { _ in alike }, similarTracks: { _, _ in [SimilarTrack(name: "Song", artist: "Seed", match: 1), SimilarTrack(name: "Near (Remastered)", artist: "Artist E", match: 0.5), SimilarTrack(name: "Other Song", artist: "Seed", match: 0.9), SimilarTrack(name: "Unheard", artist: "Artist E", match: 0.95)] })
+            func names(_ closest: S.Closest, _ kind: S.Kind, _ name: String, artist: String = "Seed", count: Int = 3) async -> [String]? {
+                try? await closest.items(to: S.Item(kind: kind, artist: artist, name: name), count: count, library: shelf).map(\.name)
+            }
+            let (likeArtist, likeMore, likeAlbum, likeTrack) = (await names(closest, .artist, "Seed"), await names(closest, .artist, "Seed", count: 4), await names(closest, .album, "Own"), await names(closest, .track, "Song"))
+            check("closest artists: in the history, nearest first, however the name is written, never the one asked about", likeArtist == ["The Artist A", "Artist C & D", "Artist E"], "\(likeArtist ?? [])")
+            check("…and one hardly played only makes up the number", likeMore == ["The Artist A", "Artist C & D", "Artist E", "Artist B"], "\(likeMore ?? [])")
+            check("closest albums are the most played of each similar artist", likeAlbum == ["Greater", "Several", "Few"], "\(likeAlbum ?? [])")
+            check("closest tracks are Last.fm's similar tracks, then similar artists' most played", likeTrack == ["Other Song", "Near", "Hit"], "\(likeTrack ?? [])")
+            let noTracks = S.Closest(similarArtists: { _ in alike }, similarTracks: { _, _ in throw Down() }), down = S.Closest(similarArtists: { _ in throw Down() }, similarTracks: { _, _ in throw Down() })
+            let none = S.Closest(similarArtists: { _ in [] }, similarTracks: { _, _ in throw Down() })
+            let (filled, failed, halfFailed, nothing, compilation) = (await names(noTracks, .track, "Song"), await names(down, .artist, "Seed"), await names(none, .track, "Song"), await names(none, .artist, "Seed"), await names(down, .album, "Film Songs", artist: TextNormalization.variousArtistsLabel))
+            check("a failed lookup is an error, never “nothing similar”", filled == ["Hit", "Far"] && failed == nil && halfFailed == nil && nothing == [], "\(filled ?? [])")
+            check("a compilation has no closest matches and asks nothing", compilation == [])
+            let store = SimilarityCacheStore(modelContainer: container)
+            let savedOnly = ArtistMapSavedProvider(store: store)
+            let unknown = try? await S.Closest.answer(for: "Seed", from: savedOnly)
+            await store.write(ArtistMapAnswers.cacheKey("Seed"), payload: Data(#"[{"name":"Artist E","match":0.5}]"#.utf8), now: Date().addingTimeInterval(-90 * 86400))
+            let old90 = try? await S.Closest.answer(for: "Seed", from: savedOnly)
+            check("without an account, an old saved answer is used, and none at all is an error", unknown == nil && old90?.map(\.name) == ["Artist E"])
+            var random = SeededRandom(seed: 7), seen = Set<String>(), alwaysGood = true
+            for _ in 0..<60 {
+                let picked = S.randomItems(from: shelf.artists, count: 3, using: &random)
+                alwaysGood = alwaysGood && picked.count == 3 && Set(picked.map(\.id)).count == 3 && picked.map(\.slot) == [0, 1, 2] && !picked.contains { $0.name == "Artist B" }
+                seen.formUnion(picked.map(\.name))
+            }
+            check("random picks are different items, each played enough, and all get a turn", alwaysGood && seen.count == 5, "\(seen)")
+            check("a small history still gets its random picks", S.randomItems(from: Array(shelf.artists[1...2]), count: 3, using: &random).count == 2)
+
             // Choosing.
             var chosen: [S.Item] = []
             for name in ["A", "B", "C", "a", "D", "E", "F"] { chosen = S.adding(item(name), to: chosen) }
@@ -129,6 +170,10 @@ enum SideBySideChecks {
             check("each kind keeps its own list", options.items.isEmpty && options.artists.count == 1)
             ToolFilterSettingsStore.save(options, toolId: S.toolId, context: context)
             check("the choices are remembered", ToolFilterSettingsStore.load(SideBySideView.Options.self, toolId: S.toolId, context: context, default: .init()) == options)
+            let fresh = SideBySideView.Options()
+            check("it opens on artists, each month, since first play, overlaid, as a 3-month average", fresh.kind == .artist && fresh.showing == .months && fresh.alignment == .firstPlay && fresh.smoothing == .three && !fresh.separateRows)
+            let partly = try? JSONDecoder().decode(SideBySideView.Options.self, from: Data(#"{"kind":"album","artists":[{"kind":"artist","artist":"A","name":"A","slot":0}],"showing":"total"}"#.utf8))
+            check("saved lists are kept when some choices weren't saved, and those have their defaults", partly?.kind == .album && partly?.artists.count == 1 && partly?.showing == .months && partly?.smoothing == .three)
             let router = SideBySideRouter()
             router.show(item("A"))
             check("a request from a menu is taken once", router.take()?.name == "A" && router.take() == nil)
@@ -137,11 +182,22 @@ enum SideBySideChecks {
         }
     }
 
-    /// `SCROBLYTICS_SIDEBYSIDE_REAL=1` (with `SCROBLYTICS_STORE_PATH` on a COPY of a real library and `SCROBLYTICS_OFFLINE=1`): prints what the
+    /// `SCROBLYTICS_SIDEBYSIDE_REAL=<an artist>` (with `SCROBLYTICS_STORE_PATH` on a COPY of a real library and `SCROBLYTICS_OFFLINE=1`): prints what the
     /// tool says of the most played items, to compare with an independent count. The output holds the library's own names: never save it in the project.
     @MainActor
     private static func runReal(container: ModelContainer) {
         HeadlessTask.run("sidebyside-real") {
+            // The closest matches of the artist named in the variable, from saved answers only.
+            let library = await GlobalSearchIndex.shared.current(container: container)
+            let named = ProcessInfo.processInfo.environment["SCROBLYTICS_SIDEBYSIDE_REAL"] ?? ""
+            for kind in SideBySide.Kind.allCases {
+                guard let seed = library.values(kind.searchKind).filter({ SideBySide.Item($0)?.artist == named }).max(by: { $0.playCount < $1.playCount }).flatMap({ SideBySide.Item($0) }) else { continue }
+                let store = SimilarityCacheStore(modelContainer: container)
+                let closest = SideBySide.Closest(similarArtists: { try await SideBySide.Closest.answer(for: $0, from: ArtistMapSavedProvider(store: store)) }, similarTracks: { _, _ in [] })
+                let items = try await closest.items(to: seed, count: SideBySide.starters, library: library)
+                print("CLOSEST\t\(kind.rawValue)\t\(seed.name)\t\(items.map { "\($0.name) (\($0.artist))" }.joined(separator: "; "))")
+                print("RANDOM\t\(kind.rawValue)\t\(await SideBySide.randomItems(kind, count: SideBySide.starters, container: container).map { "\($0.name) (\($0.artist))" }.joined(separator: "; "))")
+            }
             for kind in SideBySide.Kind.allCases {
                 let items = await SideBySide.topItems(kind, count: 5, container: container)
                 for round in 1...2 {
@@ -187,9 +243,8 @@ enum SideBySideChecks {
             }
             typealias Options = SideBySideView.Options
             let cases: [(String, Options, Int, Bool)] = [
-                ("total", Options(), 4, false), ("total-five-focus", Options(), 5, true), ("total-since", Options(alignment: .firstPlay), 5, false),
-                ("months", Options(showing: .months), 4, false), ("months-exact-focus", Options(showing: .months, smoothing: .none), 4, true),
-                ("months-since", Options(showing: .months, alignment: .firstPlay), 5, false),
+                ("defaults", Options(), 5, false), ("total", Options(showing: .total, alignment: .date), 4, false),
+                ("months", Options(alignment: .date, smoothing: .six), 4, false),
                 ("rows", Options(showing: .months, smoothing: .none, separateRows: true), 4, false), ("albums", Options(kind: .album), 2, false), ("one", Options(kind: .track), 1, false),
             ]
             for (name, options, count, focused) in cases {
@@ -198,8 +253,9 @@ enum SideBySideChecks {
                 for (dark, width) in [(true, 1000), (false, 1000), (true, 520)] as [(Bool, CGFloat)] {
                     let view = VStack(alignment: .leading, spacing: 16) {
                         PageSettingsHeader(LocalizedStringKey(SideBySide.toolName)) { SideBySideControls(options: .constant(options)) }
-                        SideBySideItemsBar(items: made.series.map(\.item), comparison: made, kind: options.kind, focus: .constant(focus), onAdd: {}, onRemove: { _ in })
-                        SideBySideResults(comparison: made, options: .constant(options), focus: focus, needsAnother: count < 2, onOpen: { _ in })
+                        SideBySideItemsBar(items: made.series.map(\.item), comparison: made, kind: options.kind, focus: .constant(focus), onAdd: {}, onRemove: { _ in }, onStartOver: {})
+                        SideBySideResults(comparison: made, options: .constant(options), focus: focus, needsAnother: count < 2, onClosest: {}, onOpen: { _ in })
+                        if count == 1 { ContentUnavailableView { Label("Choose what to compare", systemImage: SideBySide.symbol) } actions: { SideBySideStarters(kind: options.kind, onSearch: {}, onTop: {}, onRandom: {}, onClosest: {}) } }
                     }
                     .padding(16).frame(width: width).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, dark ? .dark : .light)
                     let host = NSHostingView(rootView: view)

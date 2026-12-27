@@ -18,10 +18,14 @@ struct SideBySideView: View {
         var artists: [SideBySide.Item] = []
         var albums: [SideBySide.Item] = []
         var tracks: [SideBySide.Item] = []
-        var showing = Showing.total
-        var alignment = SideBySide.Alignment.date
-        var smoothing = SideBySide.Smoothing.six
+        var showing = Showing.months
+        var alignment = SideBySide.Alignment.firstPlay
+        var smoothing = SideBySide.Smoothing.three
         var separateRows = false
+
+        enum CodingKeys: String, CodingKey {
+            case kind, artists, albums, tracks, showing = "view", alignment = "lineUp", smoothing = "average", separateRows = "rows"
+        }
 
         var items: [SideBySide.Item] {
             get { kind == .artist ? artists : kind == .album ? albums : tracks }
@@ -53,6 +57,10 @@ struct SideBySideView: View {
     @State private var hasLoaded = false
     @State private var refresh = 0
     @State private var errorMessage: String?
+    /// The item chosen next in the search is one to find the closest matches of.
+    @State private var findsClosest = false
+    @State private var isFindingClosest = false
+    @State private var closestMessage: String?
 
     var body: some View {
         ScrollView {
@@ -65,9 +73,14 @@ struct SideBySideView: View {
                 PageSettingsHeader(LocalizedStringKey(SideBySide.toolName)) { SideBySideControls(options: $options) }
                 SideBySideItemsBar(
                     items: options.items, comparison: comparison, kind: options.kind, focus: $focus,
-                    onAdd: { isChoosing = true }, onRemove: remove
+                    onAdd: { search() }, onRemove: remove, onStartOver: startOver
                 )
                 if let errorMessage { Text(errorMessage).font(AppTypography.compactMetadata).foregroundStyle(.red) }
+                if isFindingClosest {
+                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Finding the closest matches…") }.font(AppTypography.metadata).foregroundStyle(.secondary)
+                } else if let closestMessage {
+                    Text(closestMessage).font(AppTypography.metadata).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
                 content
             }
             .padding(16)
@@ -87,6 +100,7 @@ struct SideBySideView: View {
         .onChange(of: options) { old, new in
             if isReady { ToolFilterSettingsStore.save(new, toolId: SideBySide.toolId, context: modelContext) }
             if old.kind != new.kind { focus = nil }
+            if old.kind != new.kind || old.items != new.items { closestMessage = nil }
         }
         .onChange(of: router?.request?.id) { if isReady { takeRequest() } }
         .onReceive(NotificationCenter.historyOrNamesChanged) { _ in refresh += 1 }
@@ -100,14 +114,14 @@ struct SideBySideView: View {
             } description: {
                 Text("Pick two to five \(options.kind.plural.lowercased()) to see their listening histories on one chart.")
             } actions: {
-                Button("Add…") { isChoosing = true }
-                Button("Start With My Top 3") { startWithTop() }
+                SideBySideStarters(kind: options.kind, onSearch: { search() }, onTop: startWithTop, onRandom: startWithRandom, onClosest: { search(thenFindClosest: true) })
             }
             .frame(maxWidth: .infinity, minHeight: 240)
         } else if let comparison {
             SideBySideResults(
                 comparison: comparison, options: $options, focus: focus,
                 needsAnother: options.items.count < SideBySide.fewest,
+                onClosest: isFindingClosest ? nil : { if let only = options.items.first { addClosest(to: only) } },
                 onOpen: open
             )
         } else if hasLoaded, !isLoading {
@@ -120,9 +134,41 @@ struct SideBySideView: View {
 
     // MARK: Choosing
 
+    private func search(thenFindClosest: Bool = false) {
+        findsClosest = thenFindClosest
+        isChoosing = true
+    }
+
     private func choose(_ result: SearchResult) {
         guard let item = SideBySide.Item(result) else { return }
         options.items = SideBySide.adding(item, to: options.items)
+        if findsClosest { findsClosest = false; addClosest(to: item) }
+    }
+
+    private func startOver() {
+        options.items = []
+        focus = nil
+    }
+
+    /// Adds what is most like `seed`, the only item so far.
+    private func addClosest(to seed: SideBySide.Item) {
+        guard !isFindingClosest else { return }
+        isFindingClosest = true
+        closestMessage = nil
+        Task {
+            defer { isFindingClosest = false }
+            var found: [SideBySide.Item] = [], message: String?
+            do {
+                let library = await GlobalSearchIndex.shared.current(container: modelContainer)
+                found = try await SideBySide.Closest(container: modelContainer).items(to: seed, count: SideBySide.starters, library: library)
+                if found.isEmpty { message = "Nothing in your history is among what Last.fm calls similar to \(seed.name). You can still add others yourself." }
+            } catch {
+                message = "Couldn’t find the closest matches. \(error.localizedDescription)"
+            }
+            // Something may have been added or removed, or another kind picked, while Last.fm answered.
+            guard options.items.map(\.id) == [seed.id] else { return }
+            if found.isEmpty { closestMessage = message } else { options.items = found.reduce(options.items) { SideBySide.adding($1, to: $0) } }
+        }
     }
 
     private func remove(_ item: SideBySide.Item) {
@@ -138,16 +184,24 @@ struct SideBySideView: View {
         asked.items = SideBySide.adding(item, to: [])
         options = asked
         focus = nil
-        isChoosing = true
+        search()
     }
 
     private func startWithTop() {
+        start { await SideBySide.topItems($0, count: SideBySide.starters, container: modelContainer) }
+    }
+
+    private func startWithRandom() {
+        start { await SideBySide.randomItems($0, count: SideBySide.starters, container: modelContainer) }
+    }
+
+    private func start(with choose: @escaping (SideBySide.Kind) async -> [SideBySide.Item]) {
         let kind = options.kind
         Task {
-            let top = await SideBySide.topItems(kind, count: 3, container: modelContainer)
+            let items = await choose(kind)
             // Something may have been chosen, or another kind picked, while the list was read.
             guard options.kind == kind, options.items.isEmpty else { return }
-            options.items = top
+            options.items = items
         }
     }
 
@@ -177,6 +231,44 @@ struct SideBySideView: View {
             hasLoaded = true
         }
         isLoading = false
+    }
+}
+
+extension SideBySideView.Options {
+    /// A choice that wasn't saved has its default, so one added later never loses the others.
+    init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        self.init()
+        kind = try saved.decodeIfPresent(SideBySide.Kind.self, forKey: .kind) ?? kind
+        artists = try saved.decodeIfPresent([SideBySide.Item].self, forKey: .artists) ?? artists
+        albums = try saved.decodeIfPresent([SideBySide.Item].self, forKey: .albums) ?? albums
+        tracks = try saved.decodeIfPresent([SideBySide.Item].self, forKey: .tracks) ?? tracks
+        showing = try saved.decodeIfPresent(SideBySideView.Showing.self, forKey: .showing) ?? showing
+        alignment = try saved.decodeIfPresent(SideBySide.Alignment.self, forKey: .alignment) ?? alignment
+        smoothing = try saved.decodeIfPresent(SideBySide.Smoothing.self, forKey: .smoothing) ?? smoothing
+        separateRows = try saved.decodeIfPresent(Bool.self, forKey: .separateRows) ?? separateRows
+    }
+}
+
+/// The ways to get started when nothing is chosen.
+struct SideBySideStarters: View {
+    let kind: SideBySide.Kind
+    let onSearch: () -> Void
+    let onTop: () -> Void
+    let onRandom: () -> Void
+    let onClosest: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) { buttons }
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        let one = kind.rawValue, many = kind.plural.lowercased()
+        Button("Search…", action: onSearch).help("Choose the \(many) yourself")
+        Button("My Top \(SideBySide.starters)", action: onTop).help("Your most played \(many)")
+        Button("Random \(SideBySide.starters)", action: onRandom).help("Any \(SideBySide.starters) \(many) you have played at least \(SideBySide.enoughPlays) times")
+        Button("Closest Matches…", action: onClosest).help("Choose one \(one), and the \(many) in your history most like it are added, by Last.fm’s similar \(kind == .track ? "tracks" : "artists")")
     }
 }
 
@@ -217,6 +309,7 @@ struct SideBySideItemsBar: View {
     @Binding var focus: String?
     let onAdd: () -> Void
     let onRemove: (SideBySide.Item) -> Void
+    let onStartOver: () -> Void
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -227,6 +320,9 @@ struct SideBySideItemsBar: View {
                     .controlSize(.large)
                     .disabled(items.count >= SideBySide.most)
                     .help(items.count >= SideBySide.most ? "Five is the most that can be compared at once." : "Add another to the chart")
+                Button("Start Over", action: onStartOver)
+                    .controlSize(.large)
+                    .help("Clear these \(kind.plural.lowercased()) and choose again")
             }
         }
     }
@@ -266,12 +362,19 @@ struct SideBySideResults: View {
     @Binding var options: SideBySideView.Options
     let focus: String?
     let needsAnother: Bool
+    /// nil while the closest matches are being found.
+    var onClosest: (() -> Void)?
     let onOpen: (SideBySide.Item) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if needsAnother {
-                Text("Add at least one more to compare.").font(AppTypography.metadata).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    Text("Add at least one more to compare.").font(AppTypography.metadata).foregroundStyle(.secondary)
+                    if let onClosest, let kind = comparison.series.first?.item.kind {
+                        Button("Add Closest Matches", action: onClosest).help("Adds up to \(SideBySide.starters) \(kind.plural.lowercased()) from your history that are most like this one, by Last.fm’s similar \(kind == .track ? "tracks" : "artists")")
+                    }
+                }
             }
             if !comparison.missing.isEmpty {
                 Text("No plays in your history: \(comparison.missing.map(\.name).formatted(.list(type: .and))).").font(AppTypography.metadata).foregroundStyle(.secondary)

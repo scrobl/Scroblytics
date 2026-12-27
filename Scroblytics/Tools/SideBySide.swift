@@ -348,9 +348,13 @@ enum SideBySide {
         /// For each month, the average of it and the two before it; nil where those aren't all whole months.
         let averages: [Double?]
         /// Which way the average was going from the month before to this one: 1, -1, or 0 when steady.
-        let direction: [Int]
-        /// The least change that counts, in plays a month: a track is played far less than an artist.
+        var direction: [Int]
+        /// The least change that counts, in plays a month: a track is played far less than an artist, and a wobble in a much played one
+        /// can be larger than all there is to another.
         let least: Double
+
+        /// Whether going from one average to another is a clear change: enough plays, and at least a quarter.
+        func isClear(from before: Double, to now: Double) -> Bool { abs(now - before) >= least && abs(now - before) >= 0.25 * max(now, before) }
     }
 
     private static func trend(_ series: Series, in comparison: Comparison) -> Trend {
@@ -359,12 +363,12 @@ enum SideBySide {
             guard month - span + 1 >= comparison.firstWholeMonth, month < count - 1 else { return nil }
             return Double(series.months[(month - span + 1)...month].reduce(0, +)) / Double(span)
         }
-        let peak = averages.compactMap(\.self).max() ?? 0, least: Double = series.item.kind == .artist ? 4 : series.item.kind == .album ? 2 : 1
+        let peak = averages.compactMap(\.self).max() ?? 0, fewest: Double = series.item.kind == .artist ? 4 : series.item.kind == .album ? 2 : 1
+        var trend = Trend(averages: averages, direction: [], least: max(fewest, 0.15 * peak))
         // Against the three months before, which share no plays with these. Small wobbles are left out.
         let turns = averages.indices.map { month -> Int in
             guard month >= span, let now = averages[month], let before = averages[month - span] else { return 0 }
-            let change = now - before
-            return abs(change) >= max(least, 0.15 * peak) && abs(change) >= 0.25 * max(now, before) ? (change > 0 ? 1 : -1) : 0
+            return trend.isClear(from: before, to: now) ? (now > before ? 1 : -1) : 0
         }
         var direction = [Int](repeating: 0, count: count), painted = 0, month = 0
         while month < count {
@@ -376,7 +380,8 @@ enum SideBySide {
             painted = last
             month = last + 1
         }
-        return Trend(averages: averages, direction: direction, least: least)
+        trend.direction = direction
+        return trend
     }
 
     private static func swaps(_ a: Item, _ first: Trend, _ b: Item, _ second: Trend) -> [Swap] {
@@ -388,12 +393,13 @@ enum SideBySide {
             while last + 1 < count, first.direction[last + 1] == first.direction[month], second.direction[last + 1] == second.direction[month] { last += 1 }
             let aRises = first.direction[month] > 0, (up, down) = aRises ? (first, second) : (second, first)
             // The two stretches rarely match exactly. Of what they share, take the part with the most change, the shortest if several have it,
-            // which leaves off months at either end when nothing moved. It must be a real change for both.
+            // which leaves off months at either end when nothing moved. Within it both must have clearly changed: two turns that only
+            // brush past each other are no swap.
             var most: Swap?
             for start in (month - 1)..<last {
                 for end in (start + 1)...last {
                     guard let low = up.averages[start], let high = up.averages[end], let top = down.averages[start], let bottom = down.averages[end],
-                          high - low >= up.least, top - bottom >= down.least else { continue }
+                          high > low, top > bottom, up.isClear(from: low, to: high), down.isClear(from: top, to: bottom) else { continue }
                     let swap = Swap(from: start, through: end, riser: aRises ? a : b, faller: aRises ? b : a, rose: low...high, fell: bottom...top)
                     let gain = swap.size - (most?.size ?? 0)
                     if gain > 1e-9 || (gain > -1e-9 && end - start < most.map { $0.through - $0.from } ?? .max) { most = swap }

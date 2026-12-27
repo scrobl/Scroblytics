@@ -106,6 +106,10 @@ enum SideBySideChecks {
             let there = [10, 10, 10, 20, 30, 40, 40, 40, 40, 30, 20, 10, 10, 10]
             check("…and back again is a second swap", S.mostSwaps(race(there + [0], there.map { 50 - $0 } + [0]))?.swaps.map(\.riser.name) == ["Artist A", "Artist B"])
             check("rising together, or one steady, is not a swap", S.mostSwaps(race(rising, rising)) == nil && S.mostSwaps(race(rising, [Int](repeating: 20, count: 14))) == nil)
+            // One climbs from month 4 to 8, the other drops from month 8: they share only the tail of one and the start of the other.
+            let brushing = S.mostSwaps(race([40, 40, 40, 40, 60, 80, 100, 100, 100, 104, 104, 104, 104, 0], [100, 100, 100, 100, 100, 100, 100, 96, 70, 40, 40, 40, 40, 0]))
+            check("two turns that only brush past each other are not a swap", brushing == nil, "\(String(describing: brushing))")
+            check("in every swap both changed by at least a quarter within the stretch", (S.mostSwaps(race(there + [0], there.map { 50 - $0 } + [0]))?.swaps ?? []).allSatisfy { $0.rose.lowerBound <= 0.75 * $0.rose.upperBound && $0.fell.lowerBound <= 0.75 * $0.fell.upperBound })
             check("wobbles are not swaps", S.mostSwaps(race([20, 22, 20, 22, 20, 22, 20, 22, 20, 22, 20, 22, 0], [22, 20, 22, 20, 22, 20, 22, 20, 22, 20, 22, 20, 0])) == nil)
             let evenly = [Int](repeating: 20, count: 14)
             check("the month under way never makes a swap", S.mostSwaps(race(evenly + [90], evenly + [0])) == nil && S.mostSwaps(race([Int](evenly.dropLast()) + [90, 0], [Int](evenly.dropLast()) + [0, 0])) != nil)
@@ -293,6 +297,7 @@ enum SideBySideChecks {
             for kind in SideBySide.Kind.allCases {
                 let played = await GlobalSearchIndex.shared.current(container: container).values(kind.searchKind).sorted { $0.playCount > $1.playCount }.lazy.compactMap { SideBySide.Item($0) }.prefix(25)
                 guard let made = SideBySide.compare(Array(played), history: try await ScrobbleHistoryCache.shared.canonicalSnapshots(container: container), now: Date()) else { continue }
+                for one in made.series { print("MONTHS\t\(kind.rawValue)\t\(made.firstWholeMonth)\t\(one.item.name)\t\(one.months.map(String.init).joined(separator: ","))") }
                 for (index, a) in made.series.enumerated() {
                     for b in made.series.dropFirst(index + 1) {
                         let two = SideBySide.Comparison(historyStart: made.historyStart, now: made.now, monthStarts: made.monthStarts, firstWholeMonth: made.firstWholeMonth, series: [a, b], missing: [])

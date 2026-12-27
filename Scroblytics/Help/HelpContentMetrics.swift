@@ -95,6 +95,26 @@ extension HelpContent {
             ]
         ),
         HelpArticle(
+            id: "metrics-patterns",
+            title: "Listening patterns",
+            summary: "What Steady, Peaked and faded, In rotation and the other song labels mean.",
+            blocks: [
+                .paragraph("A listening pattern says how a song’s plays are spread over the time you have known it. It is worked out from **every play in your history**, so the page’s or query’s period doesn’t change it. It is shown on a [track’s page](help://screen-detail-pages) and is a [Query field](help://fields-engagement)."),
+                .paragraph("The **peak** is the song’s busiest 90 days. It counts as one from 8 plays. It **stands out** when the average 90 days outside it have at most 18% as many plays."),
+                .table(headers: ["Label", "When"], rows: [
+                    ["**Current obsession**", "At least 8 plays in the last 90 days, and at least half as many as at its peak. A song you’ve known for a year or more also needs a peak that stands out."],
+                    ["**New favorite**", "First played in the last year, with a peak, but no longer a current obsession."],
+                    ["**Peaked and faded**", "The peak stands out, ended at least 180 days ago, and the last year averaged at most 15% of it per 90 days."],
+                    ["**Rediscovered**", "The peak stands out and began a year or more after the first play, and it hasn’t faded."],
+                    ["**Steady**", "20 plays or more, with a play in at least half of the three-month stretches since the first one."],
+                    ["**In rotation**", "5 to 19 plays that keep coming back: in at least 60% of the three-month stretches that many plays could have reached, the last of them within a year."],
+                ]),
+                .paragraph("The first row that fits is used. A song known for less than a year without a peak, one with fewer than 5 plays, or one that fits no row has no label."),
+                .callout(.note, "Your history starts with your first scrobble. A song you already loved by then can look as if it peaked in those first months."),
+                .paragraph("The fields **Steadiness**, **Busiest 90 days’ share** and **Usual level** give the numbers to sort or filter by. “In rotation” is not the [Loyalty chart](help://metrics-distribution)’s Background group, which compares songs with each other within a period."),
+            ]
+        ),
+        HelpArticle(
             id: "metrics-velocity",
             title: "Most Recent, Most Often",
             summary: "New discoveries that you play a lot.",

@@ -63,6 +63,8 @@ struct TrackDetailView: View {
                     timeListenedSeconds: model.resolvedDuration.map { $0 * (model.stats?.plays ?? 0) },
                     // The yearly ranks are the song's across every album, so they step aside while one album is shown.
                     yearlyTopRanks: model.activeAlbum == nil ? model.yearlyTopRanks : [],
+                    // So is the pattern, which also covers all of the song's history whatever period is chosen.
+                    playPattern: model.activeAlbum == nil ? model.playPattern : nil,
                     onToggleLoved: { Task { await model.toggleLoved(range: range) } },
                     isTogglingLoved: model.isTogglingLoved,
                     onCorrectName: { correctingName = true },
@@ -117,7 +119,8 @@ struct TrackDetailView: View {
             async let weather: Void = model.loadWeather()
             async let lean: Void = model.loadWeatherLean(range: current)
             async let music: Void = model.loadAppleMusic()
-            _ = await (ranks, tags, duration, release, weather, lean, music)
+            async let pattern: Void = model.loadPlayPattern()
+            _ = await (ranks, tags, duration, release, weather, lean, music, pattern)
             if !Task.isCancelled { model.markLoaded(loadID) }
         }
         .onChange(of: settings.selectedRangeId) { reloadForRange() }
@@ -174,6 +177,7 @@ struct TrackDetailView: View {
         model.loadOldestScrobbleDate()
         reloadForRange()
         await model.loadYearlyTopRanks()
+        await model.loadPlayPattern()
         await model.loadReleaseDate()
     }
 }

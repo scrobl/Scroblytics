@@ -130,6 +130,10 @@ enum HelpFieldDefinitions {
     // MARK: Engagement pattern
 
     private static let engagement: [String: String] = [
+        "playPattern": "How a song’s plays are spread over your whole history: **Steady**, **Peaked and faded**, **In rotation**, **Rediscovered**, **New favorite** or **Current obsession**, as on the song’s page. The query’s period doesn’t change it. No value when the song is too new, has too few plays or has no clear pattern. See [Listening patterns](help://metrics-patterns).",
+        "steadiness": "Three-month stretches with at least one play ÷ all the three-month stretches since the song’s first play, over your whole history. Shown as a percentage, typed as a fraction: 0.5 means half of them. A new song has only one stretch, so it reads 100%.",
+        "peakShare": "Plays in the song’s busiest 90 days ÷ all its plays, over your whole history. Shown as a percentage, typed as a fraction. 100% means every play came in one stretch.",
+        "usualLevel": "The average number of plays per 90 days outside the song’s busiest 90 days ÷ the plays in them, over your whole history. Shown as a percentage, typed as a fraction. 0% means it was never played outside its peak; a low value means one big peak and little since.",
         "turnoverCycles": "How many times you have listened all the way through the album: a cycle completes when every track on the album’s tracklist has been played at least once since the last completion. Needs the tracklist to be looked up first. Albums with fewer than two tracks have no value. See [Album Turnover](help://metrics-turnover).",
         "turnoverRate": "The median number of days a completed cycle took, from its first qualifying play to the play that completed it. No value if you haven’t completed one.",
         "turnoverLast": "The date of the play that completed the most recent cycle. No value if none.",

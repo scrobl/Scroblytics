@@ -40,7 +40,7 @@ extension HelpContent {
                     blocks: [.fieldGroup(.volume)]),
         HelpArticle(id: "fields-rank", title: "Rank & momentum", summary: "Rank by plays, change against another period, and climbing.",
                     blocks: [.fieldGroup(.ranking)]),
-        HelpArticle(id: "fields-engagement", title: "Engagement pattern", summary: "How completely and how often you cycle through an album.",
+        HelpArticle(id: "fields-engagement", title: "Engagement pattern", summary: "How a song’s plays are spread over time, and how completely you cycle through an album.",
                     blocks: [.fieldGroup(.engagement)]),
         HelpArticle(id: "fields-recency", title: "Recency", summary: "When you first and last played something, and how far apart.",
                     blocks: [.fieldGroup(.recency)]),

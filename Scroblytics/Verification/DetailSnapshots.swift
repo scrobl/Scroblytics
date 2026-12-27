@@ -19,11 +19,12 @@ enum DetailSnapshots {
     }
 
     @MainActor
-    static func trackCard(stats: EntityStats?, facts: [DetailFact], name: String = "Track Title") -> some View {
+    static func trackCard(stats: EntityStats?, facts: [DetailFact], name: String = "Track Title", pattern: PlayPatternStats? = nil,
+        ranks: [TopChartsEngine.YearlyRank] = [TopChartsEngine.YearlyRank(year: 2024, rank: 3), TopChartsEngine.YearlyRank(year: 2022, rank: 9)]) -> some View {
         DetailHeaderCard(
             entity: .track, name: name, subtitle: "Artist A", tertiary: "Album Name", imageURL: nil, stats: stats,
             errorMessage: nil, metric: .scrobbles, timeListenedSeconds: 142 * 224,
-            yearlyTopRanks: [TopChartsEngine.YearlyRank(year: 2024, rank: 3), TopChartsEngine.YearlyRank(year: 2022, rank: 9)],
+            yearlyTopRanks: ranks, playPattern: pattern,
             onToggleLoved: {}, facts: facts, sharePeriodLabel: "Last 12 months"
         ) {
             VStack(alignment: .leading, spacing: 6) {
@@ -529,6 +530,35 @@ enum DetailSnapshots {
                     await render(albumCard(stats: sampleStats(loved: false), turnover: .ready(sampleTurnover())), width: width, dark: dark, container: container, to: base.appending(path: "album-ready-\(Int(width))-\(mode).png"))
                     await render(albumCard(stats: sampleStats(loved: false), turnover: .ready(sampleTurnover(ambiguous: true))), width: width, dark: dark, container: container, to: base.appending(path: "album-uncertain-\(Int(width))-\(mode).png"))
                     await render(albumCard(stats: nil, turnover: .loading), width: width, dark: dark, container: container, to: base.appending(path: "album-loading-\(Int(width))-\(mode).png"))
+                }
+            }
+            // The listening pattern under a song's name, one song per pattern.
+            let now = Date()
+            func days(_ count: Int, _ from: Double, _ to: Double) -> [Double] { (0..<count).map { from + (to - from) * Double($0) / Double(max(1, count - 1)) } }
+            let patterns: [(PlayPattern, [Double])] = [
+                (.faded, days(30, 1400, 1340) + days(8, 1200, 40)), (.steady, days(40, 1500, 10)), (.inRotation, days(9, 1500, 10)),
+                (.rediscovered, days(4, 1500, 500) + days(15, 200, 130) + days(4, 80, 10)), (.newFavorite, days(20, 300, 240) + days(3, 100, 10)), (.obsession, days(12, 60, 2)),
+            ]
+            for (pattern, ago) in patterns {
+                let stats = PlayPatternStats(times: ago.map { now.addingTimeInterval(-$0 * 86400) }.sorted(), now: now)
+                for (width, dark) in [(1100, true), (1100, false), (560, true), (440, false)] as [(CGFloat, Bool)] {
+                    await render(trackCard(stats: sampleStats(), facts: loaded, pattern: stats), width: width, dark: dark, container: container, to: base.appending(path: "track-pattern-\(pattern)-\(Int(width))-\(dark ? "dark" : "light").png"))
+                }
+            }
+            // A crowded page: medals for many years, every milestone, a long name and the pattern together.
+            let crowded = PlayPatternStats(times: (days(60, 5400, 5320) + days(12, 5200, 40)).map { now.addingTimeInterval(-$0 * 86400) }.sorted(), now: now)
+            let plain = sampleStats()
+            let crowdedStats = EntityStats(
+                plays: 1392, firstScrobble: now.addingTimeInterval(-86400 * 5400), lastScrobble: plain.lastScrobble, imageURL: nil, loved: plain.loved, trend: plain.trend,
+                milestones: MilestonesEngine.EntityMilestones(
+                    achieved: [10, 25, 50, 100, 250, 500, 1000].enumerated().map { (milestone: $1, achievedAt: now.addingTimeInterval(-86400 * Double(3000 - $0 * 400)), firstAt: now.addingTimeInterval(-86400 * 5400)) },
+                    upcoming: (next: 2500, remaining: 1108, etaDays: 1900)
+                )
+            )
+            for medals in [6, 18] {
+                let ranks = (0..<medals).map { TopChartsEngine.YearlyRank(year: 2025 - $0, rank: 25 - $0) }
+                for (width, dark) in [(1100, true), (900, false), (700, true), (560, false), (440, true)] as [(CGFloat, Bool)] {
+                    await render(trackCard(stats: crowdedStats, facts: loaded, name: medals == 6 ? "Track Title" : "A Track Title That Goes On For Quite A While (Live Version)", pattern: crowded, ranks: ranks), width: width, dark: dark, container: container, to: base.appending(path: "track-crowded-\(medals)-\(Int(width)).png"))
                 }
             }
             // The switch and line on a song's page opened from an album's track list, in the three states it says something different in.

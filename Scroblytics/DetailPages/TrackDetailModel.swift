@@ -25,6 +25,8 @@ final class TrackDetailModel {
     var stats: EntityStats?
     var errorMessage: String?
     var yearlyTopRanks: [TopChartsEngine.YearlyRank] = []
+    /// How the song's plays are spread over all of its history (not the page's period).
+    var playPattern: PlayPatternStats?
     var scrobbleHistory: [ScrobbleHistoryEntry] = []
     /// The weather for each play's hour, when weather is turned on and downloaded (Settings › Weather); empty otherwise.
     var weather = WeatherSnapshot.empty
@@ -65,6 +67,7 @@ final class TrackDetailModel {
         weatherLean = .unavailable
         errorMessage = nil
         yearlyTopRanks = []
+        playPattern = nil
         scrobbleHistory = []
         communityTags = .loading
         yourTags = .loading
@@ -143,6 +146,14 @@ final class TrackDetailModel {
         let ranks = (try? await TopChartsEngine.fetchYearlyTopRanks(container: context.container, entity: .track, name: requested.name, artist: requested.artist)) ?? []
         guard !Task.isCancelled, identity.id == requested.id else { return }
         yearlyTopRanks = ranks
+    }
+
+    func loadPlayPattern() async {
+        guard let context else { return }
+        let requested = identity
+        let loaded = await PlayPatternEngine.load(container: context.container, artist: requested.artist, track: requested.name)
+        guard !Task.isCancelled, identity.id == requested.id else { return }
+        playPattern = loaded
     }
 
     /// Community tags need only the read key, and a person's own tags are public too, so both load whether or not Track Actions is

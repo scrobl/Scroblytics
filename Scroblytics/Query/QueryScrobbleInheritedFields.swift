@@ -11,7 +11,7 @@ extension QueryFieldRegistry {
         (.track, [
             "plays", "allTimePlays", "playsInLast", "playRank", "timeListened", "firstPlayed", "lastPlayed", "daysSinceFirstPlayed", "daysSinceLastPlayed",
             "loved", "flagged", "inAppleLibrary", "tags", "myTags", "duration", "bpm", "tempoBucket", "musicalKey", "timeSignature",
-            "releaseYear", "releaseDate", "popularityScore", "popular", "popularForArtist",
+            "releaseYear", "releaseDate", "popularityScore", "popular", "popularForArtist", "playPattern",
         ]),
         (.album, ["plays", "allTimePlays", "firstPlayed", "lastPlayed", "tags", "myTags", "releaseYear", "releaseDate", "popularityScore", "popular"]),
         (.artist, ["plays", "allTimePlays", "playRank", "timeListened", "firstPlayed", "lastPlayed", "tags", "myTags", "popularityScore", "popular"]),

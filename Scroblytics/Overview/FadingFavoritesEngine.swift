@@ -88,24 +88,8 @@ enum FadingFavoritesEngine {
         result.reserveCapacity(groups.count)
         for (key, group) in groups {
             let times = group.map(\.playedAt) // ascending, since `all` was fetched sorted and append preserves order
-            guard !times.isEmpty else { continue }
-
-            // Peak density: most plays in any span `windowSecs` long (sliding window, two-pointer).
-            // The window's actual bounds (not just its count) are tracked as a side effect of the same
-            // pass, at no extra asymptotic cost.
-            var left = 0
-            var peakCount = 0
-            var peakWindowStart = times[0]
-            var peakWindowEnd = times[0]
-            for right in 0..<times.count {
-                while times[right].timeIntervalSince(times[left]) >= windowSecs { left += 1 }
-                let count = right - left + 1
-                if count > peakCount {
-                    peakCount = count
-                    peakWindowStart = times[left]
-                    peakWindowEnd = times[right]
-                }
-            }
+            // Peak density: most plays in any span `windowSecs` long.
+            guard let peak = PeakWindow.find(in: times, seconds: windowSecs) else { continue }
 
             var recentCount = 0
             var i = times.count - 1
@@ -125,8 +109,8 @@ enum FadingFavoritesEngine {
 
             result.append(FadingFavoriteStats(
                 track: key.track, artist: key.artist, album: bestAlbum, imageURL: image,
-                totalPlaycount: times.count, peakPlaycount: peakCount,
-                peakWindowStart: peakWindowStart, peakWindowEnd: peakWindowEnd,
+                totalPlaycount: times.count, peakPlaycount: peak.count,
+                peakWindowStart: peak.start, peakWindowEnd: peak.end,
                 recentPlaycount: recentCount, lastPlayed: times.last!
             ))
         }

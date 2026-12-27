@@ -22,6 +22,8 @@ struct DetailHeaderCard<Tags: View>: View {
     let metric: TopChartsMetric
     var timeListenedSeconds: Int? = nil
     var yearlyTopRanks: [TopChartsEngine.YearlyRank] = []
+    /// Tracks only: how its plays are spread over all of its history; the label and its numbers show when there is a clear pattern.
+    var playPattern: PlayPatternStats? = nil
     /// Tracks only: makes the loved heart interactive.
     var onToggleLoved: (() -> Void)? = nil
     var isTogglingLoved = false
@@ -156,7 +158,8 @@ struct DetailHeaderCard<Tags: View>: View {
             if let tertiary {
                 Text(tertiary).font(AppTypography.entityTertiary).foregroundStyle(.tertiary).lineLimit(2)
             }
-            if !yearlyTopRanks.isEmpty {
+            let pattern = playPattern?.pattern
+            if !yearlyTopRanks.isEmpty || pattern != nil {
                 TagFlowLayout(spacing: 6) {
                     ForEach(yearlyTopRanks) { entry in
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -168,8 +171,16 @@ struct DetailHeaderCard<Tags: View>: View {
                         .foregroundStyle(Color.purple)
                         .background(Color.purple.opacity(0.15), in: Capsule())
                     }
+                    if let pattern { PlayPatternChip(pattern: pattern) }
                 }
                 .padding(.top, 4)
+            }
+            if let playPattern, let pattern {
+                Text(playPattern.explanation(for: pattern))
+                    .font(AppTypography.supporting).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    // Asks for a short line and wraps, so it neither narrows the trend nor changes which header layout fits.
+                    .frame(idealWidth: 270, maxWidth: .infinity, alignment: .leading)
             }
         }
     }

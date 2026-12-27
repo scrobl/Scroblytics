@@ -283,6 +283,17 @@ enum HelpClaimChecks {
             check("typing 0.25 (a fraction) keeps a track at 20%", matchedFraction["fd"] != nil)
         }
 
+        // Listening patterns: 10 plays in the busiest stretch, then 2 more over the rest of two years.
+        do {
+            let plays = (1...10).map { play("lp", date(2024, 1, $0)) } + [play("lp", date(2024, 8, 1)), play("lp", date(2025, 2, 1))]
+            let end = date(2026, 1, 1)
+            func of(_ id: String) -> Double? { number(values(QueryFieldRef(id), plays: plays, asOf: end)["lp"]) }
+            check("peakShare = 10 of 12 plays", of("peakShare").map { abs($0 - 10.0 / 12) < 1e-9 } == true)
+            check("steadiness = 3 of 9 three-month stretches", of("steadiness").map { abs($0 - 3.0 / 9) < 1e-9 } == true, "\(of("steadiness") as Any)")
+            check("usualLevel = 2 plays over the other 641 days, per 90 days, ÷ 10", of("usualLevel").map { abs($0 - 2 / (641.0 / 90) / 10) < 1e-9 } == true, "\(of("usualLevel") as Any)")
+            check("playPattern = Peaked and faded", values(QueryFieldRef("playPattern"), plays: plays, asOf: end)["lp"] == .value(.text("Peaked and faded")))
+        }
+
         // Identity.
         do {
             let plays = [play("a", date(2025, 1, 1), artist: "Artist A"), play("b", date(2025, 1, 2), artist: "Artist A"), play("c", date(2025, 1, 3), artist: "artist a")]

@@ -14,18 +14,23 @@ struct OverviewLibraryCards: Sendable {
     var newInLibrary: [NewLibraryAlbum] = []
     /// When the Apple Music library was read; nil when it never has been.
     var libraryReadAt: Date?
+    var patterns = OverviewPatternCards()
 
     static func wanted(_ needs: OverviewNeeds) -> Bool {
         needs.card(.whereFrom) || needs.card(.passport) || needs.card(.releaseAnniversaries) || needs.card(.newInLibrary)
+            || OverviewPatternCards.wanted(needs)
     }
 
     /// `scrobbles` carry canonical artist names and are sorted by time.
     static func compute(
         needs: OverviewNeeds, container: ModelContainer, scrobbles: [ScrobbleSnapshot], range: DateRange, metric: TopChartsMetric,
-        imageLookup: [String: String], now: Date = Date()
+        imageLookup: [String: String], lastPatternPicks: [String: [String]] = [:], now: Date = Date()
     ) -> OverviewLibraryCards {
         var cards = OverviewLibraryCards()
         guard wanted(needs) else { return cards }
+        if OverviewPatternCards.wanted(needs) {
+            cards.patterns = OverviewPatternCards.compute(needs: needs, scrobbles: scrobbles, imageLookup: imageLookup, lastShown: lastPatternPicks, now: now)
+        }
         let context = ModelContext(container)
         if needs.card(.whereFrom) || needs.card(.passport) {
             let origins = QueryOriginSnapshot.load(context: context)

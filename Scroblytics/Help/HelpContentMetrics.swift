@@ -99,7 +99,7 @@ extension HelpContent {
             title: "Listening patterns",
             summary: "What Steady, Peaked and faded, In rotation and the other song labels mean.",
             blocks: [
-                .paragraph("A listening pattern says how a song’s plays are spread over the time you have known it. It is worked out from **every play in your history**, so the page’s or query’s period doesn’t change it. It is shown on a [track’s page](help://screen-detail-pages) and is a [Query field](help://fields-engagement)."),
+                .paragraph("A listening pattern says how a song’s plays are spread over the time you have known it. It is worked out from **every play in your history**, so the page’s or query’s period doesn’t change it. It is shown on a [track’s page](help://screen-detail-pages), is a [Query field](help://fields-engagement) and has cards of its own for the [Overview](help://screen-overview)."),
                 .paragraph("The **peak** is the song’s busiest 90 days. It counts as one from 8 plays. It **stands out** when the average 90 days outside it have at most 18% as many plays."),
                 .table(headers: ["Label", "When"], rows: [
                     ["**Current obsession**", "At least 8 plays in the last 90 days, and at least half as many as at its peak. A song you’ve known for a year or more also needs a peak that stands out."],
@@ -110,6 +110,7 @@ extension HelpContent {
                     ["**In rotation**", "5 to 19 plays that keep coming back: in at least 60% of the three-month stretches that many plays could have reached, the last of them within a year."],
                 ]),
                 .paragraph("The first row that fits is used. A song known for less than a year without a peak, one with fewer than 5 plays, or one that fits no row has no label."),
+                .paragraph("**On Overview** there is a card with the number of songs in each pattern, and a card for each one that shows three of its songs; switch them on with **Customize**. The songs are drawn at random from the top of the group (half of it, but at least 30 songs and at most 150): those most played in the last 90 days for Current obsession, the newest finds for New favorite, the latest comebacks for Rediscovered, the biggest peaks for Peaked and faded, and the **most overdue** for Steady and In rotation. Overdue is the time since the last play measured against the song’s average gap between plays. Songs nearer the top come up more often, up to three times as likely, and the ones a card showed last sit out the next draw."),
                 .callout(.note, "Your history starts with your first scrobble. A song you already loved by then can look as if it peaked in those first months."),
                 .paragraph("The fields **Steadiness**, **Busiest 90 days’ share** and **Usual level** give the numbers to sort or filter by. “In rotation” is not the [Loyalty chart](help://metrics-distribution)’s Background group, which compares songs with each other within a period."),
             ]

@@ -788,8 +788,28 @@ enum LayoutSnapshots {
             let fresh = (0..<5).map { n in
                 NewLibraryAlbum(artist: "Artist B", album: "New Album \(n + 1)", added: Date().addingTimeInterval(Double(-n) * 86_400 * 3), songs: 10, plays: [0, 1, 2, 0, 0][n])
             }
+            // The listening-pattern cards: long names, a second line, a group with one song and an empty one.
+            let patternNow = Date()
+            func patternSong(_ n: Int, _ pattern: PlayPattern, _ days: [Double], long: Bool = false) -> OverviewPatternSong? {
+                PlayPatternStats(times: days.sorted(by: >).map { patternNow.addingTimeInterval(-$0 * 86_400) }, now: patternNow).map {
+                    OverviewPatternSong(artist: long ? "An Artist With A Very Long Name & Another Artist" : "Artist A", track: long ? "A Track Title That Goes On Past The Card (Live Version)" : "Track \(n)",
+                                        stats: $0, chip: OverviewPatternCards.chip($0, pattern: pattern, now: patternNow), note: OverviewPatternCards.note($0, pattern: pattern))
+                }
+            }
+            var patternCards = OverviewPatternCards(counts: [.obsession: 12, .newFavorite: 90, .rediscovered: 0, .steady: 1_234, .inRotation: 12_345, .faded: 400], unlabelled: 23_456)
+            for pattern in PlayPattern.allCases where pattern != .rediscovered {
+                let even = (0..<20).map { 1500 - Double($0) * 70 }
+                patternCards.picks[pattern] = (0..<(pattern == .obsession ? 1 : 3)).compactMap { patternSong($0, pattern, even, long: $0 == 1) }
+            }
             for scheme in ["dark", "light"] {
                 for width in [CGFloat(1100), 380] {
+                    let patternGrid = LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: width >= 900 ? 3 : 1), alignment: .leading, spacing: 16) {
+                        ListeningPatternsCard(cards: patternCards, onOpen: { _ in })
+                        ForEach(OverviewPatternCards.order, id: \.self) { PatternSongsCard(pattern: $0, songs: patternCards.picks[$0] ?? [], onOpen: {}) }
+                        ListeningPatternsCard(cards: OverviewPatternCards(), onOpen: { _ in })
+                    }
+                    .padding(16)
+                    await render(NavigationStack { ScrollView { patternGrid } }, width: width, height: width >= 900 ? 860 : 2100, scheme: scheme, name: "patterns")
                     let columns = Array(repeating: GridItem(.flexible(), spacing: 16), count: width >= 900 ? 3 : 1)
                     let filled = LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
                         WhereFromCard(result: map, onOpen: {}, onSelectCountry: { _ in })

@@ -24,8 +24,8 @@ enum OverviewLayoutChecks {
                   standard.shownSections == [.almostThere, .totals, .topPicks, .rhythm, .cards, .goals, .recent], "\(standard.shownSections)")
             check("the standard cards are the nine Overview has always had, in their order",
                   standard.shownCards == [.onThisDay, .milestones, .albumTurnovers, .recentMostOften, .climbing, .fadingFavorites, .similarSounds, .longTail, .topTags], "\(standard.shownCards)")
-            check("the four new cards are offered, switched off, after them",
-                  ids(standard.cards.filter { !$0.shown }) == ["whereFrom", "passport", "releaseAnniversaries", "newInLibrary"] && standard.cards.count == 13)
+            check("the newer cards are offered, switched off, after them",
+                  ids(standard.cards.filter { !$0.shown }) == ["whereFrom", "passport", "releaseAnniversaries", "newInLibrary", "listeningPatterns", "patternObsession", "patternNewFavorite", "patternRediscovered", "patternSteady", "patternInRotation", "patternFaded"] && standard.cards.count == 20)
             check("every section and card has a name and a line saying what it is",
                   OverviewSectionID.allCases.allSatisfy { !$0.title.isEmpty && !$0.detail.isEmpty } && OverviewCardID.allCases.allSatisfy { !$0.title.isEmpty && !$0.detail.isEmpty })
             check("the standard page is already in order", standard.normalized() == standard)

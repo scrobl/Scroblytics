@@ -633,7 +633,18 @@ struct OverviewView: View {
             ReleaseAnniversariesCard(entries: libraryCards.anniversaries, total: libraryCards.anniversaryCount, onOpen: { openTool(.releaseAnniversaries) })
         case .newInLibrary:
             NewInLibraryCard(entries: libraryCards.newInLibrary, readAt: libraryCards.libraryReadAt, onOpen: { openTool(.newInLibrary) })
+        case .listeningPatterns:
+            ListeningPatternsCard(cards: libraryCards.patterns, onOpen: openPatterns)
+        case .patternObsession, .patternNewFavorite, .patternRediscovered, .patternSteady, .patternInRotation, .patternFaded:
+            if let pattern = card.pattern {
+                PatternSongsCard(pattern: pattern, songs: libraryCards.patterns.picks[pattern] ?? [], onOpen: { openPatterns(pattern) })
+            }
         }
+    }
+
+    /// The songs with a pattern (or with any, for nil), in Query.
+    private func openPatterns(_ pattern: PlayPattern?) {
+        openQuery(OverviewPatternCards.querySpec(pattern), pattern.map { "Listening pattern: \($0.label)" } ?? "Songs with a listening pattern")
     }
 
     /// Switching something on computes it; switching off or moving things needs no work.
@@ -743,9 +754,13 @@ struct OverviewView: View {
             milestoneEntries = result.milestoneEntries
             almostMilestones = result.almostMilestones
             // After the rest, so the page doesn't wait for the cards about the library.
+            let lastPatternPicks = OverviewPatternCards.loadLastShown()
             libraryCards = await offMain {
-                OverviewLibraryCards.compute(needs: needs, container: container, scrobbles: snapshots, range: range, metric: metric, imageLookup: imageLookup)
+                OverviewLibraryCards.compute(
+                    needs: needs, container: container, scrobbles: snapshots, range: range, metric: metric, imageLookup: imageLookup, lastPatternPicks: lastPatternPicks
+                )
             }
+            OverviewPatternCards.saveLastShown(libraryCards.patterns.picks)
             metricCache[metricCacheKey(for: metric)] = OverviewMetricResult(
                 totals: result.totals,
                 topArtistTrend: result.topArtistTrend,
@@ -2568,7 +2583,11 @@ extension View {
 
 struct OverviewCardContainer<Content: View>: View {
     let title: String
-    let systemImage: String
+    /// nil for a card without a symbol: a pattern's card draws its shape (`glyph`) instead.
+    let systemImage: String?
+    var glyph: PlayPattern? = nil
+    /// Said beside the title's arrow, such as "All time".
+    var note: String? = nil
     /// The 3x3 Discover grid needs every card the same height; the header
     /// row cards (heatmap/streak strips, totals, top picks) size to their
     /// own content instead, so `nil` opts out.
@@ -2581,8 +2600,9 @@ struct OverviewCardContainer<Content: View>: View {
             if let onOpen {
                 Button(action: onOpen) {
                     HStack(spacing: 6) {
-                        Label(title, systemImage: systemImage)
+                        heading
                         Spacer(minLength: 4)
+                        if let note { Text(note).font(AppTypography.compactMetadata).foregroundStyle(.secondary) }
                         Image(systemName: "arrow.up.right")
                             .font(AppTypography.compactMetadata)
                             .foregroundStyle(.tertiary)
@@ -2593,13 +2613,23 @@ struct OverviewCardContainer<Content: View>: View {
                 .buttonStyle(.plain)
                 .help("Open \(title)")
             } else {
-                Label(title, systemImage: systemImage).font(AppTypography.sectionTitle)
+                heading.font(AppTypography.sectionTitle)
             }
             content
         }
         .padding(12)
         .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
         .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder
+    private var heading: some View {
+        if let systemImage {
+            Label(title, systemImage: systemImage)
+        } else {
+            if let glyph { PlayPatternMark(pattern: glyph) }
+            Text(title)
+        }
     }
 }
 

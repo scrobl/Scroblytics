@@ -33,6 +33,20 @@ enum OverviewSectionID: String, CaseIterable, Sendable {
 enum OverviewCardID: String, CaseIterable, Sendable {
     case onThisDay, milestones, albumTurnovers, recentMostOften, climbing, fadingFavorites, similarSounds, longTail, topTags
     case whereFrom, passport, releaseAnniversaries, newInLibrary
+    case listeningPatterns, patternObsession, patternNewFavorite, patternRediscovered, patternSteady, patternInRotation, patternFaded
+
+    /// The listening pattern the card shows songs of, for the six cards that each show one.
+    var pattern: PlayPattern? {
+        switch self {
+        case .patternObsession: .obsession
+        case .patternNewFavorite: .newFavorite
+        case .patternRediscovered: .rediscovered
+        case .patternSteady: .steady
+        case .patternInRotation: .inRotation
+        case .patternFaded: .faded
+        default: nil
+        }
+    }
 
     var title: String {
         switch self {
@@ -49,6 +63,8 @@ enum OverviewCardID: String, CaseIterable, Sendable {
         case .passport: "Passport"
         case .releaseAnniversaries: "Release Anniversaries"
         case .newInLibrary: "New in Your Library"
+        case .listeningPatterns: "Listening Patterns"
+        case .patternObsession, .patternNewFavorite, .patternRediscovered, .patternSteady, .patternInRotation, .patternFaded: pattern?.label ?? ""
         }
     }
 
@@ -67,13 +83,21 @@ enum OverviewCardID: String, CaseIterable, Sendable {
         case .passport: "Countries you have heard an artist from"
         case .releaseAnniversaries: "Albums you play that came out this week"
         case .newInLibrary: "Added to Apple Music and barely played"
+        case .listeningPatterns: "How many songs have each listening pattern"
+        case .patternObsession: "Songs you are playing heavily right now"
+        case .patternNewFavorite: "Found in the last year, past the first rush"
+        case .patternRediscovered: "Old songs you came back to"
+        case .patternSteady: "Regulars you haven’t heard in a while"
+        case .patternInRotation: "Songs that keep coming back, and are due"
+        case .patternFaded: "Once huge, now quiet, over your whole history"
         }
     }
 
     /// The cards added after layouts could be chosen start switched off, so nobody's Overview changes unasked.
     var shownByDefault: Bool {
         switch self {
-        case .whereFrom, .passport, .releaseAnniversaries, .newInLibrary: false
+        case .whereFrom, .passport, .releaseAnniversaries, .newInLibrary, .listeningPatterns, .patternObsession, .patternNewFavorite,
+             .patternRediscovered, .patternSteady, .patternInRotation, .patternFaded: false
         default: true
         }
     }
@@ -144,6 +168,9 @@ struct OverviewNeeds: Equatable, Sendable {
 
     /// Milestones are worked out for their card and for "Almost there".
     var milestones: Bool { card(.milestones) || section(.almostThere) }
+
+    /// The patterns whose own card shows.
+    var patterns: [PlayPattern] { OverviewCardID.allCases.filter { cards.contains($0) }.compactMap(\.pattern) }
 
     /// Whether everything `other` asks for is already part of this. When it isn't, the page has to be computed again.
     func covers(_ other: OverviewNeeds) -> Bool {

@@ -120,10 +120,12 @@ enum SideBySide {
         let missing: [Item]
         /// Every play in the history, to compare them against. It is not one of the items: it leads nobody and swaps with nobody.
         var library: Series?
+        /// The days each pair was played on, for every pair.
+        var shared: [Shared] = []
     }
 
-    /// `history` must be ascending with canonical names. nil when it is empty.
-    static func compare(_ items: [Item], history: [ScrobbleSnapshot], now: Date, calendar: Calendar = AppCalendars.listening) -> Comparison? {
+    /// `history` must be ascending with canonical names. nil when it is empty. `findsShared` is off where the days two share aren't needed.
+    static func compare(_ items: [Item], history: [ScrobbleSnapshot], now: Date, findsShared: Bool = true, calendar: Calendar = AppCalendars.listening) -> Comparison? {
         guard let start = history.first?.playedAt, let firstMonth = calendar.dateInterval(of: .month, for: start)?.start else { return nil }
         var monthStarts = [firstMonth]
         while let next = calendar.date(byAdding: .month, value: monthStarts.count, to: firstMonth), next <= now { monthStarts.append(next) }
@@ -142,18 +144,25 @@ enum SideBySide {
                 playsLastYear: times.count - count(in: times, through: yearAgo)
             )
         }
+        var positions: [(item: Item, positions: [Int])] = []
         for item in items {
-            let plays = Self.plays(of: item, in: history)
-            if plays.isEmpty { missing.append(item) } else { series.append(made(item, plays)) }
+            let found = Self.positions(of: item, in: history)
+            if found.isEmpty { missing.append(item); continue }
+            series.append(made(item, found.map { history[$0] }))
+            positions.append((item, found))
         }
         let library = made(Item(kind: .artist, artist: "", name: libraryName), history)
         let startsWhole = calendar.isDate(start, inSameDayAs: firstMonth)
-        return Comparison(historyStart: start, now: now, monthStarts: monthStarts, firstWholeMonth: startsWhole ? 0 : 1, series: series, missing: missing, library: library)
+        return Comparison(historyStart: start, now: now, monthStarts: monthStarts, firstWholeMonth: startsWhole ? 0 : 1, series: series, missing: missing, library: library,
+                          shared: findsShared ? shared(positions, history: history, calendar: calendar) : [])
     }
 
     /// The plays the item's own page counts: an album takes songs credited to its artist with a guest, a compilation takes every artist,
     /// and a song counts on every album it is on.
-    static func plays(of item: Item, in history: [ScrobbleSnapshot]) -> [ScrobbleSnapshot] {
+    static func plays(of item: Item, in history: [ScrobbleSnapshot]) -> [ScrobbleSnapshot] { positions(of: item, in: history).map { history[$0] } }
+
+    /// The same plays, as indices in `history`.
+    static func positions(of item: Item, in history: [ScrobbleSnapshot]) -> [Int] {
         let key = TextNormalization.artistIdentityKey(item.artist)
         // Each name is judged once, however many plays carry it.
         var artists: [String: Bool] = [:], names: [String: Bool] = [:]
@@ -163,7 +172,8 @@ enum SideBySide {
             memo[value] = answer
             return answer
         }
-        return history.filter { play in
+        return history.indices.filter { index in
+            let play = history[index]
             guard remembered(play.artistName, in: &artists, {
                 item.kind == .album ? TextNormalization.trackMatchesArtistContext(trackArtist: $0, context: item.artist) : TextNormalization.artistIdentityKey($0) == key
             }) else { return false }

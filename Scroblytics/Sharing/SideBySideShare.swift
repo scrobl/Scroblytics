@@ -8,19 +8,20 @@ enum SideBySideShare {
 
     /// What each item's row can say, in this order.
     enum Fact: String, CaseIterable {
-        case plays, lastYear, pace, first, busiest
+        case plays, won, lastYear, pace, first, busiest
 
         var id: String { "sidebyside." + rawValue }
         var label: String {
             switch self {
             case .plays: "Plays"
+            case .won: "Months won"
             case .lastYear: "Last 12 months"
             case .pace: "Pace a month"
             case .first: "First play"
             case .busiest: "Busiest month"
             }
         }
-        var isOnByDefault: Bool { self == .plays || self == .first || self == .busiest }
+        var isOnByDefault: Bool { self == .plays || self == .won || self == .first || self == .busiest }
         func isOn(_ options: ShareOptions) -> Bool { options.flag(id, isOnByDefault) }
     }
 
@@ -50,11 +51,12 @@ enum SideBySideShare {
         guard canShare(comparison, items: comparison.series.map(\.item) + comparison.missing, options: options) else { return nil }
         let swaps = options.showsSwaps(comparison) ? SideBySide.mostSwaps(comparison, focus: focus) : nil
         let focus = comparison.series.contains { $0.id == focus } ? focus : nil
-        let rows = comparison.series.map { row($0, in: comparison) }
+        let score = options.showing == .months ? SideBySide.score(comparison, alignment: options.alignment) : nil
+        let rows = comparison.series.map { row($0, in: comparison, score: score) }
         let names = comparison.series.map(\.item.name)
         let controls = [ShareNativeControl(id: "sidebyside.heading", label: "Beside each name", kind: .heading),
                         ShareNativeControl(id: picturesFlag, label: "Picture", kind: .toggle(defaultValue: true))]
-            + Fact.allCases.map { ShareNativeControl(id: $0.id, label: $0.label, kind: .toggle(defaultValue: $0.isOnByDefault)) }
+            + Fact.allCases.filter { $0 != .won || score != nil }.map { ShareNativeControl(id: $0.id, label: $0.label, kind: .toggle(defaultValue: $0.isOnByDefault)) }
         let notes = SideBySide.notes(comparison, options: options, focus: focus, onScreen: false)
         let native = ShareNativeChart(
             id: SideBySide.toolId, caption: caption(comparison, swaps: swaps, focus: focus), footnote: notes.isEmpty ? nil : notes.joined(separator: " "),
@@ -99,12 +101,13 @@ enum SideBySideShare {
         return "\(ranked[0].item.name) \(ranked.count == 2 ? "is" : "leads,") \(SideBySide.counted(ahead, "play")) ahead of \(ranked[1].item.name)."
     }
 
-    private static func row(_ series: SideBySide.Series, in comparison: SideBySide.Comparison) -> Row {
+    private static func row(_ series: SideBySide.Series, in comparison: SideBySide.Comparison, score: SideBySide.Score?) -> Row {
         var details: [Fact: String] = [
-            .lastYear: "\(series.playsLastYear.formatted()) in the last 12 months",
+            .lastYear: "\(series.playsLastYear.formatted()) in last 12 months",
             .first: "first play \(SideBySide.monthText(series.first))",
             .busiest: "busiest \(SideBySide.monthText(comparison.monthStarts[series.busiestMonth])) (\(series.months[series.busiestMonth].formatted()))",
         ]
+        if let score { details[.won] = "\(SideBySide.counted(score.wins(series.id), "month")) won" }
         if let pace = SideBySide.pace(series, in: comparison) { details[.pace] = "\(pace.nowText) a month lately" }
         return Row(item: series.item, imageURL: series.imageURL, plays: SideBySide.counted(series.times.count, "play"), details: details)
     }
@@ -236,7 +239,7 @@ struct SideBySideShareCardView: View {
                 if !under.isEmpty {
                     Text(under)
                         .font(.system(size: hasSmallPrint ? 19 : 22, weight: .medium)).foregroundStyle(palette.text(0.65))
-                        .lineLimit(isTight ? 1 : 3).minimumScaleFactor(isTight ? 0.7 : 1)
+                        .lineLimit(isTight ? 1 : 3).minimumScaleFactor(isTight ? 0.6 : 1)
                 }
             }
             Spacer(minLength: 8)
@@ -271,15 +274,25 @@ struct SideBySideShareCardView: View {
     private var chartPanel: some View {
         VStack(alignment: .leading, spacing: isTight ? 10 : 14) {
             plotPanel
-            if let library = SideBySide.libraryLine(comparison, options: view) {
+            let library = SideBySide.libraryLine(comparison, options: view), hasStrip = view.showing == .months && SideBySide.score(comparison, alignment: view.alignment)?.cells.isEmpty == false
+            if library != nil || hasStrip {
                 HStack(spacing: 12) {
-                    SideBySideDash(width: 46, thickness: 3, color: palette.text(0.62))
-                    Text("Everything I played" + (library.divisor > 1 ? ", at 1/\(library.divisor.formatted()) of its height" : ""))
-                        .font(.system(size: hasSmallPrint ? 21 : 24, weight: .medium)).foregroundStyle(palette.text(0.68)).lineLimit(1).minimumScaleFactor(0.7)
+                    if hasStrip {
+                        HStack(spacing: 0) { ForEach(rows.prefix(3), id: \.item.id) { SideBySideColors.color($0.item.slot, scheme: palette.colorScheme).frame(width: 15, height: 10) } }
+                        keyText("Who won each month")
+                    }
+                    if let library {
+                        SideBySideDash(width: 46, thickness: 3, color: palette.text(0.62)).padding(.leading, hasStrip ? 16 : 0)
+                        keyText("Everything I played" + (library.divisor > 1 ? ", at 1/\(library.divisor.formatted()) of its height" : ""))
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func keyText(_ text: String) -> some View {
+        Text(text).font(.system(size: hasSmallPrint ? 21 : 24, weight: .medium)).foregroundStyle(palette.text(0.68)).lineLimit(1).minimumScaleFactor(0.7)
     }
 
     private var plotPanel: some View {

@@ -120,7 +120,7 @@ enum SideBySideChecks {
             check("…only by date, and only in the rows of the two", S.monthsPlot(trio, alignment: .firstPlay, smoothing: .three, swaps: S.mostSwaps(trio)).bands.isEmpty
                 && S.monthsPlot(trio, alignment: .date, smoothing: .three, only: trio.series[2].id, bars: true, swaps: S.mostSwaps(trio)).bands.isEmpty && S.monthsPlot(trio, alignment: .date, smoothing: .three, only: trio.series[1].id, bars: true, swaps: S.mostSwaps(trio)).bands.count == 1)
             check("…and cut short where a longer average starts later", S.monthsPlot(trio, alignment: .date, smoothing: .six, swaps: S.mostSwaps(trio)).bands.allSatisfy { $0.from >= 5 && $0.through <= 12 && $0.from < $0.through })
-            check("pointing at a swap says who was rising", S.monthsReading(trio, alignment: .date, smoothing: .three, swaps: S.mostSwaps(trio), x: 7)?.notes == ["Artist A rising, Artist B falling"] && S.monthsReading(trio, alignment: .date, smoothing: .three, swaps: S.mostSwaps(trio), x: 12)?.notes == [])
+            check("pointing at a swap says who was rising", S.monthsReading(trio, alignment: .date, smoothing: .three, swaps: S.mostSwaps(trio), x: 7)?.notes.contains("Artist A rising, Artist B falling") == true && S.monthsReading(trio, alignment: .date, smoothing: .three, swaps: S.mostSwaps(trio), x: 12)?.notes.contains { $0.contains("rising") } == false)
             check("the biggest swap is put in words", crossed?.text(months: crossing.monthStarts) == "Artist A and Artist B swapped once. From Jun 2023 to Nov 2023, Artist A rose from 10 to 40 a month while Artist B fell from 40 to 10.", crossed?.text(months: crossing.monthStarts) ?? "")
             var switched = SideBySideView.Options()
             switched.highlightsSwaps = true
@@ -180,6 +180,60 @@ enum SideBySideChecks {
             full.alignment = .firstPlay
             check("the full library goes by date, is remembered, starts off, and ends with Since first play", fullByDate == .date && fullKept?.showsLibrary == true && fullKept?.alignment == .date && !full.showsLibrary && !SideBySideView.Options().showsLibrary && S.libraryLine(made, options: full) == nil)
 
+            // Months won. By date A has 22, 29, 31, 30, 8, 0 whole months of plays, B 0, 0, 62, 60, 28, 0, C 2 in June.
+            let won = S.score(made, alignment: .date)
+            check("each whole month goes to the one played most, and the one under way isn't counted", won?.cells.map(\.column) == [0, 1, 2, 3, 4, 5] && won?.cells.map(\.winner) == [a.id, a.id, b.id, b.id, b.id, c.id], "\(won?.cells ?? [])")
+            check("…and the score is their count, part-way too", won.map { score in [a, b, c].map { score.wins($0.id) } == [2, 3, 1] && score.ties() == 0 && score.wins(b.id, through: 3) == 2 && score.wins(b.id, through: 3.5) == 2 } == true)
+            let wonByAge = S.score(made, alignment: .firstPlay)
+            // Since first play: A 22, 29, 31, 30, 8, 0; B 62, 60, 28, 0 (from March); C 2 (from June), all in whole months.
+            check("since first play, months are compared by age, while at least two got that far", wonByAge?.cells.map(\.column) == [0, 1, 2, 3] && wonByAge?.cells.map(\.winner) == [b.id, b.id, a.id, a.id], "\(wonByAge?.cells ?? [])")
+            let evenRace = S.compare([item("Artist A"), item("Artist B", 1)], history: sorted(monthly("Artist A", [5, 0, 3, 1]) + monthly("Artist B", [5, 0, 2, 9])), now: day(2023, 4, 20))!, evenScore = S.score(evenRace, alignment: .date)
+            check("a month played equally is a tie, and one with no plays is nobody's", evenScore?.cells == [.init(column: 0, winner: nil, plays: 5), .init(column: 2, winner: evenRace.series[0].id, plays: 3)], "\(evenScore?.cells ?? [])")
+            check("one item has nobody to beat", S.score(alone, alignment: .date) == nil && S.monthsPlot(alone, alignment: .date, smoothing: .none).ribbon == nil)
+            let strip = S.monthsPlot(made, alignment: .date, smoothing: .none), averaged = S.monthsPlot(made, alignment: .date, smoothing: .three)
+            check("the strip joins neighbouring months won by the same one, inside the chart", strip.ribbon?.map(\.id) == [a.id, b.id, c.id] && strip.ribbon?.map(\.from) == [0, 1.5, 4.5] && strip.ribbon?.map(\.through) == [1.5, 4.5, 5.5], "\(strip.ribbon ?? [])")
+            check("…is cut where an average starts, with the same winners", averaged.ribbon?.allSatisfy { averaged.domain.contains($0.from) && averaged.domain.contains($0.through) } == true && averaged.ribbon?.map(\.id) == [b.id, c.id], "\(averaged.ribbon ?? [])")
+            check("…and in rows shows only that row's months", S.monthsPlot(made, alignment: .date, smoothing: .none, only: b.id, bars: true).ribbon?.map(\.id) == [b.id])
+            check("pointing at a month says who won it", S.monthsReading(made, alignment: .date, smoothing: .three, x: 3)?.notes == ["Artist B won Apr 2024 with 60 plays"], "\(S.monthsReading(made, alignment: .date, smoothing: .three, x: 3)?.notes ?? [])")
+
+            // The replay.
+            let changes = S.totalsLeads(made, alignment: .date, plot: totals), agedChanges = S.totalsLeads(made, alignment: .firstPlay, plot: aged)
+            check("a replay calls out a new leader on the play that did it", changes.map(\.id) == [b.id] && passes.first.map { abs(changes[0].x - $0.date.timeIntervalSinceReferenceDate) < 1 } == true, "\(changes)")
+            check("…but not the one that starts out ahead", agedChanges.isEmpty, "\(agedChanges)")
+            func plotted(_ lines: [[Double]]) -> SideBySideChart.Plot {
+                .init(lines: lines.enumerated().map { index, ys in .init(id: "\(index)", name: "\(index)", slot: index, points: ys.enumerated().map { .init(x: Double($0), y: $1) }) }, domain: 0...20, ticks: [])
+            }
+            let flat = [Double](repeating: 10, count: 21)
+            let blip = plotted([flat, (0...20).map { $0 == 5 ? 10.2 : 9 }]), late1 = plotted([flat, (0...20).map { Double($0) }]), ended = plotted([Array(flat.prefix(8)), flat.map { $0 - 5 }])
+            check("a brief touch of the top isn't called out, a lasting one is, and outliving the leader isn't", S.leads(blip).isEmpty && S.leads(late1).map(\.id) == ["1"] && abs((S.leads(late1).first?.x ?? 0) - 10) < 0.2 && S.leads(ended).isEmpty, "\(S.leads(blip)) \(S.leads(late1)) \(S.leads(ended))")
+            check("a line's height is read between its points, and not beyond its ends", late1.lines[1].height(at: 7.25) == 7.25 && late1.lines[1].height(at: 20) == 20 && ended.lines[0].height(at: 8) == nil)
+            let begun = Date(timeIntervalSince1970: 1000), gliding = SideBySideReplay(start: begun), stepped = SideBySideReplay(start: begun, isStepped: true)
+            check("a replay runs from the first moment to the last, in steps when less motion is asked for", gliding.progress(at: begun) == 0 && gliding.progress(at: begun.addingTimeInterval(SideBySideReplay.seconds / 2)) == 0.5 && SideBySideReplay.x(1.2, in: 0...20) == 20
+                && Set((0..<100).map { stepped.progress(at: begun.addingTimeInterval(Double($0) / 100 * SideBySideReplay.seconds)) }).count == 12)
+            check("its date is short", S.whenText(2, made, showing: .months, alignment: .date) == "Mar 2024" && S.whenText(now.timeIntervalSinceReferenceDate, made, showing: .total, alignment: .date) == "Jul 2024" && S.whenText(14, made, showing: .months, alignment: .firstPlay) == "year 2, month 3")
+
+            // Shared days.
+            let evening = day(2024, 5, 1, 23)
+            let mixed = sorted([
+                play("Artist A", "", "One", day(2024, 3, 1, 9)), play("Artist B", "", "Two", day(2024, 3, 1, 15)),
+                play("Artist A", "", "One", day(2024, 4, 1, 9)), play("Artist C", "", "Between", day(2024, 4, 1, 9).addingTimeInterval(200)), play("Artist B", "", "Two", day(2024, 4, 1, 9).addingTimeInterval(400)), play("Artist B", "", "Two", day(2024, 4, 1, 20)), play("Artist A", "", "One", day(2024, 4, 1, 22)),
+                play("Artist B", "", "Two", evening.addingTimeInterval(3500)), play("Artist A", "", "One", evening.addingTimeInterval(3700)),
+            ])
+            let together = S.compare([item("Artist A"), item("Artist B", 1), item("Artist D", 2)], history: mixed, now: now)?.shared.first
+            check("shared days are those with both, and the biggest has the most of both", together?.days == 2 && together?.biggest == .init(date: calendar.startOfDay(for: day(2024, 4, 1)), a: 2, b: 2), "\(String(describing: together))")
+            check("back to back is one right after the other: nothing between, within half an hour, even past midnight", together?.backToBack == evening.addingTimeInterval(3700), "\(String(describing: together?.backToBack))")
+            check("…in words", together?.text == "Artist A and Artist B were both played on 2 days. The biggest was Apr 1, 2024, with 2 plays each. They were first played back to back on May 2, 2024.", together?.text ?? "")
+            let apart = S.compare([item("Artist A"), item("Artist B", 1)], history: sorted(run("Artist A", 5, from: day(2024, 1, 1), every: 24) + run("Artist B", 5, from: day(2024, 2, 1), every: 24)), now: now)!
+            check("a pair never played together says so", apart.shared.first?.text == "Artist A and Artist B have never been played on the same day.")
+            check("only pairs with the one brought forward are listed, and three at most", S.sharedToShow(made, focus: nil).count == 3 && S.sharedToShow(made, focus: c.id).count == 2 && S.sharedToShow(made, focus: c.id).allSatisfy { $0.ids.contains(c.id) })
+
+            // Surprise Me.
+            let closeRace = S.stories(S.compare([item("Artist A"), item("Artist B", 1), item("Artist C", 2)], history: sorted(run("Artist A", 100, from: day(2022, 1, 1), every: 24) + run("Artist B", 99, from: day(2022, 1, 1, 5), every: 24) + run("Artist C", 20, from: day(2022, 1, 1), every: 24)), now: now)!)
+            check("the best story is the close finish, and says why", closeRace.count == 3 && closeRace[0].text == "Artist A and Artist B are only 1 play apart." && closeRace.dropFirst().allSatisfy { $0.points < 1 }, "\(closeRace)")
+            let turning = [10, 10, 10, 20, 30, 40, 40, 40, 40, 30, 20, 10, 10, 10, 10, 20, 30, 40, 40, 40]
+            let turned = S.stories(S.compare([item("Artist A"), item("Artist B", 1)], history: sorted(monthly("Artist A", turning) + monthly("Artist B", turning.map { 90 - $0 })), now: day(2024, 9, 20))!)
+            check("taking turns is a story too", turned.first?.text.contains("took turns 3 times") == true, "\(turned)")
+
             // What counts as an item's play is what its page counts.
             let context = ModelContext(container)
             let library = [
@@ -202,6 +256,8 @@ enum SideBySideChecks {
                 check("\(item.kind.rawValue) “\(item.name)” by \(item.artist) counts the plays its page counts", here == expected && page == expected, "here \(here), page \(page)")
             }
 
+            let nobody = try await S.surprise(.artist, container: container)
+            check("too few played enough for a surprise is no surprise", nobody == nil)
             let top = await S.topItems(.artist, count: 2, container: container)
             check("starting from the top takes the most played, in order", top.map(\.name).first == "Artist A" && top.map(\.slot) == [0, 1], "\(top.map(\.name))")
 
@@ -284,9 +340,9 @@ enum SideBySideChecks {
             let tied = S.compare([item("Artist A"), item("Artist D", 1)], history: sorted(run("Artist A", 20, from: day(2025, 1, 5), every: 24) + run("Artist D", 20, from: day(2025, 1, 5), every: 24)), now: shareNow)!
             check("a tie is called level", Share.caption(tied, swaps: nil, focus: nil) == "Artist A and Artist D are level, with 20 plays each.", Share.caption(tied, swaps: nil, focus: nil))
             var chosenFacts = ShareOptions()
-            check("each row says the plays, first play and busiest month", shared?.native?.lines(for: chosenFacts) == ["Artist A: 40 plays · first play Jan 2024 · busiest Jan 2024 (27)", "Artist B: 60 plays · first play Jan 2025 · busiest Feb 2025 (28)"], "\(shared?.native?.lines(for: chosenFacts) ?? [])")
+            check("each row says the plays, first play and busiest month", shared?.native?.lines(for: chosenFacts) == ["Artist A: 40 plays · 0 months won · first play Jan 2024 · busiest Jan 2024 (27)", "Artist B: 60 plays · 2 months won · first play Jan 2025 · busiest Feb 2025 (28)"], "\(shared?.native?.lines(for: chosenFacts) ?? [])")
             for fact in Share.Fact.allCases { chosenFacts.flags[fact.id] = fact == .lastYear }
-            check("…or what is chosen instead", shared?.native?.lines(for: chosenFacts) == duel.series.map { "\($0.item.name): \($0.playsLastYear) in the last 12 months" }, "\(shared?.native?.lines(for: chosenFacts) ?? [])")
+            check("…or what is chosen instead", shared?.native?.lines(for: chosenFacts) == duel.series.map { "\($0.item.name): \($0.playsLastYear) in last 12 months" }, "\(shared?.native?.lines(for: chosenFacts) ?? [])")
             for fact in Share.Fact.allCases { chosenFacts.flags[fact.id] = false }
             check("…or only the names", shared?.native?.lines(for: chosenFacts) == ["Artist A", "Artist B"])
             let song = S.compare([S.Item(kind: .track, artist: "Artist A", name: "Song One"), S.Item(kind: .track, artist: "Artist B", name: "Song One", slot: 1)], history: shareHistory, now: shareNow)!
@@ -298,7 +354,7 @@ enum SideBySideChecks {
             var swapping = SideBySideView.Options()
             swapping.highlightsSwaps = true
             let screenNotes = S.notes(sharedThree, options: swapping, focus: nil), cardNotes = S.notes(sharedThree, options: swapping, focus: nil, onScreen: false)
-            check("the card's notes don't ask anyone to click", screenNotes.contains { $0.contains("click") } && !cardNotes.contains { $0.contains("click") } && cardNotes.count == screenNotes.count)
+            check("the card's notes don't ask anyone to click", screenNotes.contains { $0.contains("click") } && !cardNotes.contains { $0.contains("click") } && cardNotes.count == screenNotes.count - 1 && screenNotes[0].contains("strip"))
             HeadlessTask.finish(failures)
         }
     }
@@ -371,6 +427,10 @@ enum SideBySideChecks {
                     }
                     for s in made.series { if let pace = SideBySide.pace(s, in: made) { print("PACE\t\(kind.rawValue)\t\(s.item.artist)\t\(s.item.name)\t\(pace.now)\t\(pace.before ?? -1)\t\(pace.nowText) \(pace.changeText ?? "")") } }
                     for chase in SideBySide.catchUps(made) { print("CHASE\t\(kind.rawValue)\t\(chase.chaser.name)\t\(chase.leader.name)\t\(chase.behind)\t\(chase.gain)\t\(Int(chase.date.timeIntervalSince1970))\t\(chase.text)") }
+                    let score = SideBySide.score(made, alignment: .date)
+                    print("SCORE\t\(kind.rawValue)\t\(made.series.map { String(score?.wins($0.id) ?? -1) }.joined(separator: ","))\t\(score?.ties() ?? -1)")
+                    for pair in made.shared { print("SHARED\t\(kind.rawValue)\t\(pair.a.name)\t\(pair.b.name)\t\(pair.days)\t\(pair.biggest.map { "\(Int($0.date.timeIntervalSince1970)),\($0.a),\($0.b)" } ?? "")\t\(pair.backToBack.map { String(Int($0.timeIntervalSince1970)) } ?? "")\t\(pair.text)") }
+                    for _ in 0..<4 { let began = Date(); let story = try await SideBySide.surprise(kind, container: container); print("SURPRISE\t\(kind.rawValue)\t\(String(format: "%.2f", Date().timeIntervalSince(began)))\t\(story?.text ?? "none")") }
                     for change in SideBySide.leadChanges(made.series) { print("PASS\t\(change.leader.name)\t\(change.passed.name)\t\(Int(change.date.timeIntervalSince1970))") }
                 }
             }
@@ -446,12 +506,12 @@ enum SideBySideChecks {
                         }
                     }
                 }
-                for (dark, width) in [(true, 1000), (false, 1000), (true, 520)] as [(Bool, CGFloat)] {
+                for (dark, width, frozen) in [(true, 1000, nil), (false, 1000, nil), (true, 520, nil), (true, 1000, 0.55), (false, 1000, 0.8), (true, 520, 0.4)] as [(Bool, CGFloat, Double?)] {
                     let view = VStack(alignment: .leading, spacing: 16) {
                         PageSettingsHeader(LocalizedStringKey(SideBySide.toolName)) { SideBySideControls(options: .constant(options)) }
                         SideBySideItemsBar(items: made.series.map(\.item), comparison: made, kind: options.kind, focus: .constant(focus), onAdd: {}, onRemove: { _ in }, onStartOver: {})
-                        SideBySideResults(comparison: made, options: .constant(options), focus: focus, needsAnother: count < 2, onClosest: {}, onOpen: { _ in })
-                        if count == 1 { ContentUnavailableView { Label("Choose what to compare", systemImage: SideBySide.symbol) } actions: { SideBySideStarters(kind: options.kind, onSearch: {}, onTop: {}, onRandom: {}, onClosest: {}) } }
+                        SideBySideResults(comparison: made, options: .constant(options), focus: focus, needsAnother: count < 2, onClosest: {}, onOpen: { _ in }, replay: frozen.map { SideBySideReplay(frozen: $0) })
+                        if count == 1 { ContentUnavailableView { Label("Choose what to compare", systemImage: SideBySide.symbol) } actions: { SideBySideStarters(kind: options.kind, onSearch: {}, onTop: {}, onRandom: {}, onSurprise: {}, onClosest: {}) } }
                     }
                     .padding(16).frame(width: width).background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, dark ? .dark : .light)
                     let host = NSHostingView(rootView: view)
@@ -463,10 +523,22 @@ enum SideBySideChecks {
                     host.layoutSubtreeIfNeeded()
                     if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
                         host.cacheDisplay(in: host.bounds, to: rep)
-                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "\(name)-\(dark ? "dark" : "light")-\(Int(width)).png"))
+                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appending(path: "\(name)-\(dark ? "dark" : "light")-\(Int(width))\(frozen == nil ? "" : "-replay").png"))
                     }
                 }
             }
+            // How long one step of a replay takes to draw, the slowest way there is: a whole page, into a picture.
+            let made = comparison(.artist, 5), blank = NSHostingView(rootView: AnyView(EmptyView()))
+            blank.frame = NSRect(x: 0, y: 0, width: 1000, height: 420)
+            var spent: [Double] = []
+            for step in 0..<60 {
+                let plot = SideBySide.monthsPlot(made, alignment: .date, smoothing: .three, library: true), began = Date()
+                blank.rootView = AnyView(SideBySideChart(plot: plot, replay: .init(frozen: Double(step) / 60), leads: SideBySide.leads(plot), describe: { _ in "" }, read: { _, _ in nil }))
+                blank.layoutSubtreeIfNeeded()
+                if let rep = blank.bitmapImageRepForCachingDisplay(in: blank.bounds) { blank.cacheDisplay(in: blank.bounds, to: rep) }
+                spent.append(Date().timeIntervalSince(began) * 1000)
+            }
+            print("FRAME\tmedian \(Int(spent.sorted()[30])) ms\tslowest \(Int(spent.max() ?? 0)) ms")
             exit(0)
         }
     }

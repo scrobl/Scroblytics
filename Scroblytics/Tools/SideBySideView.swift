@@ -65,6 +65,9 @@ struct SideBySideView: View {
     @State private var findsClosest = false
     @State private var isFindingClosest = false
     @State private var closestMessage: String?
+    /// Why Surprise Me chose the pair, said for as long as it is the pair compared.
+    @State private var surprise: SideBySide.Story?
+    @State private var isFindingSurprise = false
 
     var body: some View {
         ScrollView {
@@ -86,6 +89,11 @@ struct SideBySideView: View {
                     HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Finding the closest matches…") }.font(AppTypography.metadata).foregroundStyle(.secondary)
                 } else if let closestMessage {
                     Text(closestMessage).font(AppTypography.metadata).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                if isFindingSurprise {
+                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Looking for a good pair…") }.font(AppTypography.metadata).foregroundStyle(.secondary)
+                } else if let surprise, options.items.map(\.id) == [surprise.a.id, surprise.b.id] {
+                    Text(surprise.text).font(AppTypography.compactTitle).fixedSize(horizontal: false, vertical: true)
                 }
                 content
             }
@@ -120,7 +128,8 @@ struct SideBySideView: View {
             } description: {
                 Text("Pick two to five \(options.kind.plural.lowercased()) to see their listening histories on one chart.")
             } actions: {
-                SideBySideStarters(kind: options.kind, onSearch: { search() }, onTop: startWithTop, onRandom: startWithRandom, onClosest: { search(thenFindClosest: true) })
+                SideBySideStarters(kind: options.kind, onSearch: { search() }, onTop: startWithTop, onRandom: startWithRandom, onSurprise: startWithSurprise, onClosest: { search(thenFindClosest: true) })
+                    .disabled(isFindingSurprise)
             }
             .frame(maxWidth: .infinity, minHeight: 240)
         } else if let comparison {
@@ -201,6 +210,25 @@ struct SideBySideView: View {
         start { await SideBySide.randomItems($0, count: SideBySide.starters, container: modelContainer) }
     }
 
+    private func startWithSurprise() {
+        guard !isFindingSurprise else { return }
+        let kind = options.kind
+        isFindingSurprise = true
+        errorMessage = nil
+        Task {
+            defer { isFindingSurprise = false }
+            do {
+                let story = try await SideBySide.surprise(kind, container: modelContainer)
+                guard options.kind == kind, options.items.isEmpty else { return }
+                guard let story else { closestMessage = "There aren’t two \(kind.plural.lowercased()) you have played at least \(SideBySide.enoughPlays) times yet."; return }
+                surprise = story
+                options.items = [story.a, story.b].reduce([]) { SideBySide.adding($1, to: $0) }
+            } catch {
+                errorMessage = "Couldn’t read your history: \(error.localizedDescription)"
+            }
+        }
+    }
+
     private func start(with choose: @escaping (SideBySide.Kind) async -> [SideBySide.Item]) {
         let kind = options.kind
         Task {
@@ -270,6 +298,7 @@ struct SideBySideStarters: View {
     let onSearch: () -> Void
     let onTop: () -> Void
     let onRandom: () -> Void
+    let onSurprise: () -> Void
     let onClosest: () -> Void
 
     var body: some View {
@@ -282,6 +311,7 @@ struct SideBySideStarters: View {
         Button("Search…", action: onSearch).help("Choose the \(many) yourself")
         Button("My Top \(SideBySide.starters)", action: onTop).help("Your most played \(many)")
         Button("Random \(SideBySide.starters)", action: onRandom).help("Any \(SideBySide.starters) \(many) you have played at least \(SideBySide.enoughPlays) times")
+        Button("Surprise Me", action: onSurprise).help("Two of your most played \(many) with a story: a close finish, one just past the other, or two that took turns")
         Button("Closest Matches…", action: onClosest).help("Choose one \(one), and the \(many) in your history most like it are added, by Last.fm’s similar \(kind == .track ? "tracks" : "artists")")
     }
 }
@@ -389,6 +419,15 @@ struct SideBySideResults: View {
     /// nil while the closest matches are being found.
     var onClosest: (() -> Void)?
     let onOpen: (SideBySide.Item) -> Void
+    @State var replay: SideBySideReplay?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// A replay is of what was on the chart when it began.
+    private struct Shown: Equatable {
+        let options: SideBySideView.Options
+        let items: [String]
+        let now: Date
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -405,6 +444,7 @@ struct SideBySideResults: View {
             }
             if !comparison.series.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
+                    scoreboard
                     chart
                     ForEach(SideBySide.notes(comparison, options: options, focus: focus), id: \.self) { Text($0).font(AppTypography.compactMetadata).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 }
@@ -415,6 +455,14 @@ struct SideBySideResults: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Who passed whom").font(AppTypography.sectionTitle)
                         ForEach(changes, id: \.self.text) { Text($0.text).font(AppTypography.metadata).fixedSize(horizontal: false, vertical: true) }
+                    }
+                    .modifier(SideBySideCard())
+                }
+                let shared = SideBySide.sharedToShow(comparison, focus: focus)
+                if !shared.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Shared days").font(AppTypography.sectionTitle)
+                        ForEach(shared, id: \.ids) { Text($0.text).font(AppTypography.metadata).fixedSize(horizontal: false, vertical: true) }
                     }
                     .modifier(SideBySideCard())
                 }
@@ -432,6 +480,31 @@ struct SideBySideResults: View {
         }
     }
 
+    /// The chart's main plot, or nil with too little for a line.
+    private var plot: SideBySideChart.Plot? {
+        if options.showing == .total { return SideBySide.totalsPlot(comparison, alignment: options.alignment) }
+        let plot = SideBySide.monthsPlot(comparison, alignment: options.alignment, smoothing: options.smoothing, bars: options.separateRows)
+        return (plot.lines.map(\.points.count).max() ?? 0) < 2 ? nil : plot
+    }
+
+    private func when(_ x: Double) -> String { SideBySide.whenText(x, comparison, showing: options.showing, alignment: options.alignment) }
+
+    @ViewBuilder
+    private var scoreboard: some View {
+        if let plot {
+            SideBySideScoreboard(
+                comparison: comparison, score: options.showing == .months ? SideBySide.score(comparison, alignment: options.alignment) : nil, domain: plot.domain, replay: replay, when: when,
+                onReplay: { replay = SideBySideReplay(isStepped: reduceMotion) }, onStop: { replay = nil }
+            )
+            .task(id: replay) {
+                guard let replay, replay.frozen == nil else { return }
+                try? await Task.sleep(for: .seconds(SideBySideReplay.seconds + SideBySideReplay.rest))
+                if !Task.isCancelled { self.replay = nil }
+            }
+            .onChange(of: Shown(options: options, items: comparison.series.map(\.id), now: comparison.now)) { replay = nil }
+        }
+    }
+
     private var showsSwaps: Bool { options.showsSwaps(comparison) }
     private var showsLibrary: Bool { options.library(in: comparison) != nil }
 
@@ -439,10 +512,11 @@ struct SideBySideResults: View {
     private var chart: some View {
         let swaps = showsSwaps ? SideBySide.mostSwaps(comparison, focus: focus) : nil
         if options.showing == .total {
-            SideBySideChart(plot: SideBySide.totalsPlot(comparison, alignment: options.alignment, library: showsLibrary), focus: focus, describe: describe) { x, tolerance in
+            let plot = SideBySide.totalsPlot(comparison, alignment: options.alignment, library: showsLibrary)
+            SideBySideChart(plot: plot, focus: focus, replay: replay, leads: replay == nil ? [] : SideBySide.totalsLeads(comparison, alignment: options.alignment, plot: plot), isTotal: true, when: when, describe: describe) { x, tolerance in
                 SideBySide.totalsReading(comparison, alignment: options.alignment, library: showsLibrary, x: x, tolerance: tolerance)
             }
-            .frame(height: 340)
+            .frame(height: 360)
         } else {
             let plot = SideBySide.monthsPlot(comparison, alignment: options.alignment, smoothing: options.smoothing, swaps: swaps, library: showsLibrary)
             if (plot.lines.map(\.points.count).max() ?? 0) < 2 {
@@ -459,17 +533,17 @@ struct SideBySideResults: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(series.item.name).font(AppTypography.compactTitle).foregroundStyle(swaps?.ids.contains(series.id) ?? (focus == nil || focus == series.id) ? .primary : .secondary).lineLimit(1)
                         SideBySideChart(
-                            plot: SideBySide.monthsPlot(comparison, alignment: options.alignment, smoothing: options.smoothing, only: series.id, bars: true, swaps: swaps, library: showsLibrary), focus: focus, paired: swaps?.ids, namesLines: false,
+                            plot: SideBySide.monthsPlot(comparison, alignment: options.alignment, smoothing: options.smoothing, only: series.id, bars: true, swaps: swaps, library: showsLibrary), focus: focus, paired: swaps?.ids, namesLines: false, replay: replay,
                             describe: describe
                         ) { x, _ in SideBySide.monthsReading(comparison, alignment: options.alignment, smoothing: options.smoothing, only: series.id, swaps: swaps, library: showsLibrary, x: x) }
-                        .frame(height: 92)
+                        .frame(height: 102)
                     }
                 }
             } else {
-                SideBySideChart(plot: plot, focus: focus, paired: swaps?.ids, describe: describe) { x, _ in
+                SideBySideChart(plot: plot, focus: focus, paired: swaps?.ids, replay: replay, leads: replay == nil ? [] : SideBySide.leads(plot), when: when, describe: describe) { x, _ in
                     SideBySide.monthsReading(comparison, alignment: options.alignment, smoothing: options.smoothing, swaps: swaps, library: showsLibrary, x: x)
                 }
-                .frame(height: 340)
+                .frame(height: 360)
             }
             if showsSwaps {
                 Text(swaps?.text(months: comparison.monthStarts) ?? noSwaps).font(AppTypography.metadata).fixedSize(horizontal: false, vertical: true)
@@ -493,6 +567,9 @@ extension SideBySide {
     static func notes(_ comparison: Comparison, options: SideBySideView.Options, focus: String?, onScreen: Bool = true) -> [String] {
         var notes: [String] = []
         if onScreen, let library = libraryNote(comparison, options: options) { notes.append(library) }
+        if onScreen, options.showing == .months, let score = score(comparison, alignment: options.alignment), !score.cells.isEmpty {
+            notes.append("The strip under the chart shows who won each month: the one you played most\(score.ties() > 0 ? ", or grey for a tie" : "").")
+        }
         if options.showsSwaps(comparison) {
             let which = comparison.series.count > 2 && focus == nil ? " It shows the pair that swapped most\(onScreen ? "; click a name above to see that one’s swaps" : "")." : ""
             notes.append("A tint marks a swap, in the color of the one that rose, judged by 3-month averages." + which)
@@ -508,6 +585,17 @@ extension SideBySide {
                 : "My history starts on \(start). I played \(names) within a month of that, so the real first play may be older.")
         }
         return notes
+    }
+
+    /// The moment at a place on the chart, short enough to run while a replay plays.
+    static func whenText(_ x: Double, _ comparison: Comparison, showing: SideBySideView.Showing, alignment: Alignment) -> String {
+        switch (showing, alignment) {
+        case (.total, .date): return monthText(Date(timeIntervalSinceReferenceDate: x))
+        case (.months, .date): return comparison.monthStarts[safe: Int(x.rounded())].map(monthText) ?? ""
+        case (.total, .firstPlay), (.months, .firstPlay):
+            let months = showing == .total ? Int(x / 86400 / 30.44) : Int(x.rounded())
+            return months < 12 ? "month \(months + 1)" : "year \(months / 12 + 1), month \(months % 12 + 1)"
+        }
     }
 
     /// The full library as it is drawn, with how much smaller; nil when it isn't on the chart.

@@ -11,11 +11,19 @@ extension HelpContent {
                 .heading("Where a track’s length comes from"),
                 .steps([
                     "A length you entered yourself (Edit track duration, or imported from Apple Music) always wins.",
-                    "Otherwise the length found on Deezer, cached once found. Deezer is the only source looked up automatically; it is searched five ways (exact artist and title, a looser form, with bracketed notes removed, with apostrophes spaced, and finally the album’s tracklist). A search result is used only when it is the same song: the same artist and the same title, apart from case, punctuation and edition notes such as “(Remastered)”. A broader search often returns the artist’s best-known song first, and that one is never taken for a song Deezer doesn’t have.",
+                    "Otherwise the length found on Deezer, cached once found. Deezer is the only source looked up automatically; it is searched five ways (exact artist and title, a looser form, with bracketed notes removed, with apostrophes spaced, and finally the album’s tracklist). A search result is used only when it is the same song: the same artist and the same title, apart from case, punctuation and edition notes such as “(Remastered)”. A broader search often returns the artist’s best-known song first, and that one is never taken for a song Deezer doesn’t have. Where Deezer has several recordings, the one on the album you played is used, then one with exactly the same title.",
                     "Where Deezer has nothing, the length in your Apple Music library, if you turned on [Apple Music library details](help://apple-music-details) (only for a song with the same artist and title: the copy on the album you play it under, or, when no album settles it, only if its copies agree to within 2 seconds). Those songs are never looked up on Deezer. If you switch on **Use Apple Music’s length instead of the online one** (Settings › Sync), your library’s length comes before Deezer’s wherever it has one.",
                     "If neither has anything, that “no match” is remembered and not retried. Add a length by hand, or use Missing Data › Import from Apple Music.",
                 ]),
                 .paragraph("Last.fm itself gives no track lengths, and MusicBrainz is never consulted for them. Apple Music is consulted only through Apple Music library details, or when you press Missing Data › Import from Apple Music."),
+                .heading("Re-checking older lengths"),
+                .paragraph("Earlier versions sometimes took another song’s length, often a long mix, which overstates Time listened. If your database holds lengths found back then, Missing Data › Duration › Tracks says how many and offers **Re-check**. It looks them up again in the background, the longest first; you can stop it and continue later, and it waits while you are offline."),
+                .bullets([
+                    "A song in your [Apple Music library details](help://apple-music-details) takes its length from there, without a lookup. Where you let Apple Music’s lengths come first, those songs are already right and aren’t counted.", "For the others, the recording on the album you played decides. If Deezer doesn’t have that one, an old length stays when any copy of the song has it, since a song can have a longer or shorter version.", "A length more than 10 seconds off is corrected; a smaller difference is left as it is.",
+                    "A song that isn’t found this time keeps its old length.",
+                    "Lengths you entered or imported are never touched.",
+                    "**See Results** lists the corrected songs with both lengths, and the ones not found. Click a song to enter its length yourself.",
+                ]),
                 .heading("While lengths are still being found"),
                 .bullets([
                     "**Top Charts and Overview** show a partial total that grows as lookups finish; a track whose length is unknown counts as zero for now.",

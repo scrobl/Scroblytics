@@ -115,6 +115,9 @@ struct MissingDataView: View {
                 if let data {
                     headlineCallout(data)
                 }
+                if options.fieldID == "duration", options.target == .track {
+                    TrackLengthRecheckCard(recheck: .shared, container: modelContainer)
+                }
                 actionRow(data)
                 if !visibleRows.isEmpty {
                     list(visibleRows)
@@ -138,6 +141,7 @@ struct MissingDataView: View {
             options = ToolFilterSettingsStore.load(Options.self, toolId: Self.toolId, context: modelContext, default: Self.defaultOptions)
             await recompute()
         }
+        .task { await TrackLengthRecheck.shared.load(container: modelContainer) }
         .onChange(of: options.fieldID) { _, newFieldID in
             let newField = MissingDataField.all.first { $0.id == newFieldID } ?? MissingDataField.all[0]
             if !newField.targets.contains(options.target) { options.target = newField.targets[0] }

@@ -36,6 +36,7 @@ actor DeezerAPIClient {
 
     private struct TrackResultAlbum: Decodable {
         let id: Int?
+        let title: String?
     }
 
     private struct AlbumDetailResponse: Decodable {
@@ -136,36 +137,60 @@ actor DeezerAPIClient {
     ///    tracks simply aren't indexed by track search at all even though the
     ///    album's own tracklist carries them with a real duration.
     func fetchTrackDuration(artist: String, track: String, album: String?) async throws -> Int? {
-        // Each search takes only a result that is this song (`isSameSong`): a broad search otherwise returns the artist's best-known song.
-        if let exact = try await searchSameSong(query: "artist:\"\(artist)\" track:\"\(track)\"", artist: artist, track: track), let duration = exact.duration, duration > 0 {
-            return duration
-        }
+        try await fetchTrackLength(artist: artist, track: track, album: album)?.seconds
+    }
 
-        if let fallback = try await searchSameSong(query: "\(artist) \(track)", artist: artist, track: track), let duration = fallback.duration, duration > 0 {
-            return duration
-        }
+    /// A song's length, and what speaks for it: one song exists as an album version, a single edit and live recordings.
+    struct TrackLength: Sendable, Equatable {
+        let seconds: Int
+        /// It is the recording on the album asked about.
+        let isOnAlbum: Bool
+        /// The lengths of every copy of the song the search returned.
+        let copies: [Int]
+    }
 
+    /// `fetchTrackDuration`'s lookup, saying which recording the length is of. Each search takes only results that are this song
+    /// (`isSameSong`): a broad search otherwise returns the artist's best-known song.
+    func fetchTrackLength(artist: String, track: String, album: String?) async throws -> TrackLength? {
+        var queries = ["artist:\"\(artist)\" track:\"\(track)\"", "\(artist) \(track)"]
         let bareTitle = stripParentheticalAnnotations(track)
-        if !bareTitle.isEmpty, bareTitle != track {
-            if let stripped = try await searchSameSong(query: "\(artist) \(bareTitle)", artist: artist, track: track), let duration = stripped.duration, duration > 0 {
-                return duration
-            }
-        }
-
+        if !bareTitle.isEmpty, bareTitle != track { queries.append("\(artist) \(bareTitle)") }
         let spacedTitle = spaceOutApostrophes(track)
-        if !spacedTitle.isEmpty, spacedTitle != track, spacedTitle != bareTitle {
-            if let spaced = try await searchSameSong(query: "\(artist) \(spacedTitle)", artist: artist, track: track), let duration = spaced.duration, duration > 0 {
-                return duration
+        if !spacedTitle.isEmpty, spacedTitle != track, spacedTitle != bareTitle { queries.append("\(artist) \(spacedTitle)") }
+        var copies: [SongCopy] = []
+        for (index, query) in queries.enumerated() {
+            // The exact search often has only a single edit, and the album's own copy turns up in the broad one, so that is asked too. The
+            // other forms are only for a song neither found.
+            if index >= 2, !copies.isEmpty { break }
+            let found = try await searchSameSongs(query: query, artist: artist, track: track, limit: 25)
+            copies += found.compactMap { copy in
+                copy.duration.flatMap { $0 > 0 ? SongCopy(title: copy.title ?? "", album: copy.album?.title ?? "", seconds: $0) : nil }
             }
+            if let best = Self.bestCopy(copies, track: track, album: album), best.isOnAlbum || album?.isEmpty != false { return best }
         }
-
-        if let album, !album.isEmpty {
-            if let fromAlbum = try await durationFromAlbumTracklist(artist: artist, album: album, track: track) {
-                return fromAlbum
-            }
+        if let best = Self.bestCopy(copies, track: track, album: album) { return best }
+        if let album, !album.isEmpty, let seconds = try await durationFromAlbumTracklist(artist: artist, album: album, track: track) {
+            return TrackLength(seconds: seconds, isOnAlbum: true, copies: [seconds])
         }
-
         return nil
+    }
+
+    struct SongCopy: Sendable {
+        let title: String
+        let album: String
+        let seconds: Int
+    }
+
+    /// The recording most likely to be the one played: the copy on its album, then one with exactly its title (so not "(Live)" unless
+    /// that is what was played), then Deezer's first.
+    nonisolated static func bestCopy(_ copies: [SongCopy], track: String, album: String?) -> TrackLength? {
+        func tidy(_ title: String) -> String { NameKeys.foldedKey(title.replacingOccurrences(of: "\u{2019}", with: "'").lowercased()) }
+        let wanted = album.map(TextNormalization.normalizeAlbumName) ?? ""
+        func isOnAlbum(_ copy: SongCopy) -> Bool { !wanted.isEmpty && TextNormalization.normalizeAlbumName(copy.album) == wanted }
+        let onAlbum = copies.filter(isOnAlbum)
+        let pool = onAlbum.isEmpty ? copies : onAlbum
+        guard let best = pool.first(where: { tidy($0.title) == tidy(track) }) ?? pool.first else { return nil }
+        return TrackLength(seconds: best.seconds, isOnAlbum: !onAlbum.isEmpty, copies: copies.map(\.seconds))
     }
 
     /// Fetches a track's tempo. Search results carry no `bpm`, so this finds the track (exact, then unquoted, then
@@ -294,16 +319,11 @@ actor DeezerAPIClient {
         return response.data?.first
     }
 
-    /// The first of the top results that is the song asked for (`isSameSong`), or nil. Looks past the first result, which a broad
-    /// search often fills with a different song by the same artist.
-    private func searchSameSong(query: String, artist: String, track: String) async throws -> TrackResult? {
-        try await searchSameSongs(query: query, artist: artist, track: track).first
-    }
-
-    /// Every one of the top results that is the song asked for, in Deezer's order.
-    private func searchSameSongs(query: String, artist: String, track: String) async throws -> [TrackResult] {
+    /// Every one of the top results that is the song asked for (`isSameSong`), in Deezer's order. Looks past the first result, which a
+    /// broad search often fills with a different song by the same artist.
+    private func searchSameSongs(query: String, artist: String, track: String, limit: Int = 5) async throws -> [TrackResult] {
         var components = URLComponents(string: "https://api.deezer.com/search/track")!
-        components.queryItems = [.init(name: "q", value: query), .init(name: "limit", value: "5")]
+        components.queryItems = [.init(name: "q", value: query), .init(name: "limit", value: String(limit))]
         let response: TrackSearchResponse = try await request(url: components.url!)
         if let error = response.error {
             throw DeezerAPIError.api(message: error.message ?? error.type ?? "unknown")
@@ -311,15 +331,18 @@ actor DeezerAPIClient {
         return (response.data ?? []).filter { Self.isSameSong(resultArtist: $0.artist?.name ?? "", resultTitle: $0.title ?? "", artist: artist, track: track) }
     }
 
+    nonisolated private static func isSameArtist(resultArtist: String, artist: String) -> Bool {
+        let andFolded = { (name: String) in name.replacingOccurrences(of: #"\s+(&|and)\s+"#, with: " and ", options: [.regularExpression, .caseInsensitive]) }
+        return TextNormalization.trackMatchesArtistContext(trackArtist: resultArtist, context: artist)
+            || TextNormalization.trackMatchesArtistContext(trackArtist: andFolded(resultArtist), context: andFolded(artist))
+    }
+
     /// Whether a Deezer result is the song asked for: the same artist (a credit naming them counts, and any artist for a Various
     /// Artists play; "&" and "and" are the same), and the same title once edition and recording notes, "feat." credits, brackets,
     /// apostrophes and a spelled-out contraction are set aside ("Song - 2011 Remaster", "Song (Live)" and "Song" are one title;
     /// "Might've", "Mightve" and "Might Have" too).
     nonisolated static func isSameSong(resultArtist: String, resultTitle: String, artist: String, track: String) -> Bool {
-        let andFolded = { (name: String) in name.replacingOccurrences(of: #"\s+(&|and)\s+"#, with: " and ", options: [.regularExpression, .caseInsensitive]) }
-        guard !resultTitle.isEmpty,
-              TextNormalization.trackMatchesArtistContext(trackArtist: resultArtist, context: artist)
-                || TextNormalization.trackMatchesArtistContext(trackArtist: andFolded(resultArtist), context: andFolded(artist)) else { return false }
+        guard !resultTitle.isEmpty, isSameArtist(resultArtist: resultArtist, artist: artist) else { return false }
         func keys(_ title: String) -> Set<String> {
             let expanded = expandingContractions(title)
             let bare = { (t: String) in
@@ -354,10 +377,13 @@ actor DeezerAPIClient {
         guard let results = response.data, !results.isEmpty else { return nil }
         // Deezer's album search doesn't rank by exact artist match — a common
         // artist name can surface a different artist's album first; prefer a
-        // result whose artist name matches, falling back to the top result.
+        // result whose artist name matches, then one that credits them, then a
+        // compilation. Another artist's album is never taken for this one.
         let targetArtist = normalizeForDeezerMatch(artist)
         let byArtist = results.first { normalizeForDeezerMatch($0.artist?.name ?? "") == targetArtist }
-        return (byArtist ?? results[0]).id
+            ?? results.first { Self.isSameArtist(resultArtist: $0.artist?.name ?? "", artist: artist) }
+            ?? results.first { TextNormalization.isCompilationArtist($0.artist?.name ?? "") }
+        return byArtist?.id
     }
 
     private func fetchAlbumTracklist(albumId: Int) async throws -> [AlbumTrack] {

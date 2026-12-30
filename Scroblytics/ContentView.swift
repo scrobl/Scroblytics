@@ -388,6 +388,12 @@ struct ContentView: View {
             guard let progress = notification.object as? DurationEngine.Progress else { return }
             backgroundWork.report(.durations, remaining: progress.isComplete ? 0 : progress.remaining)
         }
+        .onChange(of: TrackLengthRecheck.shared.isRunning ? TrackLengthRecheck.shared.remaining ?? 0 : 0) { _, remaining in
+            backgroundWork.report(.lengthRecheck, remaining: remaining)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .connectivityDidResume)) { _ in
+            TrackLengthRecheck.shared.resumeIfWaiting(container: modelContainer)
+        }
         .onReceive(NotificationCenter.default.publisher(for: BPMEngine.progressNotification)) { notification in
             guard let progress = notification.object as? BPMEngine.Progress else { return }
             backgroundWork.report(.tempos, remaining: progress.isComplete ? 0 : progress.remaining)

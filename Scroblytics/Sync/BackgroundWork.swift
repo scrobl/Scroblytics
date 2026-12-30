@@ -9,12 +9,13 @@ import Observation
 @Observable
 final class BackgroundWorkStore {
     enum Job: CaseIterable, Hashable {
-        case artwork, durations, tempos, releaseDates, lovedTracks, popularity, tags, tagWrites, playlists, origins
+        case artwork, durations, lengthRecheck, tempos, releaseDates, lovedTracks, popularity, tags, tagWrites, playlists, origins
 
         var label: String {
             switch self {
             case .artwork: "artwork"
             case .durations: "track lengths"
+            case .lengthRecheck: "older track lengths"
             case .tempos: "tempos"
             case .releaseDates: "release dates"
             case .lovedTracks: "loved tracks"

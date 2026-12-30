@@ -293,6 +293,7 @@ extension HelpContent {
                 .bullets([
                     "**Resolve Now** re-runs the lookup for items not yet checked.",
                     "**Import from Apple Music** (durations) matches tracks against your Music library and imports only confident matches, skipping ambiguous or unavailable ones. It needs the Music permission.",
+                    "**Re-check** (durations, Tracks) looks up again the lengths found before the app made sure a Deezer result was the same song. See [Plays and time listened](help://metrics-plays-time).",
                     "Click a row to open the right editor: choose an image, edit the release date or duration, or Fix album match.",
                     "**Advanced** opens the equivalent query (confirmed missing only).",
                 ]),

@@ -23,9 +23,10 @@ enum DurationEngine {
         let album: String?
     }
 
-    private struct FetchResult: Sendable {
+    struct FetchResult: Sendable {
         let key: String
-        let seconds: Int?
+        var length: DeezerAPIClient.TrackLength?
+        var seconds: Int? { length?.seconds }
         let succeeded: Bool
         /// Stopped because Offline mode is on: not a failure, and the key stays queued.
         var paused = false
@@ -340,24 +341,24 @@ enum DurationEngine {
         }
     }
 
-    nonisolated private static func fetchWithRetry(
+    nonisolated static func fetchWithRetry(
         key: String, target: PendingTrack, client: DeezerAPIClient
     ) async -> FetchResult {
         var delay: UInt64 = 500_000_000
         for attempt in 0...4 {
             do {
-                let seconds = try await client.fetchTrackDuration(
+                let length = try await client.fetchTrackLength(
                     artist: target.artist, track: target.track, album: target.album
                 )
-                return FetchResult(key: key, seconds: seconds, succeeded: true)
+                return FetchResult(key: key, length: length, succeeded: true)
             } catch {
-                if error is OfflineError { return FetchResult(key: key, seconds: nil, succeeded: false, paused: true) }
-                if attempt == 4 { return FetchResult(key: key, seconds: nil, succeeded: false) }
+                if error is OfflineError { return FetchResult(key: key, succeeded: false, paused: true) }
+                if attempt == 4 { return FetchResult(key: key, succeeded: false) }
                 try? await Task.sleep(nanoseconds: delay)
                 delay *= 2
             }
         }
-        return FetchResult(key: key, seconds: nil, succeeded: false)
+        return FetchResult(key: key, succeeded: false)
     }
 
     /// Tells every screen that shows lengths or time listened to look again: the lengths Apple Music contributes changed (a new read, or the

@@ -64,6 +64,8 @@ struct AppleMusicPlaylistBackend: PlaylistBackend {
             set pl to item 1 of matches
             if class of pl is not user playlist then return "NOT EDITABLE"
             if smart of pl then return "NOT EDITABLE"
+            -- Music answers with an error, not an empty list, when asked for the tracks of an empty playlist.
+            if (count of tracks of pl) is 0 then return "OK:"
             set ids to persistent ID of every track of pl
             set AppleScript's text item delimiters to "\(Self.listSeparator)"
             return "OK:" & (ids as string)

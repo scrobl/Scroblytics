@@ -119,7 +119,7 @@ private final class FakeMusic: PlaylistBackend, @unchecked Sendable {
 /// made-up songs. Exits 0 on success.
 ///
 /// Two read-only/dry-run hooks run the real Music code against a real library and are not part of release.sh:
-/// `SCROBLYTICS_AUTOPLAYLIST_LIVE_READ=<playlist persistent ID>` (reads the playlist, then checks that finding each of its tracks in
+/// `SCROBLYTICS_AUTOPLAYLIST_LIVE_READ=<playlist persistent ID>` (reads the playlist, which may be empty, then checks that finding each of its tracks in
 /// the library gives back the same tracks, and that the plan for it is "nothing to change") and
 /// `SCROBLYTICS_AUTOPLAYLIST_LIVE_WRITE=<playlist persistent ID>`, which makes and deletes a scratch playlist and is only run
 /// with the owner's say-so.
@@ -377,6 +377,19 @@ enum AutoPlaylistChecks {
             let playlistID = first.playlistID ?? ""
             let none = await AutoPlaylistEngine.refresh(.init(name: "T", playlistID: playlistID, tracks: wanted([700, 701]), cache: first.cache), backend: music)
             check("a list with nothing in the library does not empty the playlist", none.status == .emptyResult && music.tracks(of: playlistID) == ids([1, 2, 3]))
+        }
+
+        // Its only song is replaced, and the update is stopped once the old one is out: the empty playlist is filled next time
+        do {
+            let music = makeMusic(songs: 10)
+            let first = await AutoPlaylistEngine.refresh(.init(name: "T", playlistID: nil, tracks: wanted([1])), backend: music)
+            let playlistID = first.playlistID ?? ""
+            music.with { $0.cancelOnAppend = $0.appendCalls + 1 }
+            let stopped = await AutoPlaylistEngine.refresh(.init(name: "T", playlistID: playlistID, tracks: wanted([2]), cache: first.cache), backend: music)
+            let left = music.tracks(of: playlistID)
+            music.with { $0.cancelOnAppend = nil }
+            let next = await AutoPlaylistEngine.refresh(.init(name: "T", playlistID: playlistID, tracks: wanted([2]), cache: stopped.cache), backend: music)
+            check("a playlist left empty by a stopped update is filled by the next one", stopped.status == .failed && left.isEmpty && next.status == .updated && music.tracks(of: playlistID) == ids([2]), "\(stopped.status) \(left) \(next.status)")
         }
 
         // The playlist is gone, or can't be changed
@@ -1225,6 +1238,9 @@ enum AutoPlaylistChecks {
     private static func liveRead(source: String) async throws {
         let backend = AppleMusicPlaylistBackend()
         guard backend.isMusicRunning else { print("Music isn't open"); exit(1) }
+        // An empty playlist has nothing to match; what matters is that it reads as empty, so that a refresh fills it.
+        let held = try await backend.readPlaylist(id: source)
+        if case .tracks(let ids) = held, ids.isEmpty { print("playlist read: empty"); HeadlessTask.finish(0) }
         let rows = try await readPlaylistRows(source)
         print("playlist read: \(rows.count) tracks")
         let began = Date()

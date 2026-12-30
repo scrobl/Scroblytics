@@ -234,7 +234,11 @@ final class AlbumDetailModel {
                 return
             }
             let resolution = AlbumTurnoverEngine.storedResolution(context: context, group: group)
-            let loaded = try await AlbumTurnoverEngine.resolveAlbumTurnover(context: context, group: group, resolution: resolution, client: client)
+            let turnover = try await AlbumTurnoverEngine.resolveAlbumTurnover(context: context, group: group, resolution: resolution, client: client)
+            let loaded = try await offMain {
+                let plays = try await ScrobbleHistoryCache.shared.displaySnapshots(container: container)
+                return turnover.withFullListens(of: group, history: FullListenEngine.History(plays))
+            }
             guard !Task.isCancelled, identity.id == requested.id else { return }
             currentGroup = group
             turnoverState = .ready(loaded)
@@ -328,6 +332,13 @@ final class AlbumDetailModel {
                 id: "cycle", label: "This cycle", value: .text("\(turnover.inProgressHeard) of \(turnover.inProgressTotal)"),
                 detail: fresh ? "New cycle just starting" : nil, mayHaveDetail: true, systemImage: "circle.dashed"
             ))
+            if let full = turnover.fullListens {
+                facts.append(DetailFact(
+                    id: "fulllistens", label: "Full listens", value: .text(full.count.formatted()),
+                    detail: full.last.map { "Last \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "Start to finish",
+                    mayHaveDetail: true, systemImage: "opticaldisc"
+                ))
+            }
             return facts
         }
     }

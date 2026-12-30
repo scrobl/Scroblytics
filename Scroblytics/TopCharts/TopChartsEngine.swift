@@ -248,6 +248,7 @@ enum TopChartsEngine {
     @MainActor
     static func invalidatePoolCache() {
         poolCache.removeAll()
+        fullListenLibrary = nil
     }
 
     /// DB-side date-predicate fetch per range — used by Top Charts' own page,
@@ -263,8 +264,11 @@ enum TopChartsEngine {
         container: ModelContainer, durationContext: ModelContext? = nil,
         entity: TopChartsEntity, range: DateRange, compareRange: DateRange? = nil,
         limit: Int = 100, includePeak: Bool = true, metric: TopChartsMetric = .scrobbles,
-        sourceCacheKey: String? = nil
+        sourceCacheKey: String? = nil, fullListens: Bool = false
     ) async throws -> [TopChartEntry] {
+        if fullListens, entity == .album {
+            return try await fetchFullListenRankings(container: container, range: range, compareRange: compareRange, limit: limit, includePeak: includePeak)
+        }
         let currentPool: [RankableScrobble]
         let comparePool: [RankableScrobble]?
         if let sourceCacheKey, let cached = poolCache[sourceCacheKey] {
@@ -299,6 +303,55 @@ enum TopChartsEngine {
         return await Task.detached(priority: .utility) {
             rank(currentPool: currentPool, comparePool: comparePool, entity: entity, range: range, limit: limit, includePeak: includePeak, metric: metric, durationLookup: durationLookup, lovedSet: lovedSet, imageLookup: imageLookup)
         }.value
+    }
+
+    /// Every album's full listens, kept between period and row changes; cleared with the play pools and when a tracklist changes.
+    @MainActor private static var fullListenLibrary: FullListenEngine.Library?
+
+    @MainActor
+    static func invalidateFullListens() { fullListenLibrary = nil }
+
+    @MainActor
+    static func fullListenLibrary(container: ModelContainer) async throws -> FullListenEngine.Library {
+        if let fullListenLibrary { return fullListenLibrary }
+        let library = try await offMain {
+            let plays = try await ScrobbleHistoryCache.shared.displaySnapshots(container: container)
+            let turnover = await AlbumTurnoverDataReader(modelContainer: container).loadSnapshot()
+            return FullListenEngine.library(plays: plays, turnover: turnover)
+        }
+        fullListenLibrary = library
+        return library
+    }
+
+    /// Albums ranked by how often they were played from start to finish within the period. The rows are Album Turnovers' albums (every
+    /// edition name of an album together), so the count is the one that tool, the album page and the calendar show.
+    @MainActor
+    private static func fetchFullListenRankings(
+        container: ModelContainer, range: DateRange, compareRange: DateRange?, limit: Int, includePeak: Bool
+    ) async throws -> [TopChartEntry] {
+        let library = try await fullListenLibrary(container: container)
+        let (_, imageLookup) = try await offMain { try await TopChartsDataReader(modelContainer: container).fetchPresentationLookups(includeLoved: false) }
+        return await Task.detached(priority: .utility) {
+            rankFullListens(library.albums, range: range, compareRange: compareRange, limit: limit, includePeak: includePeak, imageLookup: imageLookup)
+        }.value
+    }
+
+    /// Each full listen stands in for one play, at the moment it finished, and is then ranked, compared and peaked like any chart.
+    static func rankFullListens(
+        _ albums: [FullListenEngine.AlbumListens], range: DateRange, compareRange: DateRange?, limit: Int, includePeak: Bool = true,
+        imageLookup: [String: String] = [:]
+    ) -> [TopChartEntry] {
+        func pool(_ range: DateRange) -> [RankableScrobble] {
+            albums.flatMap { album in
+                album.listens.filter { $0.start >= range.from && $0.end <= range.to }.map {
+                    RankableScrobble(artist: album.artist, album: album.album, track: "", imageURL: album.imageURL, playedAt: $0.end)
+                }
+            }.sorted { $0.playedAt < $1.playedAt }
+        }
+        return rank(
+            currentPool: pool(range), comparePool: compareRange.map(pool), entity: .album, range: range, limit: limit, includePeak: includePeak,
+            imageLookup: imageLookup, mergesAlbums: false
+        )
     }
 
     /// Reads every currently cached duration and enqueues cold misses in the
@@ -554,7 +607,8 @@ enum TopChartsEngine {
     private static func rank(
         currentPool: [RankableScrobble], comparePool: [RankableScrobble]?, entity: TopChartsEntity, range: DateRange,
         limit: Int, includePeak: Bool, metric: TopChartsMetric = .scrobbles, durationLookup: [String: Int] = [:],
-        lovedSet: Set<String> = [], releaseDateLookup: [String: ReleaseDateEngine.Resolution] = [:], imageLookup: [String: String] = [:]
+        lovedSet: Set<String> = [], releaseDateLookup: [String: ReleaseDateEngine.Resolution] = [:], imageLookup: [String: String] = [:],
+        mergesAlbums: Bool = true
     ) -> [TopChartEntry] {
         // A group's Time Listened value: each scrobble contributes its own
         // track's resolved duration once (not the group's — for an album or
@@ -596,7 +650,8 @@ enum TopChartsEngine {
         // peak checkpoint sampler, so a merged row's identity stays
         // consistent across all three.
         let albumMerges: [String: TextNormalization.AlbumMergeDecision]? =
-            entity == .album ? TextNormalization.detectAlbumMerges(pool.map { ($0.artist, $0.album) }) : nil
+            // Not for full listens, whose albums are already filed (two artists' "Greatest Hits" must stay two rows).
+            entity == .album && mergesAlbums ? TextNormalization.detectAlbumMerges(pool.map { ($0.artist, $0.album) }) : nil
 
         func key(_ s: RankableScrobble) -> String {
             switch entity {

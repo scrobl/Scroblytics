@@ -8,7 +8,7 @@ enum ShareCards {
     /// Top Charts: the ranked entries as shown, with movement against the comparison period when there is one.
     static func topChart(
         entries: [TopChartEntry], entity: TopChartsEntity, metric: TopChartsMetric, periodLabel: String,
-        compareRange: DateRange? = nil, now: Date = Date()
+        compareRange: DateRange? = nil, now: Date = Date(), fullListens: Bool = false
     ) -> ShareCard {
         let hasMovement = entries.contains { $0.hasCompareRange }
         let rows = entries.map { entry in
@@ -24,9 +24,9 @@ enum ShareCards {
         return ShareCard(
             title: "Top \(entity.displayName)",
             period: periodLabel,
-            measure: metric == .scrobbles ? "Ranked by scrobbles" : "Ranked by time listened",
+            measure: fullListens ? "Ranked by full listens, start to finish" : metric == .scrobbles ? "Ranked by scrobbles" : "Ranked by time listened",
             rows: rows,
-            valueLabel: metric == .scrobbles ? "Plays" : "Time",
+            valueLabel: fullListens ? "Listens" : metric == .scrobbles ? "Plays" : "Time",
             hasMovement: hasMovement,
             movementNote: hasMovement ? compareRange.map(movementSince) : nil,
             generatedAt: now,

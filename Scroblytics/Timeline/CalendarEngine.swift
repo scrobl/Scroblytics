@@ -111,8 +111,6 @@ enum CalendarEngine {
     static let firstPlayMinimum = 10
     /// A streak is a highlight when it becomes the longest yet and is at least this many days long (early on every streak is a record).
     static let streakRecordMinimum = 7
-    /// An album played whole in one sitting counts only with at least this many tracks.
-    static let wholeAlbumMinimumTracks = 4
 
     // MARK: - The index
 
@@ -236,10 +234,13 @@ enum CalendarEngine {
             }
         }
 
-        // Albums played whole in one sitting.
-        for sitting in wholeAlbumSittings(plays: plays, turnover: turnover, gap: gap) {
-            add(CalendarHighlight(kind: .wholeAlbum, at: sitting.at, title: "\(sitting.album), start to finish",
-                                  detail: "By \(sitting.artist): all \(sitting.tracks) tracks in one sitting", entity: .album, artist: sitting.artist, name: sitting.album))
+        // Albums played from start to finish in one go (twice in a day is one line that says so).
+        for album in FullListenEngine.library(plays: plays, turnover: turnover, gap: gap).albums {
+            for (_, listens) in Dictionary(grouping: album.listens, by: { calendar.startOfDay(for: $0.end) }) {
+                let times = listens.count == 1 ? "" : ", \(listens.count) times"
+                add(CalendarHighlight(kind: .wholeAlbum, at: listens[0].end, title: "\(album.album), start to finish",
+                                      detail: "By \(album.artist): all \(album.tracks) tracks in one sitting\(times)", entity: .album, artist: album.artist, name: album.album))
+            }
         }
 
         let highlights = byDay.mapValues { $0.sorted { ($0.kind, $0.at, $0.title) < ($1.kind, $1.at, $1.title) } }
@@ -262,60 +263,6 @@ enum CalendarEngine {
             return CalendarHighlight(kind: .milestone, at: m.achievedAt, title: "\u{201C}\(m.name)\u{201D} reached \(count) plays", detail: "Track by \(m.artist ?? "")",
                                      entity: .track, artist: m.artist, name: m.name)
         }
-    }
-
-    struct WholeAlbumSitting: Hashable, Sendable {
-        let at: Date
-        let artist: String
-        let album: String
-        let tracks: Int
-    }
-
-    /// Each time every track of an album's saved tracklist was played within one sitting (no pause between the album's plays longer than
-    /// `gap`), at the play that completed it. Only albums whose tracklist is already saved count; order doesn't matter, repeats are fine.
-    static func wholeAlbumSittings(plays: [ScrobbleSnapshot], turnover: AlbumTurnoverEngine.Snapshot, gap: TimeInterval) -> [WholeAlbumSitting] {
-        guard !turnover.tracklists.isEmpty || !turnover.resolutions.isEmpty || !turnover.editionResolutions.isEmpty else { return [] }
-        var found: [WholeAlbumSitting] = []
-        // One artist at a time, as Album Turnovers groups them (comparing every album name with every other would take minutes).
-        let groups = AlbumTurnoverEngine.filedByArtist(plays).flatMap { artist, artistPlays in
-            AlbumTurnoverEngine.buildAlbumGroups(from: artistPlays, separateEditions: turnover.separateEditions,
-                                                 filedUnder: TextNormalization.isCompilationArtist(artist) ? artist : nil)
-        }
-        // Each title is tidied once (a large library repeats the same titles hundreds of thousands of times).
-        var folded: [String: String] = [:]
-        func fold(_ title: String) -> String {
-            if let known = folded[title] { return known }
-            let made = TextNormalization.normalizeTrackTitleFolded(title)
-            folded[title] = made
-            return made
-        }
-        for group in groups {
-            // The match only asks which titles were played, so one play of each gives the same answer with far less work.
-            var titlesSeen: Set<String> = []
-            let onePerTitle = group.scrobbles.filter { titlesSeen.insert($0.trackName).inserted }
-            guard Set(onePerTitle.map { fold($0.trackName) }).count >= wholeAlbumMinimumTracks else { continue }
-            let probe = AlbumGroup(artist: group.artist, displayName: group.displayName, normalizedName: group.normalizedName,
-                                   variants: group.variants, scrobbles: onePerTitle, editionKey: group.editionKey, sameSongs: group.sameSongs)
-            guard case .titles(let listed) = turnover.tracklist(for: probe) else { continue }
-            let required = Set(listed.map(fold).filter { !$0.isEmpty })
-            guard required.count >= wholeAlbumMinimumTracks else { continue }
-            var seen: Set<String> = []
-            var last: Date?
-            var done = false
-            for play in group.scrobbles {
-                if let last, play.playedAt.timeIntervalSince(last) > gap { seen = []; done = false }
-                last = play.playedAt
-                guard !done else { continue }
-                let title = fold(group.title(play.trackName, on: required))
-                guard required.contains(title) else { continue }
-                seen.insert(title)
-                if seen.count == required.count {
-                    found.append(WholeAlbumSitting(at: play.playedAt, artist: group.artist, album: group.displayName, tracks: required.count))
-                    done = true
-                }
-            }
-        }
-        return found
     }
 
     /// The longest run of these plays with no pause longer than `gap` (nil for none).

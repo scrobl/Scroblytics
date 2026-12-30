@@ -58,6 +58,7 @@ final class ChartDateSettings {
         static let compareMode = "chartDateSettings.compareMode"
         static let compareCustomDate = "chartDateSettings.compareCustomDate"
         static let metric = "chartDateSettings.metric"
+        static let ranksAlbumsByFullListens = "topCharts.albums.fullListens"
         static func topChartsRowLimit(for entity: TopChartsEntity) -> String {
             "topCharts.rowLimit.\(entity.rawValue)"
         }
@@ -71,6 +72,10 @@ final class ChartDateSettings {
     }
     var metric: TopChartsMetric {
         didSet { UserDefaults.standard.set(metric.rawValue, forKey: Keys.metric) }
+    }
+    /// Top Charts only: its albums are ranked by full listens instead of the Metric, which every other screen keeps following.
+    var ranksAlbumsByFullListens: Bool {
+        didSet { UserDefaults.standard.set(ranksAlbumsByFullListens, forKey: Keys.ranksAlbumsByFullListens) }
     }
     var compareCustomDate: Date? {
         didSet {
@@ -96,6 +101,7 @@ final class ChartDateSettings {
         }
         compareCustomDate = defaults.object(forKey: Keys.compareCustomDate) as? Date
         metric = defaults.string(forKey: Keys.metric).flatMap(TopChartsMetric.init(rawValue:)) ?? .scrobbles
+        ranksAlbumsByFullListens = defaults.bool(forKey: Keys.ranksAlbumsByFullListens)
 
         var preferences: [String: Bool] = [:]
         for context in PresentationContext.allCases {
@@ -227,6 +233,8 @@ struct ChartFilterBar: View {
     let settings: ChartDateSettings
     let rangeOptions: [DateRangeOption]
     let currentRange: DateRange
+    /// Set where the list can also be ranked by full listens (Top Charts' albums).
+    var fullListens: Binding<Bool>?
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -262,8 +270,8 @@ struct ChartFilterBar: View {
         ChartMetricToggle(metric: Binding(
             get: { settings.metric },
             set: { settings.metric = $0 }
-        ))
-        .frame(maxWidth: 360)
+        ), fullListens: fullListens)
+        .frame(maxWidth: fullListens == nil ? 360 : 440)
         .layoutPriority(1)
     }
 }
@@ -272,20 +280,47 @@ struct ChartMetricToggle: View {
     @Binding var metric: TopChartsMetric
     /// Taller buttons where the bar sits beside a roomier control (Timeline's List | Calendar).
     var roomy = false
+    /// Adds a last choice, "Full listens", where the list can be ranked by them. While it is on, no metric is.
+    var fullListens: Binding<Bool>?
+
+    private enum Choice: Hashable, Identifiable {
+        case metric(TopChartsMetric), fullListens
+        var id: Self { self }
+        var label: String {
+            switch self {
+            case .metric(let metric): metric.displayName
+            case .fullListens: "Full Listens"
+            }
+        }
+    }
+
+    private var choices: [Choice] { TopChartsMetric.allCases.map(Choice.metric) + (fullListens == nil ? [] : [.fullListens]) }
+
+    private var choice: Choice {
+        get { fullListens?.wrappedValue == true ? .fullListens : .metric(metric) }
+        nonmutating set {
+            switch newValue {
+            case .metric(let chosen):
+                if fullListens?.wrappedValue == true { fullListens?.wrappedValue = false }
+                if metric != chosen { metric = chosen }
+            case .fullListens: fullListens?.wrappedValue = true
+            }
+        }
+    }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             buttonBar
-                .frame(minWidth: 250)
+                .frame(minWidth: fullListens == nil ? 250 : 350)
 
             Menu {
-                Picker("Metric", selection: $metric) {
-                    ForEach(TopChartsMetric.allCases) { option in
-                        Text(option.displayName).tag(option)
+                Picker("Metric", selection: Binding(get: { choice }, set: { choice = $0 })) {
+                    ForEach(choices) { option in
+                        Text(option.label).tag(option)
                     }
                 }
             } label: {
-                Label("Metric: \(metric.displayName)", systemImage: "chart.bar")
+                Label("Metric: \(choice.label)", systemImage: "chart.bar")
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -293,11 +328,11 @@ struct ChartMetricToggle: View {
 
     private var buttonBar: some View {
         HStack(spacing: 0) {
-            ForEach(TopChartsMetric.allCases) { option in
+            ForEach(choices) { option in
                 Button {
-                    metric = option
+                    choice = option
                 } label: {
-                    Text(option.displayName)
+                    Text(option.label)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                         .frame(maxWidth: .infinity)
@@ -306,12 +341,12 @@ struct ChartMetricToggle: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(metric == option ? Color.white : Color.primary)
+                .foregroundStyle(choice == option ? Color.white : Color.primary)
                 .background(
-                    metric == option ? Color.accentColor : Color.clear,
+                    choice == option ? Color.accentColor : Color.clear,
                     in: RoundedRectangle(cornerRadius: roomy ? 7 : 6, style: .continuous)
                 )
-                .accessibilityAddTraits(metric == option ? .isSelected : [])
+                .accessibilityAddTraits(choice == option ? .isSelected : [])
             }
         }
         .padding(roomy ? 3 : 2)

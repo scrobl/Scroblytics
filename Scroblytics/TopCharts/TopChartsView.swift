@@ -12,6 +12,7 @@ private struct TopChartsCacheKey: Hashable {
     let compareMode: String
     let compareCustomDate: Date?
     let metric: String
+    let fullListens: Bool
     let rowLimit: Int
 }
 
@@ -32,8 +33,8 @@ private enum TopChartsTableLayout {
     static let peakRankWidth: CGFloat = 36
     static let artworkSize = AppArtworkSizing.thumbnail
     static let artworkTextSpacing: CGFloat = 20
-    static func valueWidth(for metric: TopChartsMetric) -> CGFloat {
-        metric == .timeListened ? 108 : 72
+    static func valueWidth(for metric: TopChartsMetric, fullListens: Bool) -> CGFloat {
+        fullListens ? 88 : metric == .timeListened ? 108 : 72
     }
 }
 
@@ -47,6 +48,10 @@ struct TopChartsView: View {
     /// Owned by `ContentView`, so picking the tab can return it to its landing page.
     let navigation: DetailNavigationCoordinator
     @State private var displayedMetric: TopChartsMetric = .scrobbles
+    /// Whether the entries on screen are albums ranked by full listens.
+    @State private var showsFullListens = false
+    /// Albums whose tracklist isn't known yet, so their full listens can't be counted.
+    @State private var albumsWithoutTracklist = 0
     @State private var oldestScrobbleDate: Date?
     @State private var entries: [TopChartEntry] = []
     @State private var errorMessage: String?
@@ -59,6 +64,7 @@ struct TopChartsView: View {
     @State private var durationRefreshTask: Task<Void, Never>?
     @State private var showsSlowLoadingIndicator = false
     @State private var slowLoadingTask: Task<Void, Never>?
+    @State private var fullListenRefreshTask: Task<Void, Never>?
     @State private var showsChartRace = false
 
     private var rangeOptions: [DateRangeOption] {
@@ -70,6 +76,7 @@ struct TopChartsView: View {
     private var compareRange: DateRange? {
         settings.resolveCompareRange(for: currentRange)
     }
+    private var ranksByFullListens: Bool { entity == .album && settings.ranksAlbumsByFullListens }
     private var currentRowLimit: Int {
         settings.topChartsRowLimit(for: entity)
     }
@@ -96,6 +103,7 @@ struct TopChartsView: View {
                 )
                 Divider()
                 PartialDataNoteBar()
+                if showsFullListens { fullListensNote }
                 content
                     .overlay {
                         if showsSlowLoadingIndicator {
@@ -114,6 +122,7 @@ struct TopChartsView: View {
         }
         .onChange(of: entity) { showsChartRace = false; requestReload() }
         .onChange(of: settings.metric) { showsChartRace = false; requestReload() }
+        .onChange(of: settings.ranksAlbumsByFullListens) { showsChartRace = false; requestReload() }
         .onChange(of: settings.selectedRangeId) { showsChartRace = false; requestReload() }
         .onChange(of: settings.compareMode) { requestReload() }
         .onChange(of: settings.compareCustomDate) { requestReload() }
@@ -130,6 +139,11 @@ struct TopChartsView: View {
             requestReload()
         }
         .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave, object: modelContext)) { note in
+            if saveTouches(["AlbumTracklistCacheEntry", "AlbumEditionMatch", "Album", "AlbumTrackDecision"], note) {
+                TopChartsEngine.invalidateFullListens()
+                cache = cache.filter { !$0.key.fullListens }
+                if ranksByFullListens { fullListensChanged() }
+            }
             // Entity-filtered for the same reason as `LibraryView`'s
             // identical fix: ranking by Time Listened resolves durations
             // in-flight during `reload()` itself, and each resolution
@@ -152,8 +166,19 @@ struct TopChartsView: View {
         .onReceive(NotificationCenter.default.publisher(for: DurationEngine.progressNotification)) { _ in trackLengthsAnnounced() }
     }
 
+    /// A tracklist was saved or fixed: count again, once the changes stop (a long look-up saves several a second).
+    private func fullListensChanged() {
+        needsReload = true
+        fullListenRefreshTask?.cancel()
+        fullListenRefreshTask = Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, ranksByFullListens else { return }
+            requestReload()
+        }
+    }
+
     private func trackLengthsAnnounced() {
-        guard settings.metric == .timeListened else { return }
+        guard settings.metric == .timeListened, !ranksByFullListens else { return }
         // Track lengths arrive every few seconds during a long backlog; re-ranking everything each time kept a big library busy.
         let wait = 180 - Date().timeIntervalSince(lastDurationRefreshAt)
         if wait <= 0 {
@@ -194,7 +219,7 @@ struct TopChartsView: View {
         let dates = "\(range.from.formatted(date: .abbreviated, time: .omitted)) – \(range.to.formatted(date: .abbreviated, time: .omitted))"
         return switch entity {
         case .artist: "Top Artists Tracks (\(dates))"
-        case .album: "Top Albums Tracks (\(dates))"
+        case .album: ranksByFullListens ? "Top Albums by Full Listens Tracks (\(dates))" : "Top Albums Tracks (\(dates))"
         case .track: "Top Tracks (\(dates))"
         }
     }
@@ -203,7 +228,7 @@ struct TopChartsView: View {
     private func makeShareCard() -> ShareCard? {
         guard !entries.isEmpty else { return nil }
         let periodLabel = rangeOptions.first { $0.id == settings.selectedRangeId }?.label ?? "Last 30 days"
-        return ShareCards.topChart(entries: entries, entity: entity, metric: displayedMetric, periodLabel: periodLabel, compareRange: compareRange)
+        return ShareCards.topChart(entries: entries, entity: entity, metric: displayedMetric, periodLabel: periodLabel, compareRange: compareRange, fullListens: showsFullListens)
     }
 
     private func makePlaylistTracks() async throws -> [AppleMusicPlaylistTrack] {
@@ -215,12 +240,12 @@ struct TopChartsView: View {
 
     /// What an automatic playlist made from this chart would run again after each sync.
     private var playlistRecipe: AutoPlaylistRecipe {
-        .topCharts(TopChartsPlaylistRecipe(entity: entity, rangeID: settings.selectedRangeId, metric: settings.metric, rowLimit: currentRowLimit))
+        .topCharts(TopChartsPlaylistRecipe(entity: entity, rangeID: settings.selectedRangeId, metric: settings.metric, rowLimit: currentRowLimit, fullListens: ranksByFullListens ? true : nil))
     }
 
     private var playlistRecipeSummary: String {
         let period = rangeOptions.first { $0.id == settings.selectedRangeId }?.label ?? "Last 30 days"
-        return TopChartsPlaylistRecipe(entity: entity, rangeID: settings.selectedRangeId, metric: settings.metric, rowLimit: currentRowLimit).summary(periodLabel: period)
+        return TopChartsPlaylistRecipe(entity: entity, rangeID: settings.selectedRangeId, metric: settings.metric, rowLimit: currentRowLimit, fullListens: ranksByFullListens ? true : nil).summary(periodLabel: period)
     }
 
     private func artistDetail(_ identity: ArtistIdentity) -> some View {
@@ -236,7 +261,10 @@ struct TopChartsView: View {
     }
 
     private func didSaveTouchesRankingRelevantEntity(_ note: Notification) -> Bool {
-        let relevantEntities: Set<String> = ["Scrobble", "Artist", "Album", "Track"]
+        saveTouches(["Scrobble", "Artist", "Album", "Track"], note)
+    }
+
+    private func saveTouches(_ relevantEntities: Set<String>, _ note: Notification) -> Bool {
         let keys: [ModelContext.NotificationKey] = [.insertedIdentifiers, .updatedIdentifiers, .deletedIdentifiers]
         for key in keys {
             guard let ids = note.userInfo?[key] as? [PersistentIdentifier] else { continue }
@@ -252,6 +280,11 @@ struct TopChartsView: View {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let errorMessage {
             Text(errorMessage).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if entries.isEmpty, showsFullListens {
+            HistoryEmptyState {
+                ContentUnavailableView("No full listens in this period", systemImage: "opticaldisc",
+                                       description: Text("No album was played from start to finish in one sitting. Try a longer period."))
+            }
         } else if entries.isEmpty {
             HistoryEmptyState { Text("No scrobbles in this range yet.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity) }
         } else if showsChartRace {
@@ -276,7 +309,7 @@ struct TopChartsView: View {
                 ) {
                     ForEach(entries) { entry in
                         drillLink(for: entry, affordance: .gridTile()) {
-                            TopChartGridCell(entity: entity, entry: entry, metric: displayedMetric)
+                            TopChartGridCell(entity: entity, entry: entry, metric: displayedMetric, fullListens: showsFullListens)
                         }
                         .drillDownHighlight()
                     }
@@ -288,12 +321,12 @@ struct TopChartsView: View {
                 let compact = geo.size.width < chartTableCompactBreakpoint
                 VStack(spacing: 0) {
                     if !compact {
-                        TopChartsHeaderRow(metric: displayedMetric)
+                        TopChartsHeaderRow(metric: displayedMetric, fullListens: showsFullListens)
                         Divider()
                     }
                     List(entries) { entry in
                         drillLink(for: entry) {
-                            TopChartRow(entity: entity, entry: entry, metric: displayedMetric, maxValue: maxValue, compact: compact)
+                            TopChartRow(entity: entity, entry: entry, metric: displayedMetric, maxValue: maxValue, compact: compact, fullListens: showsFullListens)
                         }
                         .drillDownHighlight()
                         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
@@ -308,7 +341,7 @@ struct TopChartsView: View {
         HStack(spacing: 10) {
             ProgressView()
                 .controlSize(.small)
-            Text(settings.metric == .timeListened ? "Calculating Time Listened…" : "Updating charts…")
+            Text(ranksByFullListens ? "Finding full listens…" : settings.metric == .timeListened ? "Calculating Time Listened…" : "Updating charts…")
                 .font(.callout)
         }
         .padding(.horizontal, 16)
@@ -316,6 +349,21 @@ struct TopChartsView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
         .shadow(radius: 8, y: 3)
         .allowsHitTesting(false)
+    }
+
+    private var fullListensNote: some View {
+        var text = "Albums played from start to finish in one sitting, in any order, with nothing else in between."
+        if albumsWithoutTracklist == 1 {
+            text += " 1 album isn’t counted until its tracklist is looked up."
+        } else if albumsWithoutTracklist > 1 {
+            text += " \(albumsWithoutTracklist.formatted()) albums aren’t counted until their tracklists are looked up."
+        }
+        return Text(text)
+            .font(AppTypography.compactMetadata)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
     }
 
     /// Dispatches to the right identity type for `.navigationDestination(for:)`
@@ -345,7 +393,9 @@ struct TopChartsView: View {
         beginSlowLoadingTimer(for: requestID)
         errorMessage = nil
         let requestedEntity = entity
-        let requestedMetric = settings.metric
+        let requestedFullListens = ranksByFullListens
+        // A full listens chart carries its count as plays.
+        let requestedMetric = requestedFullListens ? .scrobbles : settings.metric
         let requestedRowLimit = settings.topChartsRowLimit(for: requestedEntity)
         let cacheKey = TopChartsCacheKey(
             entity: requestedEntity.rawValue,
@@ -353,12 +403,14 @@ struct TopChartsView: View {
             compareMode: settings.compareMode.rawValue,
             compareCustomDate: settings.compareCustomDate,
             metric: requestedMetric.rawValue,
+            fullListens: requestedFullListens,
             rowLimit: requestedRowLimit
         )
 
         if let cached = cache[cacheKey], cached.isFresh(at: Date()) {
             entries = cached.entries
             displayedMetric = requestedMetric
+            showsFullListens = requestedFullListens
             isLoading = false
             finishSlowLoading(for: requestID)
             return
@@ -378,12 +430,16 @@ struct TopChartsView: View {
                 compareRange: requestedCompareRange,
                 limit: requestedRowLimit,
                 metric: requestedMetric,
-                sourceCacheKey: sourceCacheKey
+                sourceCacheKey: sourceCacheKey,
+                fullListens: requestedFullListens
             )
+            let unknown = requestedFullListens ? try await TopChartsEngine.fullListenLibrary(container: modelContainer).pending : 0
             guard latestRequestID == requestID else { return }
             cache[cacheKey] = TopChartsCacheValue(entries: result, loadedAt: Date())
             entries = result
             displayedMetric = requestedMetric
+            showsFullListens = requestedFullListens
+            albumsWithoutTracklist = unknown
             finishSlowLoading(for: requestID)
         } catch {
             guard latestRequestID == requestID else { return }
@@ -437,7 +493,10 @@ private struct TopChartsHeader: View {
                 ChartFilterBar(
                     settings: settings,
                     rangeOptions: rangeOptions,
-                    currentRange: currentRange
+                    currentRange: currentRange,
+                    fullListens: entity == .album ? Binding(
+                        get: { settings.ranksAlbumsByFullListens }, set: { settings.ranksAlbumsByFullListens = $0 }
+                    ) : nil
                 )
                 HStack(spacing: 12) {
                     Picker("Chart type", selection: $entity) {
@@ -475,10 +534,13 @@ private struct TopChartsHeader: View {
                     }
 
                     if !showsChartRace {
-                        Button {
-                            showsChartRace = true
-                        } label: {
-                            Label("Chart race", systemImage: "play.fill")
+                        // The race runs on plays or time, so it isn't offered for full listens.
+                        if !(entity == .album && settings.ranksAlbumsByFullListens) {
+                            Button {
+                                showsChartRace = true
+                            } label: {
+                                Label("Chart race", systemImage: "play.fill")
+                            }
                         }
 
                         Picker("Presentation", selection: $isGridView) {
@@ -498,6 +560,7 @@ private struct TopChartsHeader: View {
 
 private struct TopChartsHeaderRow: View {
     let metric: TopChartsMetric
+    let fullListens: Bool
 
     var body: some View {
         HStack(spacing: TopChartsTableLayout.columnSpacing) {
@@ -508,9 +571,9 @@ private struct TopChartsHeaderRow: View {
             Color.clear.frame(width: TopChartsTableLayout.artworkSize, height: 1)
                 .padding(.trailing, TopChartsTableLayout.artworkTextSpacing - TopChartsTableLayout.columnSpacing)
             Text("").frame(maxWidth: .infinity, alignment: .leading)
-            Text(metric == .scrobbles ? "Plays" : "Time")
+            Text(fullListens ? "Full listens" : metric == .scrobbles ? "Plays" : "Time")
                 .lineLimit(1)
-                .frame(width: TopChartsTableLayout.valueWidth(for: metric), alignment: .trailing)
+                .frame(width: TopChartsTableLayout.valueWidth(for: metric, fullListens: fullListens), alignment: .trailing)
         }
         .font(AppTypography.tableHeading)
         .foregroundStyle(.secondary)
@@ -525,6 +588,7 @@ private struct TopChartRow: View {
     let metric: TopChartsMetric
     let maxValue: Int
     let compact: Bool
+    let fullListens: Bool
 
     var body: some View {
         HStack(spacing: TopChartsTableLayout.columnSpacing) {
@@ -588,7 +652,7 @@ private struct TopChartRow: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .frame(width: TopChartsTableLayout.valueWidth(for: metric), alignment: .trailing)
+                .frame(width: TopChartsTableLayout.valueWidth(for: metric, fullListens: fullListens), alignment: .trailing)
 
             if compact {
                 RankChangeBadge(
@@ -647,6 +711,7 @@ struct TopChartGridCell: View {
     let entity: TopChartsEntity
     let entry: TopChartEntry
     let metric: TopChartsMetric
+    var fullListens = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -674,7 +739,7 @@ struct TopChartGridCell: View {
             if let subtitle = entry.artist {
                 Text(subtitle).font(AppTypography.compactMetadata).foregroundStyle(.secondary).lineLimit(1)
             }
-            Text(metric == .scrobbles ? "\(entry.playcount) plays" : DurationEngine.formatTimeListened(entry.timeListenedSeconds ?? 0))
+            Text(fullListens ? "\(entry.playcount) full \(entry.playcount == 1 ? "listen" : "listens")" : metric == .scrobbles ? "\(entry.playcount) plays" : DurationEngine.formatTimeListened(entry.timeListenedSeconds ?? 0))
                 .font(AppTypography.supportingDense).foregroundStyle(.tertiary)
         }
     }

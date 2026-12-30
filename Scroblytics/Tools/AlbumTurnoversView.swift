@@ -17,6 +17,7 @@ struct AlbumTurnoversView: View {
         case fewest
         case recent
         case stale
+        case fullListens
 
         var id: Self { self }
 
@@ -28,6 +29,7 @@ struct AlbumTurnoversView: View {
             case .fewest: "Fewest turnovers"
             case .recent: "Most recent turnovers"
             case .stale: "Least recent turnovers"
+            case .fullListens: "Most full listens"
             }
         }
     }
@@ -86,7 +88,7 @@ struct AlbumTurnoversView: View {
                 }
 
                 ToolHeadlineCard("FULL-ALBUM LISTENING") {
-                    Text("See how often you complete an album’s full tracklist and what remains in the cycle you’re listening through now.")
+                    Text("See how often you complete an album’s full tracklist how many of those times were start to finish in one sitting, and what remains in the cycle you’re listening through now.")
                 }
 
                 AlbumTurnoversFilters(
@@ -238,6 +240,10 @@ struct AlbumTurnoversView: View {
                 if first.cyclesCompleted != second.cyclesCompleted {
                     return first.cyclesCompleted < second.cyclesCompleted
                 }
+            case .fullListens:
+                let (a, b) = (first.fullListens?.count ?? -1, second.fullListens?.count ?? -1)
+                if a != b { return a > b }
+                if first.cyclesCompleted != second.cyclesCompleted { return first.cyclesCompleted > second.cyclesCompleted }
             case .recent:
                 if first.lastTurnoverDate != second.lastTurnoverDate {
                     return (first.lastTurnoverDate ?? .distantPast) > (second.lastTurnoverDate ?? .distantPast)
@@ -383,7 +389,8 @@ private struct AlbumTurnoversStatus: View {
     }
 }
 
-private struct AlbumTurnoverRow: View {
+/// Internal (not private) so the layout snapshot can draw it.
+struct AlbumTurnoverRow: View {
     let turnover: AlbumTurnoverEngine.AlbumTurnover
     /// The picture to show: the person's own artwork, else the detected cover, else the scrobbles'.
     let imageURL: String?
@@ -482,9 +489,7 @@ private struct AlbumTurnoverRow: View {
             Text(AlbumTurnoverEngine.formatTurnoverRate(turnover.rateDays))
                 .font(AppTypography.contentTitle)
                 .lineLimit(1)
-            Text(turnover.cyclesCompleted > 0
-                 ? "\(turnover.cyclesCompleted.formatted()) full \(turnover.cyclesCompleted == 1 ? "cycle" : "cycles")"
-                 : "\(turnover.trackCount.formatted()) tracks")
+            Text(countText)
                 .font(AppTypography.compactMetadata.monospacedDigit())
                 .foregroundStyle(.secondary)
             if let last = turnover.lastTurnoverDate {
@@ -493,6 +498,14 @@ private struct AlbumTurnoverRow: View {
                     .foregroundStyle(.tertiary)
             }
         }
+    }
+
+    /// "12 full cycles, 5 in one sitting".
+    private var countText: String {
+        guard turnover.cyclesCompleted > 0 else { return "\(turnover.trackCount.formatted()) tracks" }
+        let cycles = "\(turnover.cyclesCompleted.formatted()) full \(turnover.cyclesCompleted == 1 ? "cycle" : "cycles")"
+        guard let full = turnover.fullListens, full.count > 0 else { return cycles }
+        return "\(cycles), \(full.count.formatted()) in one sitting"
     }
 
     private var progressText: String {

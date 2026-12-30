@@ -20,6 +20,46 @@ extension QueryFieldRegistry {
         }
     }
 
+    private static func fullListenAnswers(_ run: QueryRun, scope: QueryScope?) -> [QueryEntityID: FullListenEngine.Answer] {
+        run.memoized("turnover.fullListens.\(scope?.cacheKey ?? "-")") {
+            let snapshot = run.snapshots.turnover
+            let byArtist = run.snapshots.turnoverGroups.groups(for: run.engineView(scope).scrobbles, separating: snapshot.separateEditions, compilations: run.compilations.names)
+            // Something else played in between counts even when the query leaves that play out, so this looks at every play.
+            let history = FullListenEngine.History(run.allTimeScrobbles)
+            let fold = FullListenEngine.TitleFolder()
+            var known: [String: FullListenEngine.Answer] = [:]
+            var answers: [QueryEntityID: FullListenEngine.Answer] = [:]
+            for entity in run.universe.entities {
+                guard let group = byArtist[entity.artist].flatMap({ AlbumTurnoverEngine.findAlbumGroup($0, album: entity.name) }) else { continue }
+                let key = AlbumTurnoverEngine.groupKey(for: group)
+                let answer = known[key] ?? FullListenEngine.answer(for: group, turnover: snapshot, history: history, fold: fold)
+                known[key] = answer
+                answers[entity.id] = answer
+            }
+            return answers
+        }
+    }
+
+    private static func fullListenField(
+        id: String, name: String, type: QueryValueType = .numeric, help: String,
+        column: QueryColumnSpec? = nil, value: @escaping @Sendable (FullListenEngine.AlbumListens) -> QueryValue?
+    ) -> QueryField {
+        QueryField(
+            id: id, name: name, group: .engagement, type: type, targets: [.album], column: column,
+            help: help + " A full listen is every track on the album’s tracklist in one sitting, in any order, with no pause over \(QuerySpec.defaultSessionGapMinutes) minutes and nothing else played in between. No value for albums with no real tracklist or fewer than \(FullListenEngine.minimumTracks) tracks; albums whose tracklist hasn’t been looked up yet are still resolving. Under a date scope it counts only listens inside it.",
+            isBackgroundResolved: true, resolver: .albumTracklists,
+            scopedCompute: { run, _, scope, entities in
+            let answers = fullListenAnswers(run, scope: scope)
+            return Dictionary(uniqueKeysWithValues: entities.map { entity in
+                switch answers[entity.id] {
+                case .pending?: return (entity.id, .pending)
+                case .value(let album)?: return (entity.id, value(album).map { .value($0) } ?? .missing)
+                case .notApplicable?, nil: return (entity.id, .missing)
+                }
+            })
+        })
+    }
+
     private static func turnoverField(
         id: String, name: String, type: QueryValueType = .numeric, help: String,
         column: QueryColumnSpec? = nil, value: @escaping @Sendable (AlbumTurnoverEngine.AlbumTurnover) -> QueryValue?
@@ -59,5 +99,10 @@ extension QueryFieldRegistry {
         turnoverField(id: "turnoverTracks", name: "Tracks on the album",
                       help: "The tracklist size turnover is measured against: the album’s real tracklist when it was matched, otherwise the tracks you’ve actually played.",
                       column: .standard(for: .numeric, style: .integer, width: 120)) { .number(Double($0.trackCount)) },
+        fullListenField(id: "fullListens", name: "Full listens",
+                        help: "How many times you’ve played the album from start to finish in one go.",
+                        column: .standard(for: .numeric, style: .integer, width: 110)) { .number(Double($0.count)) },
+        fullListenField(id: "fullListenLast", name: "Last full listen", type: .date,
+                        help: "The day you last played the album from start to finish in one go. No value if you never have.") { $0.last.map { .date($0) } },
     ]
 }

@@ -870,6 +870,17 @@ enum AlbumTurnoverEngine {
         var unconfirmed: UnconfirmedAlbumMatch?
         /// `AlbumGroup.sameSongs`, for the album page's table.
         var sameSongs: [String: String] = [:]
+        /// The times it was played from start to finish in one go (`FullListenEngine`); nil when the album can't have any (no real
+        /// tracklist, or a very short one) or the caller didn't ask.
+        var fullListens: FullListenEngine.AlbumListens?
+
+        /// Adds the full listens, which need the whole history (`FullListenEngine.History`) and not only the album's own plays.
+        nonisolated func withFullListens(of group: AlbumGroup, history: FullListenEngine.History) -> AlbumTurnover {
+            guard basis == .canonical else { return self }
+            var copy = self
+            copy.fullListens = FullListenEngine.listens(of: group, tracklist: tracks.map(\.title), history: history)
+            return copy
+        }
     }
 
     /// Composes the matching/classification branch (`resolveTurnover`) with
@@ -1115,7 +1126,11 @@ enum AlbumTurnoverEngine {
         candidates.sort { $0.scrobbles.count > $1.scrobbles.count }
         let evaluated = Array(candidates.prefix(limit))
 
-        let results = try await resolveTurnovers(for: evaluated, context: context, client: client)
+        let resolved = try await resolveTurnovers(for: evaluated, context: context, client: client)
+        let results = await offMain {
+            let history = FullListenEngine.History(snapshots)
+            return zip(evaluated, resolved).map { $1.withFullListens(of: $0, history: history) }
+        }
         var applicable = results.filter(\.applicable)
         switch sort {
         case .most, .fewest:

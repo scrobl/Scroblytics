@@ -140,6 +140,8 @@ enum HelpFieldDefinitions {
         "turnoverHeard": "How many of the album’s tracks you have heard since the last completed cycle.",
         "turnoverToGo": "Tracks still unheard before the current cycle completes (tracklist size minus tracks heard). This is the “N tracks to go” on the Overview card.",
         "turnoverTracks": "The tracklist size turnover is measured against: the matched real tracklist if there is one, otherwise the distinct tracks you have played.",
+        "fullListens": "How many times you played the album from start to finish in one sitting: every track on its tracklist, in any order, with no pause longer than 30 minutes and no other music in between. Twice in a row counts as two. No value for an album with no real tracklist or fewer than four tracks. See [Album Turnover](help://metrics-turnover).",
+        "fullListenLast": "The date of the play that completed your most recent [full listen](help://metrics-turnover) of the album. No value if you never had one.",
     ]
 
     // MARK: Recency

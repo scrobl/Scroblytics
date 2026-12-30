@@ -8,10 +8,12 @@ struct TopChartsPlaylistRecipe: Codable, Equatable, Sendable {
     var rangeID: String
     var metric: TopChartsMetric
     var rowLimit: Int
+    /// Albums ranked by full listens instead of the metric. Absent in playlists saved before there was such a chart.
+    var fullListens: Bool?
 
     /// How the list is described in the list of automatic playlists and in the dialog: "Top tracks · 2026 · by plays · 100 rows".
     func summary(periodLabel: String) -> String {
-        "Top \(entity.displayName.lowercased()) · \(periodLabel) · by \(metric == .timeListened ? "time listened" : "plays") · \(rowLimit) rows"
+        "Top \(entity.displayName.lowercased()) · \(periodLabel) · by \(fullListens == true ? "full listens" : metric == .timeListened ? "time listened" : "plays") · \(rowLimit) rows"
     }
 }
 
@@ -228,7 +230,7 @@ enum AutoPlaylistSources {
             let range = option.range()
             let entries = try await TopChartsEngine.fetchRankings(
                 container: container, durationContext: container.mainContext, entity: chart.entity, range: range, compareRange: nil,
-                limit: chart.rowLimit, includePeak: false, metric: chart.metric
+                limit: chart.rowLimit, includePeak: false, metric: chart.metric, fullListens: chart.fullListens == true
             )
             return try await AppleMusicPlaylistBuilder.chartTracks(
                 entries: entries, entity: chart.entity, range: range, metric: chart.metric, container: container, context: container.mainContext

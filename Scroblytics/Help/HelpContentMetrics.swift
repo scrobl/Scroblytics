@@ -37,7 +37,7 @@ extension HelpContent {
                     ["**Prev**", "Its rank in the comparison chart. The comparison ranks the whole comparison range, not just the visible rows. “–” means there is no comparison range."],
                     ["**Move**", "Places gained or lost: Prev minus This. Up and down arrows show the number of places. If the item wasn’t ranked in the comparison chart it shows a purple **Hot Shot Debut** (expanded table) or a green **New** (compact layout)."],
                     ["**Peak**", "The best rank it held at any point inside the selected range, found by re-ranking at checkpoints (below). Never worse than **This**. Computed only for the rows displayed."],
-                    ["**Plays / Time**", "The Metric value, with a bar showing its share relative to the top row."],
+                    ["**Plays / Time / Full listens**", "The value the chart is ranked by, with a bar showing its share relative to the top row."],
                 ]),
                 .heading("How Peak is sampled"),
                 .paragraph("The chart is rebuilt cumulatively from the start of the range at checkpoints: daily if the range is up to about 3 months, weekly up to about 2 years, monthly beyond. The spacing is never less than one sixtieth of the range, so there are at most about 60 checkpoints, and the last one is the end of the range. Peak is the best rank across them. A rank that was reached and lost between two checkpoints can be missed."),
@@ -160,6 +160,14 @@ extension HelpContent {
             summary: "What a completed cycle is, and how albums are matched to a tracklist.",
             blocks: [
                 .paragraph("A **turnover cycle** is one full listen-through of an album: every track on its tracklist has been scrobbled at least once since the previous completion. The **rate** is the median number of days a cycle took; **N tracks to go** is how many tracks are unheard in the current cycle."),
+                .heading("Full listens"),
+                .paragraph("A turnover can build up over weeks. A **full listen** is the album played from start to finish in one sitting. It counts when:"),
+                .bullets([
+                    "every track on the album’s tracklist was played (a title listed twice, twice). The order doesn’t matter, and repeats are fine;",
+                    "no pause between its tracks was longer than 30 minutes;",
+                    "**nothing else was played in between**, not even one song. A bonus track, or a track from another edition of the same album, is part of the album and doesn’t interrupt it.",
+                ]),
+                .paragraph("Playing the album twice in a row is two full listens. Every full listen is also a turnover, so there are never more of them than full cycles. Albums with no real tracklist, or with fewer than four differently named tracks, have none. The same count shows in [Album Turnovers](help://tool-album-turnovers), on the album’s page, as a day’s **Whole album** mark on the [Timeline](help://screen-timeline) calendar, in [Query](help://query-basics) as **Full listens** and **Last full listen**, and as a ranking of albums in [Top Charts](help://screen-top-charts)."),
                 .heading("Which tracklist is used"),
                 .steps([
                     "A decision you saved with **Fix album match…** always wins (a Last.fm alternate, an Apple Music edition, a pasted list, or “use the tracks I’ve played”).",

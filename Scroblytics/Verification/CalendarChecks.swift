@@ -228,9 +228,11 @@ enum CalendarChecks {
             sitting(["Four", "Two", "Two", "One", "Three"], at(2024, 2, 2, 20))               // whole, shuffled with a repeat
             sitting(["One", "Two", "Three"], at(2024, 2, 3, 20))                               // one track short
             sitting(["One", "Two"], at(2024, 2, 4, 20)); sitting(["Three", "Four"], at(2024, 2, 4, 23))  // a three-hour break
+            sitting(["One", "Two"], at(2024, 2, 5, 20)); sitting(["Three", "Four"], at(2024, 2, 5, 20, 12))              // another song in between
+            albumPlays.append(snap("Artist X", "Album X", "Other Song", at(2024, 2, 5, 20, 8)))
             albumPlays.sort { $0.playedAt < $1.playedAt }
             let wholes = highlights(.wholeAlbum, in: CalendarEngine.buildIndex(scrobbles: albumPlays, turnover: turnover))
-            check("an album played whole in one sitting is marked, in order or not, and not when a track is missing or the sitting breaks",
+            check("an album played whole in one sitting is marked, in order or not, and not when a track is missing, the sitting breaks or something else is played in between",
                   wholes.map(\.day) == [at(2024, 2, 1, 0), at(2024, 2, 2, 0)], "\(wholes.map(\.day))")
             check("it is marked at the play that completed it", wholes.first?.h.at == at(2024, 2, 1, 20).addingTimeInterval(720) && wholes.first?.h.detail.contains("all 4 tracks") == true)
             check("with no tracklists saved, no album is marked", highlights(.wholeAlbum, in: CalendarEngine.buildIndex(scrobbles: albumPlays)).isEmpty)
@@ -489,37 +491,6 @@ enum CalendarChecks {
                 print("CALENDAR monthMismatches=\(monthMismatch) dayMismatches=\(dayMismatch)")
                 print("CALENDAR highlights " + CalendarHighlightKind.allCases.map { "\($0.label)=\(kinds[$0] ?? 0)" }.joined(separator: ", "))
                 print("CALENDAR daysWithHighlights=\(index.highlights.count)")
-                // Whole albums the plain way (every play, every title tidied each time), against the faster one the index uses.
-                var plainSittings: [CalendarEngine.WholeAlbumSitting] = []
-                let plainTime = clock.measure {
-                    let groups = AlbumTurnoverEngine.filedByArtist(index.plays).flatMap { artist, artistPlays in
-                        AlbumTurnoverEngine.buildAlbumGroups(from: artistPlays, separateEditions: turnover.separateEditions,
-                                                             filedUnder: TextNormalization.isCompilationArtist(artist) ? artist : nil)
-                    }
-                    for group in groups {
-                        guard case .titles(let listed) = turnover.tracklist(for: group) else { continue }
-                        let required = Set(listed.map(TextNormalization.normalizeTrackTitleFolded).filter { !$0.isEmpty })
-                        guard required.count >= CalendarEngine.wholeAlbumMinimumTracks else { continue }
-                        var seen: Set<String> = [], last: Date?, done = false
-                        for play in group.scrobbles {
-                            if let last, play.playedAt.timeIntervalSince(last) > index.sessionGap { seen = []; done = false }
-                            last = play.playedAt
-                            guard !done else { continue }
-                            let title = TextNormalization.normalizeTrackTitleFolded(play.trackName)
-                            guard required.contains(title) else { continue }
-                            seen.insert(title)
-                            if seen.count == required.count {
-                                plainSittings.append(.init(at: play.playedAt, artist: group.artist, album: group.displayName, tracks: required.count))
-                                done = true
-                            }
-                        }
-                    }
-                }
-                var fast: [CalendarEngine.WholeAlbumSitting] = []
-                let fastTime = clock.measure { fast = CalendarEngine.wholeAlbumSittings(plays: index.plays, turnover: turnover, gap: index.sessionGap) }
-                let same = Set(plainSittings) == Set(fast) && plainSittings.count == fast.count
-                print("CALENDAR wholeAlbums plain=\(plainSittings.count) in \(plainTime) fast=\(fast.count) in \(fastTime) same=\(same)")
-                if !same { exit(1) }
                 // A few albums played whole, for checking by hand against the database (run time only, nothing kept).
                 let wholes = index.highlights.values.flatMap { $0 }.filter { $0.kind == .wholeAlbum }.sorted { $0.at < $1.at }
                 for h in stride(from: 0, to: wholes.count, by: max(1, wholes.count / 3)).prefix(3).map({ wholes[$0] }) {

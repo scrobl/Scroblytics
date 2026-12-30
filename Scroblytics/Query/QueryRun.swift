@@ -31,14 +31,18 @@ struct QueryEntity: Identifiable, Hashable, Sendable {
 /// a whole library, so they are built once per distinct scope and reused across runs. A scope
 /// is a contiguous slice of one sorted library, so (count, first, last) identifies it.
 final class TurnoverGroupCache: @unchecked Sendable {
-    private let lock = NSLock()
-    private var key: [Double]?
-    private var separated: Set<String> = []
-    private var cached: [String: [AlbumGroup]] = [:]
+    private struct Entry {
+        let key: [Double]
+        let separated: Set<String>
+        let compilationNames: Set<String>
+        /// `AlbumTrackDecisionBook.version` the groups were made with (they carry the person's "same song" decisions).
+        let decisionVersion: Int
+        let groups: [String: [AlbumGroup]]
+    }
 
-    private var compilationNames: Set<String> = []
-    /// `AlbumTrackDecisionBook.version` the groups were made with (they carry the person's "same song" decisions).
-    private var decisionVersion = -1
+    private let lock = NSLock()
+    /// The last two, newest first: a query over a period can also ask about the whole history (`albumDuration`).
+    private var entries: [Entry] = []
 
     /// `separating`: the editions counted on their own (`AlbumTurnoverEngine.Snapshot.separateEditions`). `compilations`: the album names
     /// Query files under "Various Artists" (`QueryCompilationIndex.names`), whose plays are grouped there as one album, as Query's rows are.
@@ -48,7 +52,12 @@ final class TurnoverGroupCache: @unchecked Sendable {
         let last: Double = scrobbles.last?.playedAt.timeIntervalSince1970 ?? 0
         let k: [Double] = [Double(scrobbles.count), first, last]
         let decisions = AlbumTrackDecisions.current.version
-        if key == k, separated == separating, compilationNames == compilations, decisionVersion == decisions { return cached }
+        if let at = entries.firstIndex(where: { $0.key == k && $0.separated == separating && $0.compilationNames == compilations && $0.decisionVersion == decisions }) {
+            let hit = entries.remove(at: at)
+            entries.insert(hit, at: 0)
+            return hit.groups
+        }
+        let cached: [String: [AlbumGroup]]
         if compilations.isEmpty {
             cached = AlbumTurnoverEngine.buildGroupsByArtist(scrobbles: scrobbles, separateEditions: separating)
         } else {
@@ -58,10 +67,8 @@ final class TurnoverGroupCache: @unchecked Sendable {
                 AlbumTurnoverEngine.buildAlbumGroups(from: plays, separateEditions: separating, filedUnder: compilations.contains(plays[0].albumName) ? va : nil)
             }
         }
-        key = k
-        separated = separating
-        compilationNames = compilations
-        decisionVersion = decisions
+        entries.insert(Entry(key: k, separated: separating, compilationNames: compilations, decisionVersion: decisions, groups: cached), at: 0)
+        if entries.count > 2 { entries.removeLast() }
         return cached
     }
 }

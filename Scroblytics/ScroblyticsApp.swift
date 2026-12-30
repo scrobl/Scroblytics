@@ -280,6 +280,7 @@ struct ScroblyticsApp: App {
         SearchChecks.runHeadlessIfRequested(container: modelContainer)
         CalendarChecks.runHeadlessIfRequested(container: modelContainer)
         FullListenChecks.runHeadlessIfRequested(container: modelContainer)
+        AlbumLengthChecks.runHeadlessIfRequested(container: modelContainer)
         WeatherPerfChecks.runHeadlessIfRequested(container: modelContainer)
         OfflineChecks.runHeadlessIfRequested(container: modelContainer)
         TimelineDebugDump.runHeadlessIfRequested(container: modelContainer)

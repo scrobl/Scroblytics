@@ -115,7 +115,7 @@ enum FullListenEngine {
     }
 
     /// The match only asks which titles were played, so one play of each gives the same answer with far less work.
-    private static func onePlayPerTitle(_ group: AlbumGroup) -> AlbumGroup {
+    static func onePlayPerTitle(_ group: AlbumGroup) -> AlbumGroup {
         var seen: Set<String> = []
         return AlbumGroup(
             artist: group.artist, displayName: group.displayName, normalizedName: group.normalizedName, variants: group.variants,

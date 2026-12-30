@@ -79,6 +79,7 @@ struct CustomIconInputs: OptionSet, Hashable, Sendable {
         add(.tags, ["tags", "myTags"])
         add(.releaseDates, ["releaseYear", "releaseDate"])
         add(.durations, ["duration"])
+        add([.durations, .turnover], ["albumDuration"])
         add(.appleMusic, ["musicDateAdded", "musicGenre"])
         add(.playlists, ["inPlaylist"])
         add(.origins, ["originCity", "originRegion", "originCountry", "originPlace", "originNeedsReview"])

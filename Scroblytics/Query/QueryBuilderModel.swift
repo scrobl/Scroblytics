@@ -277,6 +277,7 @@ final class QueryBuilderModel {
             _ = BPMEngine.resolveBPMLookup(context: container.mainContext, scrobbles: unresolved)
         }
         if kinds.contains(.albumTracklists) { await resolveTracklists() }
+        if kinds.contains(.albumLengths) { await resolveAlbumLengths(for: result.pendingEntities[.albumLengths] ?? []) }
         if kinds.contains(.origin) {
             let artists = (result.pendingEntities[.origin] ?? []).map { $0.target == .artist ? $0.name : $0.artist }.filter { !TextNormalization.isCompilationArtist($0) }
             await ArtistOriginStore.shared.prioritize(Array(Set(artists)))
@@ -536,12 +537,30 @@ final class QueryBuilderModel {
 
     /// Fetches the Last.fm tracklists the last result reported as missing, one at a time
     /// through the engine's own cached, rate-limited lookup, refreshing as they land.
-    private func resolveTracklists() async {
-        guard let credentials = LastfmCredentialsStore.load() else {
-            notice = "Connect Last.fm in Settings to look up album tracklists."
-            return
+    /// Looks up what the albums in `wanted` are waiting for: first their tracklists, then the lengths of the tracks on them, played or not.
+    private func resolveAlbumLengths(for wanted: Set<QueryEntityID>) async {
+        let plays = scrobbles, cache = turnoverGroups
+        func groups(_ snapshot: AlbumTurnoverEngine.Snapshot) async -> [AlbumGroup] {
+            await Task.detached(priority: .userInitiated) {
+                AlbumLengthEngine.groups(for: wanted, in: cache.groups(for: plays, separating: snapshot.separateEditions, compilations: QueryCompilationIndex.index(for: plays).names))
+            }.value
         }
-        let client = LastfmAPIClient(apiKey: credentials.apiKey, username: credentials.username)
+        let before = turnover
+        let requests = await groups(before).compactMap { before.missingRequest(for: $0) }
+        if !requests.isEmpty { await fetchTracklists(requests) }
+
+        let container = container
+        let (now, lengths) = await offMain { () -> (AlbumTurnoverEngine.Snapshot, DurationEngine.Snapshot) in
+            let context = ModelContext(container)
+            return (AlbumTurnoverEngine.loadSnapshot(context: context), DurationEngine.loadSnapshot(context: context))
+        }
+        let albums = await groups(now)
+        let tracks = await Task.detached(priority: .userInitiated) { AlbumLengthEngine.tracksToLookUp(in: albums, turnover: now, durations: lengths) }.value
+        guard !tracks.isEmpty else { return refreshSnapshots() }
+        _ = await DurationEngine.resolveDurationLookup(context: container.mainContext, client: DeezerAPIClient(), scrobbles: tracks)
+    }
+
+    private func resolveTracklists() async {
         let scope = scrobbles
         let scopedSpec = spec
         let snapshot = turnover
@@ -549,10 +568,19 @@ final class QueryBuilderModel {
         let weatherNow = weather
         let requests: [AlbumTurnoverEngine.TracklistRequest] = await Task.detached(priority: .userInitiated) {
             let inScope = scopedSpec.countedPlays(scope, weather: weatherNow)
-            var seen = Set<String>()
             return cache.groups(for: inScope, separating: snapshot.separateEditions, compilations: QueryCompilationIndex.index(for: scope).names).values.flatMap { $0 }.compactMap { snapshot.missingRequest(for: $0) }
-                .filter { seen.insert(AlbumTurnoverEngine.tracklistCacheKey(artist: $0.artist, album: $0.album)).inserted }
         }.value
+        await fetchTracklists(requests)
+    }
+
+    private func fetchTracklists(_ wanted: [AlbumTurnoverEngine.TracklistRequest]) async {
+        guard let credentials = LastfmCredentialsStore.load() else {
+            notice = "Connect Last.fm in Settings to look up album tracklists."
+            return
+        }
+        let client = LastfmAPIClient(apiKey: credentials.apiKey, username: credentials.username)
+        var seen = Set<String>()
+        let requests = wanted.filter { seen.insert(AlbumTurnoverEngine.tracklistCacheKey(artist: $0.artist, album: $0.album)).inserted }
         for (index, request) in requests.enumerated() {
             resolveProgress = "\(index + 1) of \(requests.count)"
             // A failure is never cached by the engine, so a later Resolve retries it. A refused key fails every request: stop.

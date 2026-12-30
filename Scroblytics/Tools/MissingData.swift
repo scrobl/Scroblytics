@@ -339,7 +339,7 @@ enum MissingDataEngine {
                 } catch {}
             }
             return nil
-        case .tags:
+        case .tags, .albumLengths:
             return nil
         case .origin:
             await ArtistOriginStore.shared.prioritize(rows.map { $0.target == .artist ? $0.name : $0.artist })

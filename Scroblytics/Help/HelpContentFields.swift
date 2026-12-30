@@ -17,7 +17,7 @@ extension HelpContent {
                     HelpDefinition(term: "No value / pending", detail: "See [Missing and pending](help://concepts-missing-pending). A field that is “filled in by a background lookup” can be pending."),
                     HelpDefinition(term: "Settings", detail: "Some fields have a setting that changes what they compute (for example the window length for Peak plays). Different settings are different values."),
                 ]),
-                .callout(.note, "Percentage-style fields (Fade ratio, Popularity, the loved ratios) are shown as percentages but their values are fractions from 0 to 1: type 0.25 for 25%. Duration is typed in minutes and Time listened in hours."),
+                .callout(.note, "Percentage-style fields (Fade ratio, Popularity, the loved ratios) are shown as percentages but their values are fractions from 0 to 1: type 0.25 for 25%. Duration and Album duration are typed in minutes and Time listened in hours."),
             ]
         ),
         HelpArticle(id: "fields-name", title: "Name", summary: "The names that identify an item.",
@@ -50,7 +50,7 @@ extension HelpContent {
                     blocks: [.fieldGroup(.dates)]),
         HelpArticle(id: "fields-context", title: "Context", summary: "When in the day and week an item is played; size of an artist’s catalog.",
                     blocks: [.fieldGroup(.context)]),
-        HelpArticle(id: "fields-duration", title: "Duration", summary: "Track length and time listened.",
+        HelpArticle(id: "fields-duration", title: "Duration", summary: "Track length, album length and time listened.",
                     blocks: [.fieldGroup(.duration)]),
         HelpArticle(id: "fields-tempo", title: "Tempo", summary: "Beats per minute, tempo range, source, time signature and key.",
                     blocks: [.fieldGroup(.tempo)]),

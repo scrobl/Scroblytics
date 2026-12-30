@@ -22,6 +22,7 @@ extension HelpContent {
                     "**Query** treats **Time listened** as pending until every played track is resolved, so an incomplete total is never compared.",
                     "**Trends** leaves unresolved plays out and tells you how many are pending.",
                 ]),
+                .paragraph("Query’s **Album duration** adds up the lengths of every track on an album’s tracklist, played or not. Lengths of tracks you have never played are only looked up when you press **Resolve** there."),
                 .paragraph("Aggregate time is written like `2d 4h 12m 9s`; one track’s length like `3:45` or `1:03:45`."),
                 .callout(.note, "A track with no length found contributes 0 once it is “resolved as missing”, so a Time-listened total can still be understated. Missing Data lists those tracks so you can fill them in."),
             ]

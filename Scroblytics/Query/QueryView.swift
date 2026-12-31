@@ -207,7 +207,10 @@ struct QueryView: View {
             // Once: coming back to this page from one of its results keeps whatever has been changed here since.
             guard let handed, !loadedHanded else { return }
             loadedHanded = true
-            applyAsked(handed.spec, showSettings: false)
+            switch handed.content {
+            case .spec(let spec): applyAsked(spec, showSettings: false)
+            case .saved(let id): model.loadSavedSet(id, context: modelContext)
+            }
             showsSettings = false
         }
         .alert("Save condition set", isPresented: $showingSaveAs) {

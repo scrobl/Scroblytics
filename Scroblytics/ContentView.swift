@@ -141,6 +141,7 @@ struct ContentView: View {
         FirstRunGate(modelContainer: modelContainer) { mainContent }
             .focusedSceneValue(\.windowCommands, windowCommands)
             .onChange(of: windowCommands.request) { handle(windowCommands.command) }
+            .modifier(SavedQueryMenuFeed(commands: windowCommands))
     }
 
     private var mainContent: some View {
@@ -527,7 +528,22 @@ struct ContentView: View {
             toolsNavigation.path.append(LibraryHealthRoute())
         case .navigate(let destination):
             navigate(to: destination)
+        case .savedQuery(let id):
+            openSavedQuery(id)
         }
+    }
+
+    /// A query picked in Library › Saved Queries: opens on its results in Tools, with a way back to the tab it was picked on.
+    private func openSavedQuery(_ id: UUID) {
+        showingSearch = false
+        // A route left over from Overview would put its own page back when Tools appears.
+        overviewToolRequest = nil
+        let source = selectedTab
+        if source == .overview { hasOverviewReturn = true }
+        toolsNavigation.openSavedQuery(id, from: source == .tools ? nil : DetailPredecessor(source: source.title, detail: source.title, onReturn: {
+            if source == .overview { returnToOverview() } else { selectedTab = source }
+        }))
+        selectedTab = .tools
     }
 
     private func returnToOverview() {

@@ -145,6 +145,69 @@ enum SparklineDrillChecks {
             across.returnToPredecessor()
             check("and the way back goes there and clears it", returned == 1 && across.path.isEmpty && across.predecessor == nil)
 
+            // MARK: Library › Saved Queries
+            do {
+                let picked = DetailNavigationCoordinator(origin: .tools)
+                var back = 0
+                picked.path.append("something older")
+                picked.openSavedQuery(UUID(), from: DetailPredecessor(source: "Timeline", detail: "Timeline", onReturn: { back += 1 }))
+                picked.setOrigin(.query)
+                check("a saved query from another tab opens alone, with the way back named", picked.path.count == 1 && picked.predecessor?.source == "Timeline")
+                picked.openSavedQuery(UUID(), from: nil)
+                check("the next one replaces it and keeps that way back", picked.path.count == 1 && picked.predecessor?.source == "Timeline")
+                picked.returnToPredecessor()
+                check("which goes there", back == 1 && picked.path.isEmpty)
+                picked.path.append("a tool")
+                picked.openSavedQuery(UUID(), from: nil)
+                check("on the Tools tab its way back is the Tools page", picked.path.count == 1 && picked.predecessor == nil)
+
+                let memory = try? ModelContainer(for: SavedConditionSet.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                if let memory {
+                    let context = memory.mainContext
+                    let commands = WindowCommandState()
+                    let host = NSHostingView(rootView: Text("Window").modifier(SavedQueryMenuFeed(commands: commands)).modelContainer(memory))
+                    // A window that shrinks to fit its text can ask AppKit for one layout pass too many, which ends the app.
+                    host.sizingOptions = []
+                    let hidden = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 200, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
+                    hidden.contentView = host
+                    hidden.orderFrontRegardless()
+                    @MainActor func names() async -> [String] {
+                        try? await Task.sleep(for: .milliseconds(400))
+                        return commands.savedQueries.map(\.name)
+                    }
+                    let before = await names()
+                    var spec = QuerySpec(target: .album)
+                    spec.limit = 7
+                    let second = SavedConditionSet(name: "Query B", specJSON: (try? spec.encoded()) ?? Data())
+                    context.insert(second)
+                    context.insert(SavedConditionSet(name: "Query A", specJSON: (try? QuerySpec(target: .track).encoded()) ?? Data()))
+                    try? context.save()
+                    let two = await names()
+                    second.name = "A Query"
+                    try? context.save()
+                    let renamed = await names()
+                    check("the menu lists saved queries by name, and follows a save and a rename", before.isEmpty && two == ["Query A", "Query B"] && renamed == ["A Query", "Query A"], "\(before) \(two) \(renamed)")
+
+                    commands.openSavedQuery(second.id)
+                    if case .savedQuery(let id) = commands.command { check("picking one asks the window for it", id == second.id && commands.request == 1) } else { check("picking one asks the window for it", false) }
+
+                    let model = QueryBuilderModel(container: container)
+                    // While this is set, the model doesn't write the query it holds to this Mac's preferences.
+                    setenv("SCROBLYTICS_QUERY_SPEC", "check", 1)
+                    model.loadSavedSet(second.id, context: context)
+                    check("the page holds the saved query, and Save updates it", model.spec == spec && model.loadedSetID == second.id)
+                    model.loadSavedSet(UUID(), context: context)
+                    check("one deleted in the meantime changes nothing", model.spec == spec && model.loadedSetID == second.id)
+                    unsetenv("SCROBLYTICS_QUERY_SPEC")
+
+                    context.delete(second)
+                    try? context.save()
+                    let left = await names()
+                    check("a deleted one leaves the menu", left == ["Query A"], "\(left)")
+                    hidden.orderOut(nil)
+                } else { check("a scratch database for saved queries", false) }
+            }
+
             // MARK: The click on the line
             let buckets = (0..<11).map { TrendBucket(start: now.addingTimeInterval(Double($0) * 86400), count: $0 == 4 ? 0 : $0 + 1) }
             check("a position picks the nearest point", TrendSparkline.index(at: 0, width: 300, count: 11) == 0 && TrendSparkline.index(at: 300, width: 300, count: 11) == 10 && TrendSparkline.index(at: 162, width: 300, count: 11) == 5 && TrendSparkline.index(at: -20, width: 300, count: 11) == 0 && TrendSparkline.index(at: 999, width: 300, count: 11) == 10)

@@ -140,9 +140,22 @@ final class PlaysQueryRouter {
 /// A Query page that arrives with its query already made, as a page of its own on the Tools stack.
 struct HandedQuery: Hashable, Sendable {
     let id = UUID()
-    let spec: QuerySpec
+    let content: Content
     /// Set when the page was opened on top of another page of the same stack: the name its way back carries.
-    var backTitle: String? = nil
+    var backTitle: String?
+
+    enum Content: Sendable {
+        case spec(QuerySpec)
+        /// A saved set (`SavedConditionSet.id`), read when the page opens.
+        case saved(UUID)
+    }
+
+    init(spec: QuerySpec, backTitle: String? = nil) {
+        content = .spec(spec)
+        self.backTitle = backTitle
+    }
+
+    init(savedSetID: UUID) { content = .saved(savedSetID) }
 
     static func == (a: HandedQuery, b: HandedQuery) -> Bool { a.id == b.id }
     func hash(into hasher: inout Hasher) { hasher.combine(id) }

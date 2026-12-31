@@ -12,11 +12,14 @@ final class WindowCommandState {
     enum Command {
         case search, ask, sync, fullResync, staleRecordReview, libraryHealth
         case navigate(Destination)
+        case savedQuery(UUID)
     }
 
     private(set) var request = 0
     private(set) var command = Command.search
     private(set) var isSyncing = false
+    /// The saved queries the Library menu lists (`SavedQueryMenuFeed` keeps them current).
+    private(set) var savedQueries: [SavedQueryEntry] = []
 
     func requestSearch() { perform(.search) }
     func requestAsk() { perform(.ask) }
@@ -24,6 +27,8 @@ final class WindowCommandState {
     func requestFullResync() { perform(.fullResync) }
     func requestStaleRecordReview() { perform(.staleRecordReview) }
     func requestLibraryHealth() { perform(.libraryHealth) }
+    func openSavedQuery(_ id: UUID) { perform(.savedQuery(id)) }
+    func setSavedQueries(_ entries: [SavedQueryEntry]) { savedQueries = entries }
     func setSyncing(_ isSyncing: Bool) { self.isSyncing = isSyncing }
 
     func navigate(to destination: Destination) {
@@ -461,6 +466,7 @@ private struct LibraryCommands: Commands {
             Divider()
             Button("Ask Library…") { windowCommands?.requestAsk() }
                 .disabled(windowCommands == nil)
+            SavedQueryMenu(commands: windowCommands)
         }
     }
 }

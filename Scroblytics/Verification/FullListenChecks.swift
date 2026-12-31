@@ -87,6 +87,26 @@ enum FullListenChecks {
                 let facts = AlbumDetailModel.turnoverFacts(.ready(full), onFixAlbumMatch: {})
                 check("the album page has a Full listens tile with the last date", facts.last?.label == "Full listens" && facts.last?.displayText == "1" && facts.last?.detail?.hasPrefix("Last ") == true)
                 check("and none where full listens can’t be counted", !AlbumDetailModel.turnoverFacts(.ready(plain), onFixAlbumMatch: {}).map(\.label).contains("Full listens"))
+
+                // Album Turnovers' menu and the open row's date.
+                typealias Filter = AlbumTurnoversView.FullListenFilter
+                var pieces = full
+                pieces.fullListens = .init(artist: "Artist A", album: "Album One", tracks: 4, listens: [])
+                let unfinishedPlays = plays(0, ["One", "Two"])
+                let unfinishedGroup = AlbumTurnoverEngine.filedGroups(unfinishedPlays).first!
+                func groups(_ t: AlbumTurnoverEngine.AlbumTurnover) -> [Bool] { [Filter.all, .atLeastOne, .never].map { $0.includes(t) } + [Filter.isUncountable(t)] }
+                check("the menu: with one, only in pieces, can’t be counted",
+                      groups(full) == [true, true, false, false] && groups(pieces) == [true, false, true, false] && groups(plain) == [true, false, false, true],
+                      "\(groups(full)) \(groups(pieces)) \(groups(plain))")
+                if case .value(let started) = turnover.lookup(for: unfinishedGroup) {
+                    let unfinished = started.withFullListens(of: unfinishedGroup, history: .init(unfinishedPlays))
+                    check("an album never finished isn’t “never in one sitting”", unfinished.fullListens?.count == 0 && groups(unfinished) == [true, false, false, false], "\(groups(unfinished))")
+                } else { check("the unfinished album has a turnover", false) }
+                check("the open row has the last full listen’s date, and none without one",
+                      AlbumTurnoverTrackList(turnover: full, imageURL: nil).summary.hasSuffix("Last full listen \(full.fullListens!.last!.formatted(date: .abbreviated, time: .omitted))")
+                          && !AlbumTurnoverTrackList(turnover: pieces, imageURL: nil).summary.contains("full listen"))
+                let saved = try? JSONDecoder().decode(AlbumTurnoversView.Options.self, from: Data(#"{"sort":"most","candidateLimit":50,"includeCompilations":true,"showNeverTurnedOver":true,"onlyCloseToTurnover":false}"#.utf8))
+                check("settings saved before the menu existed still open", saved?.sort == .most && saved?.candidateLimit == 50 && saved?.fullListens == nil)
             } else { check("the made-up album has a turnover", false) }
 
             // The calendar.
@@ -138,8 +158,7 @@ enum FullListenChecks {
             check("a playlist from this chart keeps its ranking, and one saved before still opens as plays",
                   back == recipe && recipe.summary(periodLabel: "P").contains("by full listens") && old?.fullListens == nil && old?.summary(periodLabel: "P").contains("by plays") == true)
 
-            print(failures == 0 ? "FullListenChecks: all passed" : "FullListenChecks: \(failures) failed")
-            exit(failures == 0 ? 0 : 1)
+            HeadlessTask.finish(failures)
         }
     }
 
@@ -169,6 +188,13 @@ enum FullListenChecks {
             var sample = DetailSnapshots.sampleTurnover(cycles: 12)
             sample.fullListens = .init(artist: "Artist A", album: "Album Name", tracks: 11, listens: (0..<5).map { .init(start: Date().addingTimeInterval(Double($0 - 6) * 86_400), end: Date().addingTimeInterval(Double($0 - 6) * 86_400)) })
             await draw(VStack { AlbumTurnoverRow(turnover: sample, imageURL: nil) {}; AlbumTurnoverRow(turnover: DetailSnapshots.sampleTurnover(cycles: 1), imageURL: nil) {} }.padding(), "rows", width: 760, height: 200, wait: 1)
+            for width in [1000, 560] as [CGFloat] {
+                await draw(VStack(alignment: .leading, spacing: 14) {
+                    AlbumTurnoversHeaderControls(sort: .constant(.fastest), fullListens: .constant(.never), candidateLimit: .constant(150), isLoading: false, onRefresh: {})
+                    AlbumTurnoversStatus(visibleCount: 12, candidateLimit: 150, sort: .fastest, onlyCloseToTurnover: false, fullListens: .never, uncountableCount: 3, isLoading: false)
+                    AlbumTurnoverTrackList(turnover: sample, imageURL: nil)
+                }.padding(), "turnovers-\(Int(width))", width: width, height: 420, wait: 1)
+            }
             for width in [1200, 700] as [CGFloat] {
                 await draw(DetailSnapshots.albumCard(stats: DetailSnapshots.sampleStats(loved: false), turnover: .ready(sample)).padding(), "album-\(Int(width))", width: width, height: 460, wait: 1)
             }
@@ -246,6 +272,19 @@ enum FullListenChecks {
                 }
                 print("FULLLISTEN albums with more full listens than turnovers: \(over)")
                 if over > 0 { failures += 1 }
+
+                // Album Turnovers' menu: every finished album is in exactly one of with one, only in pieces, and can't be counted.
+                var split = [0, 0, 0], finished = 0
+                for group in groups {
+                    guard case .value(let t) = turnover.lookup(for: group), t.cyclesCompleted > 0 else { continue }
+                    finished += 1
+                    let full = t.withFullListens(of: group, history: history)
+                    if AlbumTurnoversView.FullListenFilter.atLeastOne.includes(full) { split[0] += 1 }
+                    if AlbumTurnoversView.FullListenFilter.never.includes(full) { split[1] += 1 }
+                    if AlbumTurnoversView.FullListenFilter.isUncountable(full) { split[2] += 1 }
+                }
+                print("FULLLISTEN menu finished=\(finished) with=\(split[0]) pieces=\(split[1]) uncountable=\(split[2])")
+                if split.reduce(0, +) != finished { failures += 1 }
 
                 // Query and the chart, against the same counts.
                 var snapshots = QuerySnapshots(); snapshots.turnover = turnover

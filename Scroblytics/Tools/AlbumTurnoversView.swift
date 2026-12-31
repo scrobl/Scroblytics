@@ -8,6 +8,39 @@ struct AlbumTurnoversView: View {
         var includeCompilations = false
         var showNeverTurnedOver = false
         var onlyCloseToTurnover = false
+        /// Optional so that settings saved before it existed still open; nil is every album.
+        var fullListens: FullListenFilter?
+    }
+
+    enum FullListenFilter: String, Codable, CaseIterable, Identifiable {
+        case all
+        case atLeastOne
+        case never
+
+        var id: Self { self }
+
+        var label: String {
+            switch self {
+            case .all: "All albums"
+            case .atLeastOne: "With a full listen"
+            case .never: "Never in one sitting"
+            }
+        }
+
+        /// "Never in one sitting" is about albums finished at least once. One whose full listens can't be counted
+        /// (`isUncountable`) is in neither group: nobody knows.
+        func includes(_ turnover: AlbumTurnoverEngine.AlbumTurnover) -> Bool {
+            switch self {
+            case .all: true
+            case .atLeastOne: (turnover.fullListens?.count ?? 0) > 0
+            case .never: turnover.cyclesCompleted > 0 && turnover.fullListens?.count == 0
+            }
+        }
+
+        /// Finished at least once, but with no real tracklist or too short a one to say whether it was in one sitting.
+        static func isUncountable(_ turnover: AlbumTurnoverEngine.AlbumTurnover) -> Bool {
+            turnover.cyclesCompleted > 0 && turnover.fullListens == nil
+        }
     }
 
     enum Sort: String, Codable, CaseIterable, Identifiable {
@@ -54,14 +87,24 @@ struct AlbumTurnoversView: View {
         Self.sorted(turnovers, by: options.sort)
     }
 
+    private var fullListenFilter: FullListenFilter { options.fullListens ?? .all }
+
     private var visibleTurnovers: [AlbumTurnoverEngine.AlbumTurnover] {
-        sortedTurnovers.filter { turnover in
-            if options.onlyCloseToTurnover {
-                let remaining = turnover.inProgressTotal - turnover.inProgressHeard
-                return remaining == 1 || remaining == 2
-            }
-            return options.showNeverTurnedOver || turnover.cyclesCompleted > 0
+        sortedTurnovers.filter { Self.passesToggles($0, options) && fullListenFilter.includes($0) }
+    }
+
+    /// Albums the Full listens menu leaves out because theirs can't be counted.
+    private var uncountableCount: Int {
+        guard fullListenFilter != .all else { return 0 }
+        return turnovers.count { Self.passesToggles($0, options) && FullListenFilter.isUncountable($0) }
+    }
+
+    static func passesToggles(_ turnover: AlbumTurnoverEngine.AlbumTurnover, _ options: Options) -> Bool {
+        if options.onlyCloseToTurnover {
+            let remaining = turnover.inProgressTotal - turnover.inProgressHeard
+            return remaining == 1 || remaining == 2
         }
+        return options.showNeverTurnedOver || turnover.cyclesCompleted > 0
     }
 
     private var closeCount: Int {
@@ -81,6 +124,7 @@ struct AlbumTurnoversView: View {
                 PageSettingsHeader("Album Turnovers") {
                     AlbumTurnoversHeaderControls(
                         sort: $options.sort,
+                        fullListens: Binding(get: { fullListenFilter }, set: { options.fullListens = $0 }),
                         candidateLimit: $options.candidateLimit,
                         isLoading: isLoading,
                         onRefresh: { Task { await reload(using: options) } }
@@ -88,7 +132,7 @@ struct AlbumTurnoversView: View {
                 }
 
                 ToolHeadlineCard("FULL-ALBUM LISTENING") {
-                    Text("See how often you complete an album’s full tracklist how many of those times were start to finish in one sitting, and what remains in the cycle you’re listening through now.")
+                    Text("See how often you complete an album’s full tracklist, how many of those times were start to finish in one sitting, and what remains in the cycle you’re listening through now.")
                 }
 
                 AlbumTurnoversFilters(
@@ -104,6 +148,8 @@ struct AlbumTurnoversView: View {
                     candidateLimit: options.candidateLimit,
                     sort: options.sort,
                     onlyCloseToTurnover: options.onlyCloseToTurnover,
+                    fullListens: fullListenFilter,
+                    uncountableCount: uncountableCount,
                     isLoading: isLoading
                 )
 
@@ -157,7 +203,7 @@ struct AlbumTurnoversView: View {
             .frame(maxWidth: .infinity, minHeight: 260)
         } else if visibleTurnovers.isEmpty {
             ContentUnavailableView(
-                options.onlyCloseToTurnover ? "No albums close to turnover" : "No completed album cycles yet",
+                emptyTitle,
                 systemImage: "repeat",
                 description: Text(emptyDescription)
             )
@@ -179,7 +225,18 @@ struct AlbumTurnoversView: View {
         }
     }
 
+    private var emptyTitle: String {
+        // With the menu on, the toggles alone may still have albums to show; then the menu is why the list is empty.
+        if fullListenFilter != .all, turnovers.contains(where: { Self.passesToggles($0, options) }) {
+            return fullListenFilter == .atLeastOne ? "No albums with a full listen" : "No albums only finished in pieces"
+        }
+        return options.onlyCloseToTurnover ? "No albums close to turnover" : "No completed album cycles yet"
+    }
+
     private var emptyDescription: String {
+        if fullListenFilter != .all, turnovers.contains(where: { Self.passesToggles($0, options) }) {
+            return "Set Full listens to “All albums” to see the rest."
+        }
         if options.onlyCloseToTurnover {
             return "No album is one or two tracks from completing its current cycle."
         }
@@ -272,8 +329,10 @@ struct AlbumTurnoversView: View {
     }
 }
 
-private struct AlbumTurnoversHeaderControls: View {
+/// Internal (not private) so the layout snapshot can draw it.
+struct AlbumTurnoversHeaderControls: View {
     @Binding var sort: AlbumTurnoversView.Sort
+    @Binding var fullListens: AlbumTurnoversView.FullListenFilter
     @Binding var candidateLimit: Int
     let isLoading: Bool
     let onRefresh: () -> Void
@@ -290,6 +349,14 @@ private struct AlbumTurnoversHeaderControls: View {
             }
         }
         .fixedSize()
+
+        Picker("Full listens", selection: $fullListens) {
+            ForEach(AlbumTurnoversView.FullListenFilter.allCases) { option in
+                Text(option.label).tag(option)
+            }
+        }
+        .fixedSize()
+        .help("A full listen is the album played start to finish in one sitting")
 
         Picker("Albums to evaluate", selection: $candidateLimit) {
             Text("Top 50 by plays").tag(50)
@@ -359,28 +426,33 @@ private struct AlbumTurnoversFilters: View {
     }
 }
 
-private struct AlbumTurnoversStatus: View {
+/// Internal (not private) so the layout snapshot can draw it.
+struct AlbumTurnoversStatus: View {
     let visibleCount: Int
     let candidateLimit: Int
     let sort: AlbumTurnoversView.Sort
     let onlyCloseToTurnover: Bool
+    let fullListens: AlbumTurnoversView.FullListenFilter
+    /// Albums left out because their full listens can't be counted.
+    let uncountableCount: Int
     let isLoading: Bool
+
+    /// One text, so a narrow window wraps it as a sentence.
+    private var summary: String {
+        var parts = ["\(visibleCount.formatted()) \(visibleCount == 1 ? "record" : "records")", onlyCloseToTurnover ? "Close to turnover" : sort.label]
+        if fullListens != .all { parts.append(fullListens.label) }
+        if uncountableCount > 0 { parts.append("\(uncountableCount.formatted()) left out: can’t be counted") }
+        if candidateLimit > 0 { parts.append("Top \(candidateLimit.formatted()) albums by plays evaluated") }
+        return parts.joined(separator: " · ")
+    }
 
     var body: some View {
         HStack(spacing: 8) {
-            Text("\(visibleCount.formatted()) \(visibleCount == 1 ? "record" : "records")")
+            Text(summary)
                 .font(AppTypography.metadata.monospacedDigit())
                 .foregroundStyle(.secondary)
-            Text("·")
-                .foregroundStyle(.tertiary)
-            Text(onlyCloseToTurnover ? "Close to turnover" : sort.label)
-                .font(AppTypography.metadata)
-                .foregroundStyle(.secondary)
-            if candidateLimit > 0 {
-                Text("· Top \(candidateLimit.formatted()) albums by plays evaluated")
-                    .font(AppTypography.metadata)
-                    .foregroundStyle(.secondary)
-            }
+                .fixedSize(horizontal: false, vertical: true)
+                .help(uncountableCount > 0 ? "Full listens need the album’s real tracklist, with at least four different tracks." : "")
             if isLoading {
                 ProgressView().controlSize(.small)
             }
@@ -526,15 +598,23 @@ struct AlbumTurnoverRow: View {
     }
 }
 
-private struct AlbumTurnoverTrackList: View {
+/// Internal (not private) so the layout snapshot can draw it.
+struct AlbumTurnoverTrackList: View {
     let turnover: AlbumTurnoverEngine.AlbumTurnover
     let imageURL: String?
 
+    /// "3 of 11 heard this cycle · Last full listen Mar 4, 2026".
+    var summary: String {
+        let heard = "\(turnover.inProgressHeard) of \(turnover.inProgressTotal) heard this cycle"
+        guard let last = turnover.fullListens?.last else { return heard }
+        return "\(heard) · Last full listen \(last.formatted(date: .abbreviated, time: .omitted))"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("\(turnover.inProgressHeard) of \(turnover.inProgressTotal) heard this cycle")
+            Text(summary)
                 .font(AppTypography.compactMetadata)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
 
             ForEach(Array(turnover.tracks.enumerated()), id: \.offset) { index, track in
                 HStack(spacing: 7) {

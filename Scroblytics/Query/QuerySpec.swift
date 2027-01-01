@@ -419,3 +419,33 @@ extension QuerySpec {
         }
     }
 }
+
+extension QuerySpec {
+    /// Gives a sort another period. What showed or went with the old one moves along: its column, which would otherwise keep showing the
+    /// old period's numbers beside the new order, and a "played at all in that period" condition (plays > 0). Back to no period, a column
+    /// that would then repeat the plain one goes.
+    mutating func setSortScope(at index: Int, to scope: QueryScope?) {
+        guard sorts.indices.contains(index), case .field(let old) = sorts[index].key else { return }
+        var new = old
+        new.scope = scope
+        guard new != old else { return }
+        var made = self
+        made.sorts[index].key = .field(new)
+        if let oldScope = old.scope {
+            if let at = made.columns.firstIndex(of: old) {
+                if made.columns.contains(new) { made.columns.remove(at: at) } else { made.columns[at] = new }
+            }
+            let played = QueryCondition(QueryFieldRef("plays", scope: oldScope), .greaterThan, [.number(0)])
+            made.groups = made.groups.map { group in
+                group.map { condition in
+                    guard condition == played else { return condition }
+                    var moved = condition
+                    moved.field.scope = scope
+                    return moved
+                }
+            }
+        }
+        // One change, so the query runs once.
+        self = made
+    }
+}

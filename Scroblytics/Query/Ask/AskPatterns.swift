@@ -344,6 +344,19 @@ enum AskPatterns {
         spec.resultSorts = [QuerySort(key: .field(QueryFieldRef("releaseYear")), direction: direction)]
     }
 
+    /// "Top 50 albums in 2027" means played in 2027: ranked by the plays (or time listened) of a period, a list leaves out whatever has
+    /// none there, or a period with few plays so far fills up with everything else in alphabetical order. A condition on that period's
+    /// plays that is already there ("not played this year") stands. Returns whether it added one.
+    @discardableResult
+    static func applyPlayedInPeriod(to spec: inout QuerySpec) -> Bool {
+        guard let first = spec.sorts.first, first.direction == .descending, case .field(let ref) = first.key, ["plays", "timeListened"].contains(ref.id),
+              let scope = ref.scope, scope.kind != .allTime, scope.kind != .upToNow,
+              !spec.groups.contains(where: { $0.contains { $0.field.id == "plays" && $0.field.scope == scope } }) else { return false }
+        let played = QueryCondition(QueryFieldRef("plays", scope: scope), .greaterThan, [.number(0)])
+        spec.groups = spec.groups.isEmpty ? [[played]] : spec.groups.map { $0 + [played] }
+        return true
+    }
+
     /// Wording that asks for an order without the words "top" or "sorted": "longest", "newest", "most recent".
     static func impliesOrder(_ text: String) -> Bool {
         matches(text, #"\b(?:most|least|top|best|worst|first|last|latest|recent|recently|earliest|newest|oldest|longest|shortest|highest|lowest|biggest|smallest|fastest|slowest|favou?rites?|fewest)\b|\b\w{3,}est\b"#)

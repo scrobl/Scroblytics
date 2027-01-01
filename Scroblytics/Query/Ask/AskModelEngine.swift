@@ -87,6 +87,9 @@ struct AskModelEngine: AskEngine {
                 interpretation.spec.columns = AskInterpreter.columns(for: interpretation.spec, target: target, registry: registry)
             }
         }
+        if AskPatterns.applyPlayedInPeriod(to: &interpretation.spec) {
+            interpretation.spec.columns = AskInterpreter.columns(for: interpretation.spec, target: target, registry: registry)
+        }
         return AskTranslation(
             target: target, interpretation: interpretation, raw: String(data: reply.json, encoding: .utf8) ?? "", intro: "",
             engine: engine, resolvedTerms: resolvedTerms,

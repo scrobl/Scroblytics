@@ -499,11 +499,7 @@ struct QueryView: View {
                         if case .field(let ref) = sort.key, (try? model.registry.field(ref.id))?.supportsScope == true {
                             QueryScopeButton(scope: Binding(
                                 get: { if case .field(let r)? = model.spec.sorts[safe: i]?.key { r.scope } else { nil } },
-                                set: { new in
-                                    guard model.spec.sorts.indices.contains(i), case .field(var r) = model.spec.sorts[i].key else { return }
-                                    r.scope = new
-                                    model.spec.sorts[i].key = .field(r)
-                                }
+                                set: { new in model.spec.setSortScope(at: i, to: new) }
                             ), asOf: model.spec.asOf ?? Date(), compact: true)
                         }
                         if case .field = sort.key {

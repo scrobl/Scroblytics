@@ -702,6 +702,51 @@ enum QueryCapChecks {
         let sentence = "Show me the top song from each Band X album"
         let restated = #"["the top song from each album — grouping by album isn’t something a field can express"]"#
 
+        // "Top … in <year>": only what was played in it, and a sort's column follows its period.
+        do {
+            func inYear(_ year: Int, conditions: String = "[]", direction: String = "descending") -> QuerySpec? {
+                let sorts = #"[{"field":"plays","direction":"\#(direction)","parameters":[],"scope":{"kind":"absolute","days":null,"unit":null,"from":"\#(year)-01-01","to":"\#(year)-12-31","shiftCount":null,"shiftUnit":null},"comparedAgo":null}]"#
+                return read(reply(target: "album", conditions: conditions, sorts: sorts, limit: "50"), request: "Top 50 albums by play count in \(year)")?.interpretation.spec
+            }
+            let top = inYear(2027)
+            guard var spec = top, case .field(let sort)? = spec.sorts.first?.key, let scope = sort.scope else { check("“top 50 albums in 2027” is read", false); return }
+            let played = QueryCondition(QueryFieldRef("plays", scope: scope), .greaterThan, [.number(0)])
+            check("“top 50 albums in 2027” lists only albums played in 2027", spec.groups == [[played]] && spec.limit == 50 && spec.columns.first == sort, "\(spec.groups) \(spec.columns)")
+            check("with another condition, both hold", inYear(2027, conditions: artistCondition)?.groups.map { $0.map(\.field.id) } == [["artist", "plays"]])
+            check("fewest plays first keeps the ones with none", inYear(2027, direction: "ascending")?.groups.isEmpty == true)
+            check("all-time plays need no such condition", read(reply(target: "album", sorts: playsDescending, limit: "50"), request: "top 50 albums")?.interpretation.spec.groups.isEmpty == true)
+            var unplayed = spec
+            unplayed.groups = [[QueryCondition(QueryFieldRef("plays", scope: scope), .equals, [.number(0)])]]
+            let asked = unplayed.groups
+            check("“not played in it” stands", !AskPatterns.applyPlayedInPeriod(to: &unplayed) && unplayed.groups == asked)
+
+            let day = Date(timeIntervalSince1970: 1_800_000_000)
+            func play(_ album: String, _ daysLater: Double) -> ScrobbleSnapshot {
+                ScrobbleSnapshot(artistName: "Artist A", albumName: album, trackName: "Song", imageURL: nil, playedAt: day.addingTimeInterval(daysLater * 86_400))
+            }
+            let plays = [play("Album Old", -400), play("Album Older", -500), play("Album New", 1), play("Album New", 2), play("Album Also New", 3)]
+            if let validated = try? spec.validate(against: .standard) {
+                let rows = QueryEngine.evaluate(validated, run: QueryRun(target: .album, asOf: day.addingTimeInterval(4 * 86_400), scrobbles: plays, allTimeScrobbles: plays, snapshots: QuerySnapshots())).rows
+                check("early in a year the list is short instead of filled with older albums", rows.map(\.entity.name) == ["Album New", "Album Also New"], "\(rows.map(\.entity.name))")
+            } else { check("the query is valid", false) }
+
+            guard let earlier = inYear(2025), case .field(let before)? = earlier.sorts.first?.key else { check("the 2025 query is read", false); return }
+            var moved = earlier
+            moved.setSortScope(at: 0, to: scope)
+            check("changing the sort’s period takes its column and condition along", moved == spec, "\(moved.columns) \(moved.groups)")
+            var cleared = earlier
+            cleared.setSortScope(at: 0, to: nil)
+            check("taking the period off leaves one plain Plays column", cleared.columns.filter { $0.id == "plays" } == [QueryFieldRef("plays")], "\(cleared.columns)")
+            var other = earlier
+            other.columns = [QueryFieldRef("plays"), QueryFieldRef("timeListened", scope: before.scope)]
+            other.groups = [[QueryCondition(QueryFieldRef("plays", scope: before.scope), .greaterThan, [.number(5)])]]
+            let (columns, groups) = (other.columns, other.groups)
+            other.setSortScope(at: 0, to: scope)
+            check("other columns and conditions stay as they are", other.columns == columns && other.groups == groups)
+            spec.setSortScope(at: 9, to: nil)
+            check("a sort that is gone changes nothing", spec == top)
+        }
+
         // The plays to count: only those made at certain times or in certain weather.
         func playKeys(weekdays: String = "[]", months: String = "[]", from: String = "null", to: String = "null", weather: String = "[]", temperature: String = "[]", city: String = "[]", region: String = "[]", country: String = "[]") -> String {
             "\"playWeekdays\":\(weekdays),\"playMonths\":\(months),\"playFromHour\":\(from),\"playToHour\":\(to),\"playWeather\":\(weather),\"playTemperature\":\(temperature),\"playCity\":\(city),\"playRegion\":\(region),\"playCountry\":\(country),"
